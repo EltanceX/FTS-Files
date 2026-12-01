@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.FtsFileManager" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F3F3F3</item>
+    </style>
+</resources>

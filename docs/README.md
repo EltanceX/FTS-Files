@@ -1,0 +1,9 @@
+# FTS File Manager 文档索引
+
+本目录记录 FTS File Manager（面向开发者的 Fluent 2 风格 Android 平板优先文件资源管理器）的设计方案、分阶段实施步骤、开源实现参考与真机验证基线。
+
+## 首版规划文档
+
+- [首版详细实现方案](v1-design.md)：整体架构、Win11 Fluent 2 平板优先 UI 规范、键鼠与触控双模交互、VFS 与超级用户安全边界、文件任务引擎。
+- [首版实现步骤与验收标准](v1-implementation-steps.md)：从 Phase 0 基线到 Phase 6 开发者增强的分阶段交付计划、本机工具链及调试平板基线。
+- [开源项目与本地参考基线](open-source-references.md)：Android VFS/Root/Shizuku、Win11 Fluent 2 交互标杆、Compose Fluent 组件库以及 `disksize-android` / `rtpath` 可复用资产对照。
