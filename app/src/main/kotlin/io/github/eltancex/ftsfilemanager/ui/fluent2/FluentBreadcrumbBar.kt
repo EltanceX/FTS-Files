@@ -1,0 +1,279 @@
+package io.github.eltancex.ftsfilemanager.ui.fluent2
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
+import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+
+@Composable
+fun FluentBreadcrumbBar(
+    path: String,
+    backend: AccessBackend,
+    isReadOnlyMount: Boolean,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    canGoUp: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onUp: () -> Unit,
+    onRefresh: () -> Unit,
+    onNavigatePath: (String) -> Unit,
+    isEditingPath: Boolean,
+    onEditingPathChange: (Boolean) -> Unit,
+    filterQuery: String,
+    onFilterQueryChange: (String) -> Unit,
+    showSearchBox: Boolean,
+    filterFocusRequester: FocusRequester,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    var draftPath by remember(path, isEditingPath) { mutableStateOf(path) }
+    val pathFocusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(isEditingPath) {
+        if (isEditingPath) {
+            draftPath = path
+            pathFocusRequester.requestFocus()
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.layerChrome)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FluentIconButton(
+                icon = FluentIcon.ArrowLeft,
+                contentDescription = "后退",
+                enabled = canGoBack,
+                onClick = onBack,
+                modifier = Modifier.testTag("nav_back"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.ArrowRight,
+                contentDescription = "前进",
+                enabled = canGoForward,
+                onClick = onForward,
+                modifier = Modifier.testTag("nav_forward"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.ArrowUp,
+                contentDescription = "上一级",
+                enabled = canGoUp,
+                onClick = onUp,
+                modifier = Modifier.testTag("nav_up"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.Refresh,
+                contentDescription = "刷新",
+                onClick = onRefresh,
+                modifier = Modifier.testTag("nav_refresh"),
+            )
+        }
+
+        // Address Bar (Breadcrumb or Editable Path TextBox)
+        val addressShape = RoundedCornerShape(FluentTokens.CornerMedium)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .height(34.dp)
+                .clip(addressShape)
+                .background(colors.layerAddress)
+                .border(
+                    width = FluentTokens.StrokeWidth,
+                    color = if (isEditingPath) colors.strokeFocus else colors.strokeControl,
+                    shape = addressShape,
+                )
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (backend != AccessBackend.ORDINARY) {
+                FluentBadge(
+                    text = backend.badgeLabel,
+                    background = if (backend == AccessBackend.ROOT) colors.rootBadgeBg else colors.shizukuBadgeBg,
+                    foreground = if (backend == AccessBackend.ROOT) colors.rootBadgeFg else colors.shizukuBadgeFg,
+                )
+            }
+            if (isReadOnlyMount) {
+                FluentBadge(
+                    text = "RO",
+                    background = colors.readOnlyBadgeBg,
+                    foreground = colors.readOnlyBadgeFg,
+                )
+            }
+
+            if (isEditingPath) {
+                BasicTextField(
+                    value = draftPath,
+                    onValueChange = { draftPath = it },
+                    textStyle = typography.monoBody.copy(color = colors.textPrimary),
+                    singleLine = true,
+                    cursorBrush = SolidColor(colors.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(
+                        onGo = {
+                            onEditingPathChange(false)
+                            onNavigatePath(draftPath)
+                        },
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("address_input")
+                        .focusRequester(pathFocusRequester)
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Escape) {
+                                onEditingPathChange(false)
+                                true
+                            } else if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Enter) {
+                                onEditingPathChange(false)
+                                onNavigatePath(draftPath)
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                )
+                FluentIconButton(
+                    icon = FluentIcon.Check,
+                    contentDescription = "跳转到路径",
+                    onClick = {
+                        onEditingPathChange(false)
+                        onNavigatePath(draftPath)
+                    },
+                    iconSize = 13.dp,
+                    buttonSize = 24.dp,
+                    modifier = Modifier.testTag("address_commit"),
+                )
+                FluentIconButton(
+                    icon = FluentIcon.Dismiss,
+                    contentDescription = "取消编辑路径",
+                    onClick = { onEditingPathChange(false) },
+                    iconSize = 12.dp,
+                    buttonSize = 24.dp,
+                )
+            } else {
+                val segments = remember(path) { PathFormat.breadcrumbSegments(path) }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("breadcrumb_container")
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onEditingPathChange(true) },
+                        )
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    segments.forEachIndexed { idx, (label, targetPath) ->
+                        val interaction = remember(targetPath) { MutableInteractionSource() }
+                        val hovered by interaction.collectIsHoveredAsState()
+                        val isLast = idx == segments.lastIndex
+                        Box(
+                            modifier = Modifier
+                                .testTag("crumb_$targetPath")
+                                .clip(RoundedCornerShape(FluentTokens.CornerSmall))
+                                .background(if (hovered) colors.subtleHover else Color.Transparent)
+                                .hoverable(interaction)
+                                .clickable(
+                                    interactionSource = interaction,
+                                    indication = null,
+                                    onClick = { onNavigatePath(targetPath) },
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        ) {
+                            BasicText(
+                                text = label,
+                                style = (if (isLast) typography.captionStrong else typography.caption)
+                                    .copy(color = if (isLast) colors.textPrimary else colors.textSecondary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!isLast) {
+                            FluentGlyph(
+                                icon = FluentIcon.ChevronRight,
+                                tint = colors.textSecondary.copy(alpha = 0.7f),
+                                size = 11.dp,
+                            )
+                        }
+                    }
+                }
+                FluentIconButton(
+                    icon = FluentIcon.Edit,
+                    contentDescription = "编辑路径",
+                    onClick = { onEditingPathChange(true) },
+                    iconSize = 13.dp,
+                    buttonSize = 24.dp,
+                    modifier = Modifier.testTag("address_edit_button"),
+                )
+            }
+        }
+
+        if (showSearchBox) {
+            FluentTextBox(
+                value = filterQuery,
+                onValueChange = onFilterQueryChange,
+                placeholder = "过滤当前目录 (Ctrl+F)",
+                leadingIcon = FluentIcon.Search,
+                trailingClear = true,
+                modifier = Modifier
+                    .width(230.dp)
+                    .height(34.dp),
+                inputModifier = Modifier
+                    .testTag("filter_input")
+                    .focusRequester(filterFocusRequester),
+            )
+        }
+    }
+}

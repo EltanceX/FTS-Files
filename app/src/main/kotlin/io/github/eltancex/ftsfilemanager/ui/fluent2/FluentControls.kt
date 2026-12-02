@@ -1,0 +1,616 @@
+package io.github.eltancex.ftsfilemanager.ui.fluent2
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+
+enum class FluentButtonVariant {
+    SUBTLE,
+    STANDARD,
+    ACCENT,
+    DANGER,
+}
+
+@Composable
+fun FluentButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: FluentIcon? = null,
+    trailingChevron: Boolean = false,
+    variant: FluentButtonVariant = FluentButtonVariant.SUBTLE,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    badgeCount: Int = 0,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val bgColor = when {
+        !enabled -> when (variant) {
+            FluentButtonVariant.SUBTLE -> Color.Transparent
+            else -> colors.subtleHover.copy(alpha = 0.04f)
+        }
+        variant == FluentButtonVariant.ACCENT -> when {
+            pressed -> colors.accentPressed
+            hovered -> colors.accentHover
+            else -> colors.accent
+        }
+        variant == FluentButtonVariant.DANGER -> when {
+            pressed -> colors.dangerFg.copy(alpha = 0.25f)
+            hovered -> colors.dangerBg
+            else -> colors.dangerBg
+        }
+        active -> if (hovered) colors.subtleSelectedHover else colors.subtleSelected
+        variant == FluentButtonVariant.STANDARD -> when {
+            pressed -> colors.subtlePressed
+            hovered -> colors.subtleHover
+            else -> colors.layerCard
+        }
+        else -> when {
+            pressed -> colors.subtlePressed
+            hovered -> colors.subtleHover
+            else -> Color.Transparent
+        }
+    }
+
+    val borderColor = when {
+        !enabled -> if (variant == FluentButtonVariant.STANDARD) colors.strokeDivider else Color.Transparent
+        variant == FluentButtonVariant.ACCENT -> colors.accent
+        variant == FluentButtonVariant.DANGER -> colors.dangerFg.copy(alpha = 0.4f)
+        active -> colors.accent.copy(alpha = 0.45f)
+        variant == FluentButtonVariant.STANDARD -> colors.strokeControl
+        hovered || pressed -> colors.strokeDefault
+        else -> Color.Transparent
+    }
+
+    val fgColor = when {
+        !enabled -> colors.textDisabled
+        variant == FluentButtonVariant.ACCENT -> colors.onAccent
+        variant == FluentButtonVariant.DANGER -> colors.dangerFg
+        active -> colors.accent
+        else -> colors.textPrimary
+    }
+
+    val shape = RoundedCornerShape(FluentTokens.CornerMedium)
+    Row(
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .clip(shape)
+            .background(bgColor)
+            .then(
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(FluentTokens.StrokeWidth, borderColor, shape)
+                } else {
+                    Modifier
+                },
+            )
+            .hoverable(interactionSource, enabled = enabled)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (leadingIcon != null) {
+            FluentGlyph(icon = leadingIcon, tint = fgColor, size = 15.dp)
+        }
+        BasicText(
+            text = label,
+            style = typography.caption.copy(color = fgColor),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.accent)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                BasicText(
+                    text = badgeCount.toString(),
+                    style = typography.micro.copy(color = colors.onAccent),
+                )
+            }
+        }
+        if (trailingChevron) {
+            FluentGlyph(icon = FluentIcon.ChevronDown, tint = fgColor.copy(alpha = 0.8f), size = 12.dp)
+        }
+    }
+}
+
+@Composable
+fun FluentIconButton(
+    icon: FluentIcon,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    danger: Boolean = false,
+    badgeCount: Int = 0,
+    iconSize: Dp = 16.dp,
+    buttonSize: Dp = 32.dp,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val bg = when {
+        !enabled -> Color.Transparent
+        active -> if (hovered) colors.subtleSelectedHover else colors.subtleSelected
+        pressed -> colors.subtlePressed
+        hovered -> colors.subtleHover
+        else -> Color.Transparent
+    }
+    val fg = when {
+        !enabled -> colors.textDisabled
+        danger -> colors.dangerFg
+        active -> colors.accent
+        else -> colors.textPrimary
+    }
+    val shape = RoundedCornerShape(FluentTokens.CornerMedium)
+    Box(
+        modifier = modifier
+            .size(buttonSize)
+            .semantics { this.contentDescription = contentDescription }
+            .clip(shape)
+            .background(bg)
+            .then(
+                if (active && enabled) {
+                    Modifier.border(FluentTokens.StrokeWidth, colors.accent.copy(alpha = 0.35f), shape)
+                } else {
+                    Modifier
+                },
+            )
+            .hoverable(interactionSource, enabled = enabled)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        FluentGlyph(icon = icon, tint = fg, size = iconSize)
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.accent)
+                    .padding(horizontal = 3.5.dp),
+            ) {
+                BasicText(
+                    text = badgeCount.toString(),
+                    style = typography.micro.copy(color = colors.onAccent),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun FluentCheckbox(
+    checked: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "选择",
+) {
+    val colors = FluentThemeAccessor.colors
+    val shape = RoundedCornerShape(FluentTokens.CornerSmall)
+    Box(
+        modifier = modifier
+            .size(18.dp)
+            .semantics { this.contentDescription = contentDescription }
+            .clip(shape)
+            .background(if (checked) colors.accent else colors.layerContent)
+            .border(
+                width = FluentTokens.StrokeWidth,
+                color = if (checked) colors.accent else colors.strokeControl,
+                shape = shape,
+            )
+            .clickable(onClick = onToggle),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (checked) {
+            FluentGlyph(icon = FluentIcon.Check, tint = colors.onAccent, size = 12.dp)
+        }
+    }
+}
+
+@Composable
+fun FluentBadge(
+    text: String,
+    background: Color,
+    foreground: Color,
+    modifier: Modifier = Modifier,
+) {
+    val typography = FluentThemeAccessor.typography
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(background)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        BasicText(
+            text = text,
+            style = typography.monoCaption.copy(color = foreground),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun FluentHorizontalDivider(modifier: Modifier = Modifier) {
+    val colors = FluentThemeAccessor.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .background(colors.strokeDivider),
+    )
+}
+
+@Composable
+fun FluentVerticalDivider(
+    modifier: Modifier = Modifier,
+    height: Dp? = null,
+) {
+    val colors = FluentThemeAccessor.colors
+    Box(
+        modifier = modifier
+            .width(1.dp)
+            .then(if (height != null) Modifier.height(height) else Modifier.fillMaxHeight())
+            .background(colors.strokeDivider),
+    )
+}
+
+@Composable
+fun FluentTextBox(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    inputModifier: Modifier = Modifier,
+    leadingIcon: FluentIcon? = null,
+    trailingClear: Boolean = false,
+    singleLine: Boolean = true,
+    monospace: Boolean = false,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val textStyle = (if (monospace) typography.monoBody else typography.body)
+        .copy(color = colors.textPrimary)
+    val shape = RoundedCornerShape(FluentTokens.CornerMedium)
+
+    Row(
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .clip(shape)
+            .background(colors.layerAddress)
+            .border(FluentTokens.StrokeWidth, colors.strokeControl, shape)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (leadingIcon != null) {
+            FluentGlyph(icon = leadingIcon, tint = colors.textSecondary, size = 14.dp)
+        }
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                BasicText(
+                    text = placeholder,
+                    style = typography.caption.copy(color = colors.textSecondary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                textStyle = textStyle,
+                singleLine = singleLine,
+                cursorBrush = SolidColor(colors.accent),
+                keyboardOptions = keyboardOptions,
+                keyboardActions = keyboardActions,
+                modifier = inputModifier.fillMaxWidth(),
+            )
+        }
+        if (trailingClear && value.isNotEmpty()) {
+            FluentIconButton(
+                icon = FluentIcon.Dismiss,
+                contentDescription = "清除",
+                onClick = { onValueChange("") },
+                iconSize = 12.dp,
+                buttonSize = 22.dp,
+            )
+        }
+    }
+}
+
+data class FluentMenuEntry(
+    val id: String,
+    val label: String,
+    val icon: FluentIcon? = null,
+    val shortcut: String? = null,
+    val enabled: Boolean = true,
+    val danger: Boolean = false,
+    val checked: Boolean = false,
+    val isDivider: Boolean = false,
+    val onClick: () -> Unit = {},
+) {
+    companion object {
+        fun divider(id: String): FluentMenuEntry = FluentMenuEntry(id = id, label = "", isDivider = true)
+    }
+}
+
+@Composable
+fun FluentMenuFlyout(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    entries: List<FluentMenuEntry>,
+    offset: IntOffset = IntOffset(0, 38),
+    minWidth: Dp = 210.dp,
+) {
+    if (!expanded) return
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val shape = RoundedCornerShape(FluentTokens.CornerFlyout)
+
+    Popup(
+        alignment = Alignment.TopStart,
+        offset = offset,
+        onDismissRequest = onDismissRequest,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = minWidth, max = 300.dp)
+                .shadow(elevation = 12.dp, shape = shape, clip = false)
+                .clip(shape)
+                .background(colors.flyoutSurface)
+                .border(FluentTokens.StrokeWidth, colors.strokeControl, shape)
+                .padding(vertical = 4.dp),
+        ) {
+            entries.forEach { entry ->
+                if (entry.isDivider) {
+                    FluentHorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                } else {
+                    val interaction = remember(entry.id) { MutableInteractionSource() }
+                    val hovered by interaction.collectIsHoveredAsState()
+                    val fg = when {
+                        !entry.enabled -> colors.textDisabled
+                        entry.danger -> colors.dangerFg
+                        else -> colors.textPrimary
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                            .clip(RoundedCornerShape(FluentTokens.CornerSmall))
+                            .background(if (hovered && entry.enabled) colors.subtleHover else Color.Transparent)
+                            .hoverable(interaction, enabled = entry.enabled)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null,
+                                enabled = entry.enabled,
+                                onClick = {
+                                    onDismissRequest()
+                                    entry.onClick()
+                                },
+                            )
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                            when {
+                                entry.checked -> FluentGlyph(FluentIcon.Check, colors.accent, size = 14.dp)
+                                entry.icon != null -> FluentGlyph(entry.icon, fg, size = 15.dp)
+                            }
+                        }
+                        BasicText(
+                            text = entry.label,
+                            style = typography.caption.copy(color = fg),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (entry.shortcut != null) {
+                            BasicText(
+                                text = entry.shortcut,
+                                style = typography.monoCaption.copy(color = colors.textSecondary),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FluentDialog(
+    title: String,
+    onDismissRequest: () -> Unit,
+    warningBanner: String? = null,
+    confirmLabel: String,
+    confirmVariant: FluentButtonVariant = FluentButtonVariant.ACCENT,
+    confirmEnabled: Boolean = true,
+    onConfirm: () -> Unit,
+    dismissLabel: String? = "取消",
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val shape = RoundedCornerShape(FluentTokens.CornerDialog)
+
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 340.dp, max = 480.dp)
+                .shadow(20.dp, shape)
+                .clip(shape)
+                .background(colors.layerElevated)
+                .border(FluentTokens.StrokeWidth, colors.strokeControl, shape),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                BasicText(
+                    text = title,
+                    style = typography.title.copy(color = colors.textPrimary),
+                )
+                if (warningBanner != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                            .background(colors.dangerBg)
+                            .border(
+                                FluentTokens.StrokeWidth,
+                                colors.dangerFg.copy(alpha = 0.35f),
+                                RoundedCornerShape(FluentTokens.CornerMedium),
+                            )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FluentGlyph(FluentIcon.Shield, colors.dangerFg, size = 16.dp)
+                        BasicText(
+                            text = warningBanner,
+                            style = typography.caption.copy(color = colors.dangerFg),
+                        )
+                    }
+                }
+                content()
+            }
+            FluentHorizontalDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.layerChrome)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (dismissLabel != null) {
+                    FluentButton(
+                        label = dismissLabel,
+                        variant = FluentButtonVariant.STANDARD,
+                        onClick = onDismissRequest,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                FluentButton(
+                    label = confirmLabel,
+                    variant = confirmVariant,
+                    enabled = confirmEnabled,
+                    onClick = onConfirm,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun FluentInfoBar(
+    message: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val shape = RoundedCornerShape(FluentTokens.CornerLarge)
+    Row(
+        modifier = modifier
+            .shadow(10.dp, shape)
+            .clip(shape)
+            .background(colors.flyoutSurface)
+            .border(FluentTokens.StrokeWidth, colors.strokeControl, shape)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FluentGlyph(FluentIcon.Info, colors.accent, size = 15.dp)
+        BasicText(
+            text = message,
+            style = typography.caption.copy(color = colors.textPrimary),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FluentIconButton(
+            icon = FluentIcon.Dismiss,
+            contentDescription = "关闭提示",
+            onClick = onDismiss,
+            iconSize = 12.dp,
+            buttonSize = 24.dp,
+        )
+    }
+}

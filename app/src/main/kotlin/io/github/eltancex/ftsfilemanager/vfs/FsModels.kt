@@ -1,0 +1,104 @@
+package io.github.eltancex.ftsfilemanager.vfs
+
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
+
+enum class AccessBackend(val badgeLabel: String, val displayLabel: String) {
+    ORDINARY("Ordinary", "普通存储"),
+    SHIZUKU("SHIZUKU", "Shizuku (UID 2000)"),
+    ROOT("ROOT", "Root (uid=0)"),
+}
+
+enum class FsEntryKind {
+    DIRECTORY,
+    FILE,
+    SYMLINK,
+    OTHER,
+}
+
+data class FsEntry(
+    val path: String,
+    val name: String,
+    val kind: FsEntryKind,
+    val sizeBytes: Long?,
+    val modifiedLabel: String,
+    val modifiedEpochMs: Long,
+    val typeLabel: String,
+    val posixMode: String,
+    val owner: String,
+    val selinuxContext: String,
+    val symlinkTarget: String? = null,
+    val isReadOnlyMount: Boolean = false,
+    val previewSnippet: String? = null,
+) {
+    val isDirectory: Boolean get() = kind == FsEntryKind.DIRECTORY
+    val isHidden: Boolean get() = name.startsWith('.')
+
+    val iconCategory: FileIconCategory
+        get() = when (kind) {
+            FsEntryKind.DIRECTORY -> FileIconCategory.FOLDER
+            FsEntryKind.SYMLINK -> FileIconCategory.SYMLINK
+            FsEntryKind.OTHER -> FileIconCategory.BINARY
+            FsEntryKind.FILE -> {
+                val ext = name.substringAfterLast('.', "").lowercase()
+                when (ext) {
+                    "kt", "kts", "java", "cpp", "h", "hpp", "c", "py", "rs", "sh", "ps1", "xml", "json", "toml", "yaml", "yml" ->
+                        FileIconCategory.CODE
+                    "md", "txt", "log", "csv", "conf", "prop" -> FileIconCategory.DOCUMENT
+                    "zip", "tar", "gz", "xz", "zst", "7z", "rar" -> FileIconCategory.ARCHIVE
+                    "png", "jpg", "jpeg", "webp", "svg", "gif" -> FileIconCategory.IMAGE
+                    "apk", "apks", "xapk" -> FileIconCategory.APK
+                    else -> FileIconCategory.BINARY
+                }
+            }
+        }
+}
+
+enum class SortField(val label: String) {
+    NAME("名称"),
+    MODIFIED("修改日期"),
+    TYPE("类型"),
+    MODE("权限"),
+    SIZE("大小"),
+}
+
+enum class SortDirection {
+    ASC,
+    DESC,
+}
+
+enum class ViewLayoutMode(val label: String) {
+    DETAILS("详细信息"),
+    COMPACT("紧凑列表"),
+    GRID("大图标"),
+}
+
+enum class InputInteractionMode(val label: String) {
+    AUTO("自动感知"),
+    DESKTOP("键鼠模式"),
+    TOUCH("触控模式"),
+}
+
+enum class ClipboardMode(val label: String) {
+    COPY("复制"),
+    CUT("剪切"),
+}
+
+data class ClipboardState(
+    val mode: ClipboardMode,
+    val sourceBackend: AccessBackend,
+    val sourcePaths: List<String>,
+)
+
+data class NavTreeLocation(
+    val id: String,
+    val title: String,
+    val path: String,
+    val backend: AccessBackend,
+    val isReadOnly: Boolean = false,
+)
+
+data class NavTreeSection(
+    val id: String,
+    val title: String,
+    val items: List<NavTreeLocation>,
+)

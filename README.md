@@ -11,10 +11,10 @@
 
 ## 当前状态
 
-已完成 **Phase 0 工程初始化**：
-- 原生 Android + Jetpack Compose + C++ NDK（`arm64-v8a` / `x86_64`）仓库骨架；
-- 首版 Fluent 2 亮/暗双色板与 Win11 平板优先布局预览壳子（多标签栏、命令栏、面包屑地址栏、左导航栏、主视图与状态栏）；
-- C++ JNI 原生探针（验证 NDK 构建、`stat` / UID / ABI 与存储权限检测）。
+已完成 **Phase 0（工程初始化）与 Phase 1（Fluent 2 设计系统与平板双模交互）**：
+- 原生 Android + Jetpack Compose + C++ NDK（`arm64-v8a` / `x86_64`）仓库骨架与 C++ JNI 探针；
+- 自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 图标与 Win11 24H2 核心控件（无缝融合多标签、地址栏/编辑态、命令栏、可折叠导航树、可调列宽详情表/紧凑/大图标网格、右侧详情预览、状态栏、浮层菜单与弹窗）；
+- 支持双栏 Split View、跨栏剪贴板、键鼠（悬停/右键/矩形框选/快捷键）与触控双模自适应交互，通过 12 项 JVM 单元测试与 3 项平板真机 Compose UI 测试（详见 [Phase 1 验证记录](docs/phase1-fluent2-ui.md)）。
 
 ## 本机开发环境
 

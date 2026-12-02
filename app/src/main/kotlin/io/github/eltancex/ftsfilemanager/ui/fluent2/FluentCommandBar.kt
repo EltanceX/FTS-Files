@@ -1,0 +1,291 @@
+package io.github.eltancex.ftsfilemanager.ui.fluent2
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.vfs.SortDirection
+import io.github.eltancex.ftsfilemanager.vfs.SortField
+import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
+
+@Composable
+fun FluentCommandBar(
+    hasSelection: Boolean,
+    singleSelection: Boolean,
+    clipboardCount: Int,
+    isReadOnlyMount: Boolean,
+    sortField: SortField,
+    sortDirection: SortDirection,
+    viewMode: ViewLayoutMode,
+    showHidden: Boolean,
+    showDetailsPane: Boolean,
+    canShowDetailsToggle: Boolean,
+    onCreateFolder: () -> Unit,
+    onCreateFile: () -> Unit,
+    onCut: () -> Unit,
+    onCopy: () -> Unit,
+    onPaste: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onSelectSortField: (SortField) -> Unit,
+    onToggleSortDirection: () -> Unit,
+    onSelectViewMode: (ViewLayoutMode) -> Unit,
+    onToggleHidden: () -> Unit,
+    onSelectAll: () -> Unit,
+    onInvertSelection: () -> Unit,
+    onCopyCurrentPath: () -> Unit,
+    onToggleDetailsPane: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FluentThemeAccessor.colors
+    var newMenuOpen by remember { mutableStateOf(false) }
+    var sortMenuOpen by remember { mutableStateOf(false) }
+    var viewMenuOpen by remember { mutableStateOf(false) }
+    var overflowMenuOpen by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(colors.layerSubChrome)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // + 新建 Dropdown
+            Box {
+                FluentButton(
+                    label = "新建",
+                    leadingIcon = FluentIcon.Add,
+                    trailingChevron = true,
+                    variant = FluentButtonVariant.STANDARD,
+                    enabled = !isReadOnlyMount,
+                    onClick = { newMenuOpen = true },
+                    modifier = Modifier.testTag("cmd_new"),
+                )
+                FluentMenuFlyout(
+                    expanded = newMenuOpen,
+                    onDismissRequest = { newMenuOpen = false },
+                    entries = listOf(
+                        FluentMenuEntry(
+                            id = "new_folder",
+                            label = "新建文件夹",
+                            icon = FluentIcon.FolderAdd,
+                            shortcut = "Ctrl+Shift+N",
+                            onClick = onCreateFolder,
+                        ),
+                        FluentMenuEntry(
+                            id = "new_file",
+                            label = "新建空文件",
+                            icon = FluentIcon.FileAdd,
+                            onClick = onCreateFile,
+                        ),
+                    ),
+                )
+            }
+
+            FluentVerticalDivider(height = 20.dp, modifier = Modifier.padding(horizontal = 4.dp))
+
+            // Selection / Clipboard actions
+            FluentIconButton(
+                icon = FluentIcon.Cut,
+                contentDescription = "剪切",
+                enabled = hasSelection && !isReadOnlyMount,
+                onClick = onCut,
+                modifier = Modifier.testTag("cmd_cut"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.Copy,
+                contentDescription = "复制",
+                enabled = hasSelection,
+                onClick = onCopy,
+                modifier = Modifier.testTag("cmd_copy"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.Paste,
+                contentDescription = "粘贴",
+                enabled = clipboardCount > 0 && !isReadOnlyMount,
+                badgeCount = clipboardCount,
+                onClick = onPaste,
+                modifier = Modifier.testTag("cmd_paste"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.Rename,
+                contentDescription = "重命名",
+                enabled = singleSelection && !isReadOnlyMount,
+                onClick = onRename,
+                modifier = Modifier.testTag("cmd_rename"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.Delete,
+                contentDescription = "删除",
+                enabled = hasSelection && !isReadOnlyMount,
+                danger = hasSelection && !isReadOnlyMount,
+                onClick = onDelete,
+                modifier = Modifier.testTag("cmd_delete"),
+            )
+
+            FluentVerticalDivider(height = 20.dp, modifier = Modifier.padding(horizontal = 4.dp))
+
+            // Sort Dropdown
+            Box {
+                FluentButton(
+                    label = "排序: ${sortField.label}",
+                    leadingIcon = FluentIcon.Sort,
+                    trailingChevron = true,
+                    onClick = { sortMenuOpen = true },
+                    modifier = Modifier.testTag("cmd_sort"),
+                )
+                FluentMenuFlyout(
+                    expanded = sortMenuOpen,
+                    onDismissRequest = { sortMenuOpen = false },
+                    entries = SortField.entries.map { field ->
+                        FluentMenuEntry(
+                            id = "sort_${field.name}",
+                            label = field.label,
+                            checked = field == sortField,
+                            onClick = { onSelectSortField(field) },
+                        )
+                    } + listOf(
+                        FluentMenuEntry.divider("sort_div"),
+                        FluentMenuEntry(
+                            id = "sort_asc",
+                            label = "升序 (A→Z)",
+                            checked = sortDirection == SortDirection.ASC,
+                            onClick = { if (sortDirection != SortDirection.ASC) onToggleSortDirection() },
+                        ),
+                        FluentMenuEntry(
+                            id = "sort_desc",
+                            label = "降序 (Z→A)",
+                            checked = sortDirection == SortDirection.DESC,
+                            onClick = { if (sortDirection != SortDirection.DESC) onToggleSortDirection() },
+                        ),
+                    ),
+                )
+            }
+
+            // View Mode Dropdown
+            Box {
+                val viewIcon = when (viewMode) {
+                    ViewLayoutMode.DETAILS -> FluentIcon.ViewDetails
+                    ViewLayoutMode.COMPACT -> FluentIcon.ViewCompact
+                    ViewLayoutMode.GRID -> FluentIcon.ViewGrid
+                }
+                FluentButton(
+                    label = "视图",
+                    leadingIcon = viewIcon,
+                    trailingChevron = true,
+                    onClick = { viewMenuOpen = true },
+                    modifier = Modifier.testTag("cmd_view"),
+                )
+                FluentMenuFlyout(
+                    expanded = viewMenuOpen,
+                    onDismissRequest = { viewMenuOpen = false },
+                    entries = listOf(
+                        FluentMenuEntry(
+                            id = "view_details",
+                            label = ViewLayoutMode.DETAILS.label,
+                            icon = FluentIcon.ViewDetails,
+                            checked = viewMode == ViewLayoutMode.DETAILS,
+                            onClick = { onSelectViewMode(ViewLayoutMode.DETAILS) },
+                        ),
+                        FluentMenuEntry(
+                            id = "view_compact",
+                            label = ViewLayoutMode.COMPACT.label,
+                            icon = FluentIcon.ViewCompact,
+                            checked = viewMode == ViewLayoutMode.COMPACT,
+                            onClick = { onSelectViewMode(ViewLayoutMode.COMPACT) },
+                        ),
+                        FluentMenuEntry(
+                            id = "view_grid",
+                            label = ViewLayoutMode.GRID.label,
+                            icon = FluentIcon.ViewGrid,
+                            checked = viewMode == ViewLayoutMode.GRID,
+                            onClick = { onSelectViewMode(ViewLayoutMode.GRID) },
+                        ),
+                        FluentMenuEntry.divider("view_div"),
+                        FluentMenuEntry(
+                            id = "toggle_hidden_menu",
+                            label = "显示隐藏文件 (.*)",
+                            shortcut = "Ctrl+H",
+                            checked = showHidden,
+                            onClick = onToggleHidden,
+                        ),
+                    ),
+                )
+            }
+
+            FluentButton(
+                label = "隐藏项",
+                leadingIcon = if (showHidden) FluentIcon.Eye else FluentIcon.EyeOff,
+                active = showHidden,
+                onClick = onToggleHidden,
+                modifier = Modifier.testTag("cmd_hidden"),
+            )
+
+            // Overflow Menu
+            Box {
+                FluentIconButton(
+                    icon = FluentIcon.MoreHorizontal,
+                    contentDescription = "更多操作",
+                    onClick = { overflowMenuOpen = true },
+                    modifier = Modifier.testTag("cmd_overflow"),
+                )
+                FluentMenuFlyout(
+                    expanded = overflowMenuOpen,
+                    onDismissRequest = { overflowMenuOpen = false },
+                    entries = listOf(
+                        FluentMenuEntry(
+                            id = "select_all",
+                            label = "全选",
+                            shortcut = "Ctrl+A",
+                            onClick = onSelectAll,
+                        ),
+                        FluentMenuEntry(
+                            id = "invert_selection",
+                            label = "反选",
+                            onClick = onInvertSelection,
+                        ),
+                        FluentMenuEntry.divider("more_div"),
+                        FluentMenuEntry(
+                            id = "copy_dir_path",
+                            label = "复制当前目录路径",
+                            icon = FluentIcon.Copy,
+                            onClick = onCopyCurrentPath,
+                        ),
+                    ),
+                )
+            }
+        }
+
+        if (canShowDetailsToggle) {
+            FluentVerticalDivider(height = 20.dp)
+            FluentButton(
+                label = "详细信息",
+                leadingIcon = FluentIcon.PanelRight,
+                active = showDetailsPane,
+                onClick = onToggleDetailsPane,
+                modifier = Modifier.testTag("cmd_details_pane"),
+            )
+        }
+    }
+}

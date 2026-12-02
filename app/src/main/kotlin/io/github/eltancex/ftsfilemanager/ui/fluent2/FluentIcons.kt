@@ -1,0 +1,624 @@
+package io.github.eltancex.ftsfilemanager.ui.fluent2
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+enum class FluentIcon {
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    Refresh,
+    ChevronRight,
+    ChevronDown,
+    Add,
+    Dismiss,
+    Search,
+    Cut,
+    Copy,
+    Paste,
+    Rename,
+    Delete,
+    Sort,
+    ViewDetails,
+    ViewCompact,
+    ViewGrid,
+    Eye,
+    EyeOff,
+    SplitPane,
+    PanelRight,
+    MoreHorizontal,
+    MoreVertical,
+    Shield,
+    Drive,
+    Pin,
+    Home,
+    Terminal,
+    Sun,
+    Moon,
+    Keyboard,
+    MousePointer,
+    TouchPointer,
+    Check,
+    Info,
+    Edit,
+    FolderAdd,
+    FileAdd,
+    Menu,
+}
+
+@Composable
+fun FluentGlyph(
+    icon: FluentIcon,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp,
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val stroke = Stroke(width = w * 0.095f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        when (icon) {
+            FluentIcon.ArrowLeft -> {
+                drawLine(tint, Offset(w * 0.8f, h * 0.5f), Offset(w * 0.22f, h * 0.5f), stroke.width, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.48f, h * 0.24f)
+                        lineTo(w * 0.2f, h * 0.5f)
+                        lineTo(w * 0.48f, h * 0.76f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.ArrowRight -> {
+                drawLine(tint, Offset(w * 0.2f, h * 0.5f), Offset(w * 0.78f, h * 0.5f), stroke.width, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.52f, h * 0.24f)
+                        lineTo(w * 0.8f, h * 0.5f)
+                        lineTo(w * 0.52f, h * 0.76f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.ArrowUp -> {
+                drawLine(tint, Offset(w * 0.5f, h * 0.82f), Offset(w * 0.5f, h * 0.22f), stroke.width, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.24f, h * 0.48f)
+                        lineTo(w * 0.5f, h * 0.2f)
+                        lineTo(w * 0.76f, h * 0.48f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Refresh -> {
+                drawArc(
+                    color = tint,
+                    startAngle = -55f,
+                    sweepAngle = 295f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.18f, h * 0.18f),
+                    size = Size(w * 0.64f, h * 0.64f),
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.68f, h * 0.14f)
+                        lineTo(w * 0.82f, h * 0.3f)
+                        lineTo(w * 0.62f, h * 0.34f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.ChevronRight -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.38f, h * 0.24f)
+                        lineTo(w * 0.66f, h * 0.5f)
+                        lineTo(w * 0.38f, h * 0.76f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.ChevronDown -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.24f, h * 0.38f)
+                        lineTo(w * 0.5f, h * 0.66f)
+                        lineTo(w * 0.76f, h * 0.38f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Add -> {
+                drawLine(tint, Offset(w * 0.5f, h * 0.2f), Offset(w * 0.5f, h * 0.8f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.2f, h * 0.5f), Offset(w * 0.8f, h * 0.5f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Dismiss -> {
+                drawLine(tint, Offset(w * 0.26f, h * 0.26f), Offset(w * 0.74f, h * 0.74f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.74f, h * 0.26f), Offset(w * 0.26f, h * 0.74f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Search -> {
+                drawCircle(tint, radius = w * 0.26f, center = Offset(w * 0.44f, h * 0.44f), style = stroke)
+                drawLine(tint, Offset(w * 0.64f, h * 0.64f), Offset(w * 0.84f, h * 0.84f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Cut -> {
+                drawCircle(tint, radius = w * 0.13f, center = Offset(w * 0.3f, h * 0.72f), style = stroke)
+                drawCircle(tint, radius = w * 0.13f, center = Offset(w * 0.3f, h * 0.28f), style = stroke)
+                drawLine(tint, Offset(w * 0.41f, h * 0.34f), Offset(w * 0.84f, h * 0.74f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.41f, h * 0.66f), Offset(w * 0.84f, h * 0.26f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Copy -> {
+                drawRoundRect(
+                    tint,
+                    topLeft = Offset(w * 0.34f, h * 0.3f),
+                    size = Size(w * 0.48f, h * 0.54f),
+                    cornerRadius = CornerRadius(w * 0.08f),
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.66f, h * 0.3f)
+                        lineTo(w * 0.66f, h * 0.2f)
+                        lineTo(w * 0.22f, h * 0.2f)
+                        lineTo(w * 0.22f, h * 0.68f)
+                        lineTo(w * 0.34f, h * 0.68f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Paste -> {
+                drawRoundRect(
+                    tint,
+                    topLeft = Offset(w * 0.2f, h * 0.24f),
+                    size = Size(w * 0.6f, h * 0.62f),
+                    cornerRadius = CornerRadius(w * 0.09f),
+                    style = stroke,
+                )
+                drawRoundRect(
+                    tint,
+                    topLeft = Offset(w * 0.36f, h * 0.14f),
+                    size = Size(w * 0.28f, h * 0.16f),
+                    cornerRadius = CornerRadius(w * 0.05f),
+                    style = stroke,
+                )
+            }
+            FluentIcon.Rename, FluentIcon.Edit -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.2f, h * 0.8f)
+                        lineTo(w * 0.38f, h * 0.76f)
+                        lineTo(w * 0.8f, h * 0.34f)
+                        lineTo(w * 0.66f, h * 0.2f)
+                        lineTo(w * 0.24f, h * 0.62f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Delete -> {
+                drawLine(tint, Offset(w * 0.18f, h * 0.28f), Offset(w * 0.82f, h * 0.28f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.38f, h * 0.18f), Offset(w * 0.62f, h * 0.18f), stroke.width, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.27f, h * 0.28f)
+                        lineTo(w * 0.32f, h * 0.82f)
+                        lineTo(w * 0.68f, h * 0.82f)
+                        lineTo(w * 0.73f, h * 0.28f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Sort -> {
+                drawLine(tint, Offset(w * 0.34f, h * 0.22f), Offset(w * 0.34f, h * 0.78f), stroke.width, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.2f, h * 0.36f)
+                        lineTo(w * 0.34f, h * 0.2f)
+                        lineTo(w * 0.48f, h * 0.36f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.66f, h * 0.22f), Offset(w * 0.66f, h * 0.78f), stroke.width, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.52f, h * 0.64f)
+                        lineTo(w * 0.66f, h * 0.8f)
+                        lineTo(w * 0.8f, h * 0.64f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.ViewDetails -> {
+                for (y in listOf(0.28f, 0.5f, 0.72f)) {
+                    drawCircle(tint, radius = w * 0.055f, center = Offset(w * 0.2f, h * y))
+                    drawLine(tint, Offset(w * 0.34f, h * y), Offset(w * 0.84f, h * y), stroke.width, StrokeCap.Round)
+                }
+            }
+            FluentIcon.ViewCompact -> {
+                for (y in listOf(0.22f, 0.41f, 0.6f, 0.79f)) {
+                    drawLine(tint, Offset(w * 0.18f, h * y), Offset(w * 0.82f, h * y), stroke.width, StrokeCap.Round)
+                }
+            }
+            FluentIcon.ViewGrid -> {
+                val r = CornerRadius(w * 0.06f)
+                val s = Size(w * 0.28f, h * 0.28f)
+                drawRoundRect(tint, Offset(w * 0.18f, h * 0.18f), s, r, style = stroke)
+                drawRoundRect(tint, Offset(w * 0.54f, h * 0.18f), s, r, style = stroke)
+                drawRoundRect(tint, Offset(w * 0.18f, h * 0.54f), s, r, style = stroke)
+                drawRoundRect(tint, Offset(w * 0.54f, h * 0.54f), s, r, style = stroke)
+            }
+            FluentIcon.Eye -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.14f, h * 0.5f)
+                        quadraticTo(w * 0.5f, h * 0.18f, w * 0.86f, h * 0.5f)
+                        quadraticTo(w * 0.5f, h * 0.82f, w * 0.14f, h * 0.5f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawCircle(tint, radius = w * 0.12f, center = Offset(w * 0.5f, h * 0.5f))
+            }
+            FluentIcon.EyeOff -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.14f, h * 0.5f)
+                        quadraticTo(w * 0.5f, h * 0.22f, w * 0.86f, h * 0.5f)
+                        quadraticTo(w * 0.5f, h * 0.78f, w * 0.14f, h * 0.5f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.2f, h * 0.2f), Offset(w * 0.8f, h * 0.8f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.SplitPane -> {
+                drawRoundRect(
+                    tint,
+                    Offset(w * 0.14f, h * 0.2f),
+                    Size(w * 0.72f, h * 0.6f),
+                    CornerRadius(w * 0.08f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.5f, h * 0.2f), Offset(w * 0.5f, h * 0.8f), stroke.width)
+            }
+            FluentIcon.PanelRight -> {
+                drawRoundRect(
+                    tint,
+                    Offset(w * 0.14f, h * 0.2f),
+                    Size(w * 0.72f, h * 0.6f),
+                    CornerRadius(w * 0.08f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.62f, h * 0.2f), Offset(w * 0.62f, h * 0.8f), stroke.width)
+            }
+            FluentIcon.MoreHorizontal -> {
+                for (x in listOf(0.24f, 0.5f, 0.76f)) {
+                    drawCircle(tint, radius = w * 0.075f, center = Offset(w * x, h * 0.5f))
+                }
+            }
+            FluentIcon.MoreVertical -> {
+                for (y in listOf(0.24f, 0.5f, 0.76f)) {
+                    drawCircle(tint, radius = w * 0.075f, center = Offset(w * 0.5f, h * y))
+                }
+            }
+            FluentIcon.Shield -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.5f, h * 0.14f)
+                        lineTo(w * 0.82f, h * 0.26f)
+                        lineTo(w * 0.82f, h * 0.52f)
+                        quadraticTo(w * 0.82f, h * 0.74f, w * 0.5f, h * 0.86f)
+                        quadraticTo(w * 0.18f, h * 0.74f, w * 0.18f, h * 0.52f)
+                        lineTo(w * 0.18f, h * 0.26f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Drive -> {
+                drawRoundRect(
+                    tint,
+                    Offset(w * 0.14f, h * 0.28f),
+                    Size(w * 0.72f, h * 0.44f),
+                    CornerRadius(w * 0.09f),
+                    style = stroke,
+                )
+                drawCircle(tint, radius = w * 0.055f, center = Offset(w * 0.72f, h * 0.56f))
+            }
+            FluentIcon.Pin -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.34f, h * 0.18f)
+                        lineTo(w * 0.66f, h * 0.18f)
+                        lineTo(w * 0.62f, h * 0.46f)
+                        lineTo(w * 0.76f, h * 0.56f)
+                        lineTo(w * 0.24f, h * 0.56f)
+                        lineTo(w * 0.38f, h * 0.46f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.5f, h * 0.56f), Offset(w * 0.5f, h * 0.86f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Home -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.16f, h * 0.48f)
+                        lineTo(w * 0.5f, h * 0.18f)
+                        lineTo(w * 0.84f, h * 0.48f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.26f, h * 0.42f)
+                        lineTo(w * 0.26f, h * 0.82f)
+                        lineTo(w * 0.74f, h * 0.82f)
+                        lineTo(w * 0.74f, h * 0.42f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Terminal -> {
+                drawRoundRect(
+                    tint,
+                    Offset(w * 0.14f, h * 0.2f),
+                    Size(w * 0.72f, h * 0.6f),
+                    CornerRadius(w * 0.08f),
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.28f, h * 0.38f)
+                        lineTo(w * 0.42f, h * 0.5f)
+                        lineTo(w * 0.28f, h * 0.62f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.5f, h * 0.62f), Offset(w * 0.7f, h * 0.62f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Sun -> {
+                drawCircle(tint, radius = w * 0.2f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                val rays = listOf(
+                    Offset(0.5f, 0.12f) to Offset(0.5f, 0.2f),
+                    Offset(0.5f, 0.8f) to Offset(0.5f, 0.88f),
+                    Offset(0.12f, 0.5f) to Offset(0.2f, 0.5f),
+                    Offset(0.8f, 0.5f) to Offset(0.88f, 0.5f),
+                    Offset(0.22f, 0.22f) to Offset(0.28f, 0.28f),
+                    Offset(0.72f, 0.72f) to Offset(0.78f, 0.78f),
+                    Offset(0.78f, 0.22f) to Offset(0.72f, 0.28f),
+                    Offset(0.28f, 0.72f) to Offset(0.22f, 0.78f),
+                )
+                rays.forEach { (a, b) ->
+                    drawLine(tint, Offset(w * a.x, h * a.y), Offset(w * b.x, h * b.y), stroke.width, StrokeCap.Round)
+                }
+            }
+            FluentIcon.Moon -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.62f, h * 0.18f)
+                        cubicTo(w * 0.32f, h * 0.22f, w * 0.2f, h * 0.56f, w * 0.44f, h * 0.78f)
+                        cubicTo(w * 0.6f, h * 0.9f, w * 0.82f, h * 0.8f, w * 0.84f, h * 0.64f)
+                        cubicTo(w * 0.64f, h * 0.7f, w * 0.48f, h * 0.52f, w * 0.62f, h * 0.18f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Keyboard -> {
+                drawRoundRect(
+                    tint,
+                    Offset(w * 0.12f, h * 0.26f),
+                    Size(w * 0.76f, h * 0.48f),
+                    CornerRadius(w * 0.08f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.3f, h * 0.6f), Offset(w * 0.7f, h * 0.6f), stroke.width, StrokeCap.Round)
+                for (x in listOf(0.28f, 0.44f, 0.6f, 0.74f)) {
+                    drawCircle(tint, radius = w * 0.04f, center = Offset(w * x, h * 0.42f))
+                }
+            }
+            FluentIcon.MousePointer -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.26f, h * 0.16f)
+                        lineTo(w * 0.26f, h * 0.78f)
+                        lineTo(w * 0.44f, h * 0.62f)
+                        lineTo(w * 0.6f, h * 0.86f)
+                        lineTo(w * 0.7f, h * 0.8f)
+                        lineTo(w * 0.55f, h * 0.56f)
+                        lineTo(w * 0.78f, h * 0.56f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.TouchPointer -> {
+                drawCircle(tint, radius = w * 0.24f, center = Offset(w * 0.5f, h * 0.38f), style = stroke)
+                drawLine(tint, Offset(w * 0.5f, h * 0.38f), Offset(w * 0.5f, h * 0.84f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Check -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.2f, h * 0.52f)
+                        lineTo(w * 0.42f, h * 0.74f)
+                        lineTo(w * 0.82f, h * 0.28f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Info -> {
+                drawCircle(tint, radius = w * 0.36f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+                drawCircle(tint, radius = w * 0.045f, center = Offset(w * 0.5f, h * 0.34f))
+                drawLine(tint, Offset(w * 0.5f, h * 0.46f), Offset(w * 0.5f, h * 0.68f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.FolderAdd -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.14f, h * 0.28f)
+                        lineTo(w * 0.42f, h * 0.28f)
+                        lineTo(w * 0.5f, h * 0.38f)
+                        lineTo(w * 0.86f, h * 0.38f)
+                        lineTo(w * 0.86f, h * 0.78f)
+                        lineTo(w * 0.14f, h * 0.78f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.5f, h * 0.48f), Offset(w * 0.5f, h * 0.68f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.4f, h * 0.58f), Offset(w * 0.6f, h * 0.58f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.FileAdd -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.24f, h * 0.16f)
+                        lineTo(w * 0.58f, h * 0.16f)
+                        lineTo(w * 0.78f, h * 0.36f)
+                        lineTo(w * 0.78f, h * 0.84f)
+                        lineTo(w * 0.24f, h * 0.84f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.5f, h * 0.46f), Offset(w * 0.5f, h * 0.7f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.38f, h * 0.58f), Offset(w * 0.62f, h * 0.58f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Menu -> {
+                for (y in listOf(0.28f, 0.5f, 0.72f)) {
+                    drawLine(tint, Offset(w * 0.18f, h * y), Offset(w * 0.82f, h * y), stroke.width, StrokeCap.Round)
+                }
+            }
+        }
+    }
+}
+
+enum class FileIconCategory {
+    FOLDER,
+    SYMLINK,
+    CODE,
+    DOCUMENT,
+    ARCHIVE,
+    IMAGE,
+    APK,
+    BINARY,
+}
+
+@Composable
+fun FluentFileBadgeIcon(
+    category: FileIconCategory,
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+) {
+    val colors = FluentThemeAccessor.colors
+    Canvas(modifier = modifier.size(size)) {
+        when (category) {
+            FileIconCategory.FOLDER -> drawWin11Folder(colors.folderAmber, colors.folderAmberFront)
+            FileIconCategory.SYMLINK -> {
+                drawWin11Folder(colors.symlinkCyan.copy(alpha = 0.75f), colors.symlinkCyan)
+                val w = this.size.width
+                val h = this.size.height
+                val stroke = Stroke(width = w * 0.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.52f, h * 0.74f)
+                        lineTo(w * 0.78f, h * 0.48f)
+                        moveTo(w * 0.58f, h * 0.48f)
+                        lineTo(w * 0.78f, h * 0.48f)
+                        lineTo(w * 0.78f, h * 0.68f)
+                    },
+                    Color.White,
+                    style = stroke,
+                )
+            }
+            FileIconCategory.CODE -> drawWin11FileSheet(colors.codeBlue, colors.layerContent)
+            FileIconCategory.DOCUMENT -> drawWin11FileSheet(colors.accent, colors.layerContent)
+            FileIconCategory.ARCHIVE -> drawWin11FileSheet(colors.archivePurple, colors.layerContent)
+            FileIconCategory.IMAGE -> drawWin11FileSheet(colors.imageGreen, colors.layerContent)
+            FileIconCategory.APK -> drawWin11FileSheet(colors.apkTeal, colors.layerContent)
+            FileIconCategory.BINARY -> drawWin11FileSheet(colors.textSecondary, colors.layerContent)
+        }
+    }
+}
+
+private fun DrawScope.drawWin11Folder(backColor: Color, frontColor: Color) {
+    val w = size.width
+    val h = size.height
+    val back = Path().apply {
+        moveTo(w * 0.1f, h * 0.24f)
+        lineTo(w * 0.42f, h * 0.24f)
+        lineTo(w * 0.52f, h * 0.34f)
+        lineTo(w * 0.9f, h * 0.34f)
+        lineTo(w * 0.9f, h * 0.82f)
+        lineTo(w * 0.1f, h * 0.82f)
+        close()
+    }
+    drawPath(back, backColor)
+    drawRoundRect(
+        color = frontColor,
+        topLeft = Offset(w * 0.1f, h * 0.4f),
+        size = Size(w * 0.8f, h * 0.44f),
+        cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
+    )
+}
+
+private fun DrawScope.drawWin11FileSheet(accent: Color, pageFill: Color) {
+    val w = size.width
+    val h = size.height
+    val stroke = Stroke(width = w * 0.08f, join = StrokeJoin.Round)
+    val sheet = Path().apply {
+        moveTo(w * 0.2f, h * 0.12f)
+        lineTo(w * 0.6f, h * 0.12f)
+        lineTo(w * 0.82f, h * 0.34f)
+        lineTo(w * 0.82f, h * 0.88f)
+        lineTo(w * 0.2f, h * 0.88f)
+        close()
+    }
+    drawPath(sheet, pageFill)
+    drawPath(sheet, accent, style = stroke)
+    drawPath(
+        Path().apply {
+            moveTo(w * 0.58f, h * 0.12f)
+            lineTo(w * 0.58f, h * 0.36f)
+            lineTo(w * 0.82f, h * 0.36f)
+        },
+        accent.copy(alpha = 0.7f),
+        style = stroke,
+    )
+    drawLine(accent, Offset(w * 0.32f, h * 0.54f), Offset(w * 0.68f, h * 0.54f), w * 0.09f, StrokeCap.Round)
+    drawLine(accent.copy(alpha = 0.7f), Offset(w * 0.32f, h * 0.7f), Offset(w * 0.56f, h * 0.7f), w * 0.09f, StrokeCap.Round)
+}
