@@ -79,6 +79,7 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIcon
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIconButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
+import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
@@ -110,6 +111,7 @@ fun FluentFileViewport(
     onClickSortColumn: (SortField) -> Unit,
     onResizeColumn: (String, Float) -> Unit,
     onRequestAllFilesPermission: () -> Unit,
+    onConnectPrivileged: (AccessBackend) -> Unit = {},
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -319,6 +321,20 @@ fun FluentFileViewport(
                                     variant = FluentButtonVariant.ACCENT,
                                     onClick = onRequestAllFilesPermission,
                                     modifier = Modifier.testTag("grant_all_files_btn"),
+                                )
+                            }
+                            val reqPriv = tab.requiresPrivilegedBackend
+                            if (reqPriv != null) {
+                                FluentButton(
+                                    label = if (reqPriv == AccessBackend.ROOT) {
+                                        "显式连接 Root (libsu)"
+                                    } else {
+                                        "连接 Shizuku 服务"
+                                    },
+                                    leadingIcon = FluentIcon.Shield,
+                                    variant = FluentButtonVariant.ACCENT,
+                                    onClick = { onConnectPrivileged(reqPriv) },
+                                    modifier = Modifier.testTag("connect_priv_btn"),
                                 )
                             }
                         }

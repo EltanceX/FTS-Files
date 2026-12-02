@@ -7,10 +7,12 @@ import android.os.Environment
 import android.os.storage.StorageManager
 import android.system.OsConstants
 import io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs
+import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import java.io.File
 
 class OrdinaryPosixVfsRepository(
     private val context: Context,
+    private val privilegedManager: PrivilegedBackendManager? = null,
 ) : VfsRepository {
     override val isRealFileSystem: Boolean = true
     override val supportsWriteMutations: Boolean = true
@@ -93,52 +95,116 @@ class OrdinaryPosixVfsRepository(
 
         val devItems = listOf(
             NavTreeLocation("android_data", "/Android/data", PathFormat.childPath(root, "Android/data"), AccessBackend.SHIZUKU),
+            NavTreeLocation("android_obb", "/Android/obb", PathFormat.childPath(root, "Android/obb"), AccessBackend.SHIZUKU),
             NavTreeLocation("local_tmp", "/data/local/tmp", "/data/local/tmp", AccessBackend.SHIZUKU),
         )
 
-        val rootItems = listOf(
-            NavTreeLocation("rootfs", "/ (rootfs)", "/", AccessBackend.ROOT, isReadOnly = true),
-            NavTreeLocation("data_data", "/data/data", "/data/data", AccessBackend.ROOT),
-            NavTreeLocation("system_bin", "/system/bin", "/system/bin", AccessBackend.ROOT, isReadOnly = true),
-        )
+        val rootState = privilegedManager?.state?.value?.root
+        val rootItems = if (rootState != null && rootState.isConnected && rootState.mounts.isNotEmpty()) {
+            buildList {
+                add(NavTreeLocation("root_data_data", "/data/data", "/data/data", AccessBackend.ROOT))
+                add(NavTreeLocation("root_local_tmp", "/data/local/tmp", "/data/local/tmp", AccessBackend.ROOT))
+                add(NavTreeLocation("root_data_media", "/data/media/0", "/data/media/0", AccessBackend.ROOT))
+                rootState.mounts.take(10).forEachIndexed { idx, mnt ->
+                    if (mnt.mountPoint !in setOf("/data/data", "/data/local/tmp", "/data/media/0")) {
+                        val label = "${mnt.mountPoint} (${mnt.fsType})"
+                        add(
+                            NavTreeLocation(
+                                id = "root_mnt_$idx",
+                                title = label,
+                                path = mnt.mountPoint,
+                                backend = AccessBackend.ROOT,
+                                isReadOnly = mnt.isReadOnly,
+                            ),
+                        )
+                    }
+                }
+            }
+        } else {
+            listOf(
+                NavTreeLocation("rootfs", "/ (rootfs)", "/", AccessBackend.ROOT, isReadOnly = true),
+                NavTreeLocation("data_data", "/data/data", "/data/data", AccessBackend.ROOT),
+                NavTreeLocation("root_tmp", "/data/local/tmp", "/data/local/tmp", AccessBackend.ROOT),
+                NavTreeLocation("system_bin", "/system/bin", "/system/bin", AccessBackend.ROOT, isReadOnly = true),
+            )
+        }
+
+        val rootTitle = if (rootState?.isConnected == true) {
+            "Root 挂载视图 (uid=0)"
+        } else {
+            "Root 挂载视图 (未连接)"
+        }
 
         return listOf(
             NavTreeSection("quick", "快速访问", quickItems),
             NavTreeSection("volumes", "存储卷与本机目录", volumeItems),
-            NavTreeSection("dev", "开发者入口", devItems),
-            NavTreeSection("root", "Root 挂载视图 (Phase 4)", rootItems),
+            NavTreeSection("dev", "开发者入口 (Shizuku/Root)", devItems),
+            NavTreeSection("root", rootTitle, rootItems),
         )
     }
 
-    override fun listDirectory(path: String): VfsListResult {
+    override fun listDirectory(path: String, backend: AccessBackend): VfsListResult {
         val norm = PathFormat.normalizePosixPath(path)
+
+        if (backend != AccessBackend.ORDINARY) {
+            val mgr = privilegedManager
+            val service = mgr?.serviceFor(backend)
+            if (mgr == null || service == null) {
+                // If user asked for Shizuku path while Root IS connected, still prompt clearly for the requested backend
+                val hint = if (backend == AccessBackend.SHIZUKU) {
+                    "尚未连接 Shizuku 服务。可点击下方按钮连接 Shizuku（免 Root），或在顶栏切换连接 Root。"
+                } else {
+                    "尚未连接 libsu Root 服务。点击下方按钮显式授权并连接 Root 挂载命名空间。"
+                }
+                return VfsListResult(
+                    entries = emptyList(),
+                    isReadOnlyMount = isReadOnlyPath(norm, backend),
+                    errorMessage = hint,
+                    requiresPrivilegedBackend = backend,
+                )
+            }
+            val mount = mgr.statMountViaService(service, norm)
+            val isRo = if (mount.errnoCode == 0) mount.isReadOnly else isReadOnlyPath(norm, backend)
+            val listed = mgr.listDirectoryViaService(service, norm, isReadOnlyMount = isRo)
+            if (listed.errnoCode != 0) {
+                return VfsListResult(
+                    entries = emptyList(),
+                    isReadOnlyMount = isRo,
+                    totalSpaceBytes = mount.totalBytes,
+                    availableSpaceBytes = mount.availableBytes,
+                    errorMessage = formatErrnoMessage(norm, listed.errnoCode, backend, needsAllFiles = false),
+                )
+            }
+            return VfsListResult(
+                entries = listed.entries,
+                isReadOnlyMount = isRo,
+                totalSpaceBytes = mount.totalBytes,
+                availableSpaceBytes = mount.availableBytes,
+            )
+        }
+
         val mount = NativePosixFs.statMountAndSpace(norm)
-        val isRo = if (mount.errnoCode == 0) mount.isReadOnly else isReadOnlyPath(norm)
+        val isRo = if (mount.errnoCode == 0) mount.isReadOnly else isReadOnlyPath(norm, backend)
         val needsPerm = isSharedStoragePath(norm) && !hasAllFilesAccess()
 
         val listed = NativePosixFs.listDirectory(norm, isReadOnlyMount = isRo)
         if (listed.errnoCode != 0) {
-            val message = when (listed.errnoCode) {
-                OsConstants.EACCES, OsConstants.EPERM -> when {
-                    needsPerm -> "尚未授予「所有文件访问权限」，无法读取共享存储目录：$norm"
-                    norm.startsWith(PathFormat.childPath(primaryStorageRoot, "Android/data")) ||
-                        norm.startsWith(PathFormat.childPath(primaryStorageRoot, "Android/obb")) ->
-                        "Android 11+ 限制普通应用访问此目录，将在 Phase 4 通过 Shizuku / Root 接入。"
-                    norm.startsWith("/data") || norm.startsWith("/system") ->
-                        "普通应用 UID 无权读取 $norm，将在 Phase 4 通过 libsu RootService 接入。"
-                    else -> "无权读取目录：$norm (errno=${listed.errnoCode})"
-                }
-                OsConstants.ENOENT -> "目录不存在：$norm"
-                OsConstants.ENOTDIR -> "目标不是目录：$norm"
-                else -> "无法读取目录 $norm (errno=${listed.errnoCode})"
+            val suggestPriv = when {
+                (listed.errnoCode == OsConstants.EACCES || listed.errnoCode == OsConstants.EPERM) &&
+                    (norm.startsWith(PathFormat.childPath(primaryStorageRoot, "Android/data")) ||
+                        norm.startsWith(PathFormat.childPath(primaryStorageRoot, "Android/obb"))) -> AccessBackend.SHIZUKU
+                (listed.errnoCode == OsConstants.EACCES || listed.errnoCode == OsConstants.EPERM) &&
+                    (norm.startsWith("/data") || norm.startsWith("/system")) -> AccessBackend.ROOT
+                else -> null
             }
             return VfsListResult(
                 entries = emptyList(),
                 isReadOnlyMount = isRo,
                 totalSpaceBytes = mount.totalBytes,
                 availableSpaceBytes = mount.availableBytes,
-                errorMessage = message,
+                errorMessage = formatErrnoMessage(norm, listed.errnoCode, backend, needsAllFiles = needsPerm),
                 requiresAllFilesPermission = needsPerm,
+                requiresPrivilegedBackend = suggestPriv,
             )
         }
 
@@ -147,20 +213,36 @@ class OrdinaryPosixVfsRepository(
             isReadOnlyMount = isRo,
             totalSpaceBytes = mount.totalBytes,
             availableSpaceBytes = mount.availableBytes,
-            errorMessage = null,
             requiresAllFilesPermission = needsPerm,
         )
     }
 
-    override fun isDirectory(path: String): Boolean {
+    override fun isDirectory(path: String, backend: AccessBackend): Boolean {
         val norm = PathFormat.normalizePosixPath(path)
         if (norm == "/") return true
+        if (backend != AccessBackend.ORDINARY) {
+            val service = privilegedManager?.serviceFor(backend)
+            if (service != null) {
+                val brief = runCatching { service.statBrief(norm) }.getOrNull()
+                if (brief != null && brief.size >= 2 && brief[0] == 0L) {
+                    return brief[1] == 0L
+                }
+            }
+        }
         val file = File(norm)
         return file.isDirectory || norm.startsWith("/data") || norm.startsWith("/system") || norm.startsWith("/storage")
     }
 
-    override fun isReadOnlyPath(path: String): Boolean {
+    override fun isReadOnlyPath(path: String, backend: AccessBackend): Boolean {
         val norm = PathFormat.normalizePosixPath(path)
+        if (backend != AccessBackend.ORDINARY) {
+            val mgr = privilegedManager
+            val service = mgr?.serviceFor(backend)
+            if (mgr != null && service != null) {
+                val mount = mgr.statMountViaService(service, norm)
+                if (mount.errnoCode == 0) return mount.isReadOnly
+            }
+        }
         val mount = NativePosixFs.statMountAndSpace(norm)
         if (mount.errnoCode == 0) return mount.isReadOnly
         return norm == "/" || norm == "/system" || norm.startsWith("/system/") || norm.startsWith("/vendor")
@@ -175,23 +257,132 @@ class OrdinaryPosixVfsRepository(
         }
     }
 
-    override fun loadEntryDetails(entry: FsEntry): EntryPreviewDetails {
-        val selinux = NativePosixFs.readSelinuxContext(entry.path)
+    override fun loadEntryDetails(entry: FsEntry, backend: AccessBackend): EntryPreviewDetails {
+        val service = if (backend != AccessBackend.ORDINARY) privilegedManager?.serviceFor(backend) else null
+        val brief = if (service != null) {
+            runCatching { service.statBrief(entry.path) }.getOrNull()
+        } else {
+            NativePosixFs.statBriefRaw(entry.path)
+        }
+        val selinux = if (service != null) {
+            runCatching { service.readSelinuxContext(entry.path) }.getOrNull()
+        } else {
+            NativePosixFs.readSelinuxContext(entry.path)
+        }
         val textSnippet = if (entry.kind == FsEntryKind.FILE && isTextPreviewCandidate(entry)) {
-            NativePosixFs.readBoundedTextPreview(entry.path, maxBytes = 32_768)
+            if (service != null) {
+                runCatching { service.readBoundedPreview(entry.path, 32_768) }.getOrNull()
+            } else {
+                NativePosixFs.readBoundedTextPreview(entry.path, maxBytes = 32_768)
+            }
         } else {
             null
         }
-        val apkSummary = if (entry.kind == FsEntryKind.FILE && entry.extensionLower == "apk") {
+        val apkSummary = if (backend == AccessBackend.ORDINARY && entry.kind == FsEntryKind.FILE && entry.extensionLower == "apk") {
             readApkSummary(entry.path)
         } else {
             null
         }
+        val okBrief = brief != null && brief.size >= 5 && brief[0] == 0L
         return EntryPreviewDetails(
             selinuxContext = selinux ?: "无读取权限或文件系统不支持",
             textSnippet = textSnippet,
             apkInfoSummary = apkSummary,
+            rawModeBits = if (okBrief) (brief[2].toInt() and 0xFFF) else null,
+            rawUid = if (okBrief) brief[3].toInt() else null,
+            rawGid = if (okBrief) brief[4].toInt() else null,
         )
+    }
+
+    override fun createSymlink(
+        parentPath: String,
+        linkName: String,
+        target: String,
+        backend: AccessBackend,
+    ): Result<Unit> {
+        val cleanName = linkName.trim()
+        val cleanTarget = target.trim()
+        if (cleanName.isEmpty() || '/' in cleanName || cleanTarget.isEmpty()) {
+            return Result.failure(IllegalArgumentException("链接名或目标路径无效"))
+        }
+        val linkPath = PathFormat.childPath(parentPath, cleanName)
+        val rc = if (backend != AccessBackend.ORDINARY) {
+            val service = privilegedManager?.serviceFor(backend)
+                ?: return Result.failure(IllegalStateException("请先连接 ${backend.displayLabel}"))
+            runCatching { service.createSymlink(cleanTarget, linkPath) }.getOrDefault(-1)
+        } else {
+            NativePosixFs.createSymlink(cleanTarget, linkPath)
+        }
+        return if (rc == 0) Result.success(Unit) else Result.failure(IllegalStateException("创建符号链接失败 (errno=$rc)"))
+    }
+
+    override fun applyAttributes(
+        path: String,
+        backend: AccessBackend,
+        chmodMode: Int?,
+        chownUid: Int?,
+        chownGid: Int?,
+        selinuxContext: String?,
+    ): Result<Unit> {
+        val norm = PathFormat.normalizePosixPath(path)
+        val service = if (backend != AccessBackend.ORDINARY) {
+            privilegedManager?.serviceFor(backend)
+                ?: return Result.failure(IllegalStateException("请先连接 ${backend.displayLabel}"))
+        } else {
+            null
+        }
+
+        val errors = mutableListOf<String>()
+        if (chmodMode != null) {
+            val rc = if (service != null) {
+                runCatching { service.chmodEntry(norm, chmodMode) }.getOrDefault(-1)
+            } else {
+                NativePosixFs.chmodEntry(norm, chmodMode)
+            }
+            if (rc != 0) errors += "chmod 失败 (errno=$rc)"
+        }
+        if (chownUid != null || chownGid != null) {
+            val u = chownUid ?: -1
+            val g = chownGid ?: -1
+            val rc = if (service != null) {
+                runCatching { service.chownEntry(norm, u, g) }.getOrDefault(-1)
+            } else {
+                NativePosixFs.chownEntry(norm, u, g)
+            }
+            if (rc != 0) errors += "chown 失败 (errno=$rc)"
+        }
+        if (!selinuxContext.isNullOrBlank()) {
+            val ctx = selinuxContext.trim()
+            val rc = if (service != null) {
+                runCatching { service.setSelinuxContext(norm, ctx) }.getOrDefault(-1)
+            } else {
+                NativePosixFs.setSelinuxContext(norm, ctx)
+            }
+            if (rc != 0) errors += "SELinux 上下文设置失败 (errno=$rc)"
+        }
+        return if (errors.isEmpty()) Result.success(Unit) else Result.failure(IllegalStateException(errors.joinToString("；")))
+    }
+
+    private fun formatErrnoMessage(
+        norm: String,
+        errno: Int,
+        backend: AccessBackend,
+        needsAllFiles: Boolean,
+    ): String = when (errno) {
+        OsConstants.EACCES, OsConstants.EPERM -> when {
+            needsAllFiles -> "尚未授予「所有文件访问权限」，无法读取共享存储目录：$norm"
+            backend == AccessBackend.ORDINARY &&
+                (norm.startsWith(PathFormat.childPath(primaryStorageRoot, "Android/data")) ||
+                    norm.startsWith(PathFormat.childPath(primaryStorageRoot, "Android/obb"))) ->
+                "普通权限无法访问 $norm，请连接 Shizuku 或 Root。"
+            backend == AccessBackend.ORDINARY ->
+                "普通应用 UID 无权读取 $norm，请连接 Root 后访问。"
+            else -> "${backend.displayLabel} 仍受 SELinux 或用户加密状态限制，无法读取 $norm (errno=$errno)"
+        }
+        OsConstants.ENOENT -> "目录不存在：$norm"
+        OsConstants.ENOTDIR -> "目标不是目录：$norm"
+        -2 -> "${backend.displayLabel} 连接已中断，请重新连接后刷新。"
+        else -> "无法读取目录 $norm (errno=$errno)"
     }
 
     private fun isSharedStoragePath(norm: String): Boolean {
@@ -202,7 +393,6 @@ class OrdinaryPosixVfsRepository(
     private fun isTextPreviewCandidate(entry: FsEntry): Boolean {
         val ext = entry.extensionLower
         if (ext in TEXT_EXTENSIONS) return true
-        // Also allow small extensionless files (e.g., Makefile, README, LICENSE) up to 256 KiB
         val size = entry.sizeBytes ?: return false
         return '.' !in entry.name && size in 1..262_144L
     }

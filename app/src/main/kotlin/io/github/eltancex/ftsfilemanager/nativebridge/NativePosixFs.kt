@@ -34,8 +34,11 @@ object NativePosixFs {
 
     private external fun listDirectoryPackedNative(path: String, maxEntries: Int): ByteArray?
     private external fun statMountAndSpaceNative(path: String): LongArray?
+    private external fun statBriefNative(path: String): LongArray?
+    private external fun readSymlinkTargetNative(path: String): String?
     private external fun readSelinuxContextNative(path: String): String?
     private external fun readBoundedPreviewNative(path: String, maxBytes: Int): String?
+    private external fun readMountInfoRawNative(): String?
     private external fun createDirectoryNative(path: String, mode: Int): Int
     private external fun createEmptyFileNative(path: String, mode: Int): Int
     private external fun renameEntryNative(srcPath: String, dstPath: String, replaceExisting: Boolean): Int
@@ -43,8 +46,23 @@ object NativePosixFs {
     private external fun createSymlinkNative(target: String, linkPath: String): Int
     private external fun copyTimestampsNative(srcPath: String, dstPath: String): Int
     private external fun statDeviceIdNative(path: String): Long
+    private external fun chmodEntryNative(path: String, mode: Int): Int
+    private external fun chownEntryNative(path: String, uid: Int, gid: Int): Int
+    private external fun setSelinuxContextNative(path: String, context: String): Int
 
     val isNativeLoaded: Boolean get() = loaded
+
+    fun listDirectoryPackedRaw(dirPath: String, maxEntries: Int = 200_000): ByteArray? =
+        if (loaded) listDirectoryPackedNative(dirPath, maxEntries) else null
+
+    fun statBriefRaw(path: String): LongArray? =
+        if (loaded) statBriefNative(path) else null
+
+    fun readSymlinkTarget(path: String): String? =
+        if (loaded) runCatching { readSymlinkTargetNative(path) }.getOrNull() else null
+
+    fun readMountInfoRaw(): String =
+        if (loaded) runCatching { readMountInfoRawNative().orEmpty() }.getOrDefault("") else ""
 
     fun createDirectory(path: String, mode: Int = 0b111_111_101): Int =
         if (loaded) createDirectoryNative(path, mode) else -1
@@ -66,6 +84,15 @@ object NativePosixFs {
 
     fun statDeviceId(path: String): Long =
         if (loaded) statDeviceIdNative(path) else -1L
+
+    fun chmodEntry(path: String, mode: Int): Int =
+        if (loaded) chmodEntryNative(path, mode) else -1
+
+    fun chownEntry(path: String, uid: Int, gid: Int): Int =
+        if (loaded) chownEntryNative(path, uid, gid) else -1
+
+    fun setSelinuxContext(path: String, context: String): Int =
+        if (loaded) setSelinuxContextNative(path, context) else -1
 
     fun listDirectory(dirPath: String, isReadOnlyMount: Boolean, maxEntries: Int = 200_000): NativeDirListResult {
         if (!loaded) return NativeDirListResult(errnoCode = -1, entries = emptyList())

@@ -128,10 +128,14 @@ data class VfsListResult(
     val availableSpaceBytes: Long = -1L,
     val errorMessage: String? = null,
     val requiresAllFilesPermission: Boolean = false,
+    val requiresPrivilegedBackend: AccessBackend? = null,
 )
 
 data class EntryPreviewDetails(
     val selinuxContext: String? = null,
     val textSnippet: String? = null,
     val apkInfoSummary: String? = null,
+    val rawUid: Int? = null,
+    val rawGid: Int? = null,
+    val rawModeBits: Int? = null,
 )

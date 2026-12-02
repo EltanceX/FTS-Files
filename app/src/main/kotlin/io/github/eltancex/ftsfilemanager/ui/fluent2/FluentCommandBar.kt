@@ -17,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.privileged.ConnectionPhase
+import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
@@ -33,13 +35,16 @@ fun FluentCommandBar(
     showHidden: Boolean,
     showDetailsPane: Boolean,
     canShowDetailsToggle: Boolean,
+    privilegedState: PrivilegedConnectionsState,
     onCreateFolder: () -> Unit,
     onCreateFile: () -> Unit,
+    onCreateSymlink: () -> Unit,
     onCut: () -> Unit,
     onCopy: () -> Unit,
     onPaste: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    onOpenProperties: () -> Unit,
     onSelectSortField: (SortField) -> Unit,
     onToggleSortDirection: () -> Unit,
     onSelectViewMode: (ViewLayoutMode) -> Unit,
@@ -48,6 +53,10 @@ fun FluentCommandBar(
     onInvertSelection: () -> Unit,
     onCopyCurrentPath: () -> Unit,
     onToggleDetailsPane: () -> Unit,
+    onConnectRoot: () -> Unit,
+    onDisconnectRoot: () -> Unit,
+    onConnectShizuku: () -> Unit,
+    onDisconnectShizuku: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -55,6 +64,7 @@ fun FluentCommandBar(
     var sortMenuOpen by remember { mutableStateOf(false) }
     var viewMenuOpen by remember { mutableStateOf(false) }
     var overflowMenuOpen by remember { mutableStateOf(false) }
+    var privilegedMenuOpen by remember { mutableStateOf(false) }
 
     Row(
         modifier = modifier
@@ -99,6 +109,12 @@ fun FluentCommandBar(
                             icon = FluentIcon.FileAdd,
                             onClick = onCreateFile,
                         ),
+                        FluentMenuEntry(
+                            id = "new_symlink",
+                            label = "新建符号链接",
+                            icon = FluentIcon.Terminal,
+                            onClick = onCreateSymlink,
+                        ),
                     ),
                 )
             }
@@ -142,6 +158,13 @@ fun FluentCommandBar(
                 danger = hasSelection && !isReadOnlyMount,
                 onClick = onDelete,
                 modifier = Modifier.testTag("cmd_delete"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.Info,
+                contentDescription = "属性与权限",
+                enabled = singleSelection,
+                onClick = onOpenProperties,
+                modifier = Modifier.testTag("cmd_properties"),
             )
 
             FluentVerticalDivider(height = 20.dp, modifier = Modifier.padding(horizontal = 4.dp))
@@ -241,6 +264,60 @@ fun FluentCommandBar(
                 onClick = onToggleHidden,
                 modifier = Modifier.testTag("cmd_hidden"),
             )
+
+            // Privileged Backends (Root / Shizuku) Explicit Control
+            Box {
+                val rootConnected = privilegedState.root.isConnected
+                val shizukuConnected = privilegedState.shizuku.isConnected
+                val label = when {
+                    rootConnected -> "Root: uid=0"
+                    privilegedState.root.phase == ConnectionPhase.CONNECTING -> "Root 连接中"
+                    shizukuConnected -> "Shizuku: 已连"
+                    else -> "超级用户"
+                }
+                FluentButton(
+                    label = label,
+                    leadingIcon = FluentIcon.Shield,
+                    trailingChevron = true,
+                    active = rootConnected || shizukuConnected,
+                    onClick = { privilegedMenuOpen = true },
+                    modifier = Modifier.testTag("cmd_privileged"),
+                )
+                FluentMenuFlyout(
+                    expanded = privilegedMenuOpen,
+                    onDismissRequest = { privilegedMenuOpen = false },
+                    minWidth = 250.dp,
+                    entries = listOf(
+                        FluentMenuEntry(
+                            id = "priv_root_action",
+                            label = if (rootConnected) "断开 Root (pid=${privilegedState.root.pid ?: "-"})" else "连接 Root (libsu)",
+                            icon = FluentIcon.Shield,
+                            checked = rootConnected,
+                            danger = rootConnected,
+                            onClick = { if (rootConnected) onDisconnectRoot() else onConnectRoot() },
+                        ),
+                        FluentMenuEntry(
+                            id = "priv_root_status",
+                            label = privilegedState.root.message ?: "Root 状态: ${privilegedState.root.phase.label}",
+                            enabled = false,
+                        ),
+                        FluentMenuEntry.divider("priv_div"),
+                        FluentMenuEntry(
+                            id = "priv_shizuku_action",
+                            label = if (shizukuConnected) "断开 Shizuku (uid=${privilegedState.shizuku.uid ?: "-"})" else "连接 Shizuku (UID 2000)",
+                            icon = FluentIcon.Terminal,
+                            checked = shizukuConnected,
+                            danger = shizukuConnected,
+                            onClick = { if (shizukuConnected) onDisconnectShizuku() else onConnectShizuku() },
+                        ),
+                        FluentMenuEntry(
+                            id = "priv_shizuku_status",
+                            label = privilegedState.shizuku.message ?: "Shizuku 状态: ${privilegedState.shizuku.phase.label}",
+                            enabled = false,
+                        ),
+                    ),
+                )
+            }
 
             // Overflow Menu
             Box {

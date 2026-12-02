@@ -54,15 +54,15 @@ class MockVfsRepository : VfsRepository {
 
     fun stat(path: String): FsEntry? = entriesByPath[PathFormat.normalizePosixPath(path)]
 
-    override fun isDirectory(path: String): Boolean = stat(path)?.isDirectory == true
+    override fun isDirectory(path: String, backend: AccessBackend): Boolean = stat(path)?.isDirectory == true
 
-    override fun listDirectory(path: String): VfsListResult {
+    override fun listDirectory(path: String, backend: AccessBackend): VfsListResult {
         val norm = PathFormat.normalizePosixPath(path)
         val entry = entriesByPath[norm]
         if (entry == null || !entry.isDirectory) {
             return VfsListResult(
                 entries = emptyList(),
-                isReadOnlyMount = isReadOnlyPath(norm),
+                isReadOnlyMount = isReadOnlyPath(norm, backend),
                 errorMessage = "目录不存在: $norm",
             )
         }
@@ -71,13 +71,13 @@ class MockVfsRepository : VfsRepository {
         }
         return VfsListResult(
             entries = items,
-            isReadOnlyMount = isReadOnlyPath(norm),
+            isReadOnlyMount = isReadOnlyPath(norm, backend),
             totalSpaceBytes = 256L * 1024 * 1024 * 1024,
             availableSpaceBytes = 142L * 1024 * 1024 * 1024,
         )
     }
 
-    override fun isReadOnlyPath(path: String): Boolean {
+    override fun isReadOnlyPath(path: String, backend: AccessBackend): Boolean {
         val norm = PathFormat.normalizePosixPath(path)
         return norm == "/" || norm == "/system" || norm.startsWith("/system/")
     }
@@ -91,10 +91,62 @@ class MockVfsRepository : VfsRepository {
         }
     }
 
-    override fun loadEntryDetails(entry: FsEntry): EntryPreviewDetails = EntryPreviewDetails(
+    override fun loadEntryDetails(entry: FsEntry, backend: AccessBackend): EntryPreviewDetails = EntryPreviewDetails(
         selinuxContext = entry.selinuxContext,
         textSnippet = entry.previewSnippet,
+        rawModeBits = io.github.eltancex.ftsfilemanager.privileged.MountInfoParser.parsePosixStringToModeBits(entry.posixMode),
+        rawUid = 0,
+        rawGid = 0,
     )
+
+    override fun createSymlink(
+        parentPath: String,
+        linkName: String,
+        target: String,
+        backend: AccessBackend,
+    ): Result<Unit> {
+        val clean = linkName.trim()
+        if (clean.isEmpty() || '/' in clean || target.isBlank()) {
+            return Result.failure(IllegalArgumentException("无效符号链接"))
+        }
+        val linkPath = PathFormat.childPath(parentPath, clean)
+        if (exists(linkPath)) return Result.failure(IllegalStateException("目标已存在"))
+        addSymlink(linkPath, target.trim(), "2026-12-02 20:00")
+        return Result.success(Unit)
+    }
+
+    override fun applyAttributes(
+        path: String,
+        backend: AccessBackend,
+        chmodMode: Int?,
+        chownUid: Int?,
+        chownGid: Int?,
+        selinuxContext: String?,
+    ): Result<Unit> {
+        val norm = PathFormat.normalizePosixPath(path)
+        val existing = entriesByPath[norm] ?: return Result.failure(IllegalStateException("找不到条目"))
+        val updatedMode = if (chmodMode != null) {
+            io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs.formatPosixMode(
+                (if (existing.isDirectory) 0x4000 else 0x8000) or (chmodMode and 0xFFF),
+                existing.kind,
+            )
+        } else {
+            existing.posixMode
+        }
+        val updatedOwner = if (chownUid != null || chownGid != null) {
+            val u = chownUid?.let { io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs.formatAndroidUid(it) } ?: "0"
+            val g = chownGid?.let { io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs.formatAndroidUid(it) } ?: "0"
+            "$u:$g"
+        } else {
+            existing.owner
+        }
+        entriesByPath[norm] = existing.copy(
+            posixMode = updatedMode,
+            owner = updatedOwner,
+            selinuxContext = selinuxContext?.takeIf { it.isNotBlank() } ?: existing.selinuxContext,
+        )
+        return Result.success(Unit)
+    }
 
     override fun createDirectory(parentPath: String, name: String): Result<FsEntry> {
         val cleanName = name.trim()

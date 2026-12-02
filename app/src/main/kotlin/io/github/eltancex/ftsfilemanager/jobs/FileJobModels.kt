@@ -1,5 +1,7 @@
 package io.github.eltancex.ftsfilemanager.jobs
 
+import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
+
 enum class FileJobKind(val verb: String) {
     COPY("正在复制"),
     MOVE("正在移动"),
@@ -73,36 +75,50 @@ data class FileJobSnapshot(
 
 sealed interface FileJobRequest {
     val targetDirPath: String?
+    val sourceBackend: AccessBackend
+    val targetBackend: AccessBackend
 
     data class Copy(
         val sourcePaths: List<String>,
         override val targetDirPath: String,
+        override val sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        override val targetBackend: AccessBackend = AccessBackend.ORDINARY,
     ) : FileJobRequest
 
     data class Move(
         val sourcePaths: List<String>,
         override val targetDirPath: String,
+        override val sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        override val targetBackend: AccessBackend = AccessBackend.ORDINARY,
     ) : FileJobRequest
 
     data class Delete(
         val targetPaths: List<String>,
         override val targetDirPath: String?,
+        override val sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        override val targetBackend: AccessBackend = sourceBackend,
     ) : FileJobRequest
 
     data class CreateDirectory(
         override val targetDirPath: String,
         val name: String,
+        override val sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        override val targetBackend: AccessBackend = sourceBackend,
     ) : FileJobRequest
 
     data class CreateFile(
         override val targetDirPath: String,
         val name: String,
+        override val sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        override val targetBackend: AccessBackend = sourceBackend,
     ) : FileJobRequest
 
     data class Rename(
         val sourcePath: String,
         val newName: String,
         override val targetDirPath: String,
+        override val sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        override val targetBackend: AccessBackend = sourceBackend,
     ) : FileJobRequest
 }
 

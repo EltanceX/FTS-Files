@@ -49,6 +49,7 @@ data class TabState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val requiresAllFilesPermission: Boolean = false,
+    val requiresPrivilegedBackend: AccessBackend? = null,
     val totalSpaceBytes: Long = -1L,
     val availableSpaceBytes: Long = -1L,
 ) {
@@ -71,7 +72,14 @@ data class ColumnWidthState(
 
 sealed interface ExplorerDialogState {
     data class CreateItem(val isDirectory: Boolean) : ExplorerDialogState
+    data object CreateSymlink : ExplorerDialogState
     data class Rename(val targetEntry: FsEntry) : ExplorerDialogState
+    data class Properties(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+        val isReadOnlyMount: Boolean,
+    ) : ExplorerDialogState
+
     data class DeleteConfirm(
         val targets: List<FsEntry>,
         val isRootContext: Boolean,
@@ -140,8 +148,8 @@ class ExplorerController(
     init {
         jobManager?.addMutationListener(jobListener)
         if (repository.isRealFileSystem && asyncScope != null) {
-            state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, keepSelection = false) }
-            scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, keepSelection = false)
+            state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, tab.backend, keepSelection = false) }
+            scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, state.secondaryTab.backend, keepSelection = false)
         }
     }
 
@@ -200,7 +208,7 @@ class ExplorerController(
                 isLoading = true,
             )
         }
-        val listed = repository.listDirectory(norm)
+        val listed = repository.listDirectory(norm, backend)
         return applyListResult(
             TabState(
                 id = id,
@@ -242,6 +250,7 @@ class ExplorerController(
             isLoading = false,
             errorMessage = listed.errorMessage,
             requiresAllFilesPermission = listed.requiresAllFilesPermission,
+            requiresPrivilegedBackend = listed.requiresPrivilegedBackend,
             selectedPaths = if (keepSelection) {
                 tab.selectedPaths.filterTo(LinkedHashSet()) { it in validPaths }
             } else {
@@ -255,17 +264,17 @@ class ExplorerController(
         )
     }
 
-    private fun scheduleAsyncLoad(tabId: String, path: String, keepSelection: Boolean) {
+    private fun scheduleAsyncLoad(tabId: String, path: String, backend: AccessBackend, keepSelection: Boolean) {
         val scope = asyncScope ?: return
         val gen = (loadGeneration[tabId] ?: 0L) + 1L
         loadGeneration[tabId] = gen
         scope.launch {
             val result = withContext(ioDispatcher) {
-                repository.listDirectory(path)
+                repository.listDirectory(path, backend)
             }
             if (loadGeneration[tabId] != gen) return@launch
             updateTabById(tabId) { current ->
-                if (current.path != PathFormat.normalizePosixPath(path)) current
+                if (current.path != PathFormat.normalizePosixPath(path) || current.backend != backend) current
                 else applyListResult(current, result, keepSelection)
             }
         }
@@ -346,19 +355,19 @@ class ExplorerController(
 
     private fun refreshAllTabsKeepingSelection() {
         if (repository.isRealFileSystem && asyncScope != null) {
-            state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, keepSelection = true) }
-            scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, keepSelection = true)
+            state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, tab.backend, keepSelection = true) }
+            scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, state.secondaryTab.backend, keepSelection = true)
             return
         }
         val cur = state
         setState(
             cur.copy(
                 primaryTabs = cur.primaryTabs.map { tab ->
-                    applyListResult(tab, repository.listDirectory(tab.path), keepSelection = true)
+                    applyListResult(tab, repository.listDirectory(tab.path, tab.backend), keepSelection = true)
                 },
                 secondaryTab = applyListResult(
                     cur.secondaryTab,
-                    repository.listDirectory(cur.secondaryTab.path),
+                    repository.listDirectory(cur.secondaryTab.path, cur.secondaryTab.backend),
                     keepSelection = true,
                 ),
             ),
@@ -399,7 +408,7 @@ class ExplorerController(
             ),
         )
         if (repository.isRealFileSystem && asyncScope != null) {
-            scheduleAsyncLoad(id, newTab.path, keepSelection = false)
+            scheduleAsyncLoad(id, newTab.path, newTab.backend, keepSelection = false)
         }
     }
 
@@ -447,14 +456,16 @@ class ExplorerController(
 
     fun navigateTo(rawPath: String, pane: PaneId = state.activePane, explicitBackend: AccessBackend? = null) {
         val norm = PathFormat.normalizePosixPath(rawPath)
-        if (!repository.isRealFileSystem && !repository.isDirectory(norm)) {
+        if (!repository.isRealFileSystem && !repository.isDirectory(norm, explicitBackend ?: AccessBackend.ORDINARY)) {
             showInfo("路径不存在或不是目录: $norm")
             return
         }
         var targetTabId: String? = null
+        var resolvedBackend = explicitBackend ?: AccessBackend.ORDINARY
         updatePaneTab(pane) { tab ->
             targetTabId = tab.id
             val backend = explicitBackend ?: inferBackendForPath(norm, tab.backend)
+            resolvedBackend = backend
             if (tab.path == norm && tab.backend == backend && !tab.isLoading && tab.errorMessage == null) {
                 tab
             } else {
@@ -474,7 +485,7 @@ class ExplorerController(
         setState(state.copy(activePane = pane, isEditingAddress = false))
         val tabId = targetTabId
         if (repository.isRealFileSystem && asyncScope != null && tabId != null) {
-            scheduleAsyncLoad(tabId, norm, keepSelection = false)
+            scheduleAsyncLoad(tabId, norm, resolvedBackend, keepSelection = false)
         }
     }
 
@@ -511,14 +522,16 @@ class ExplorerController(
     fun goBack(pane: PaneId = state.activePane) {
         var targetTabId: String? = null
         var targetPath: String? = null
+        var targetBackend = AccessBackend.ORDINARY
         updatePaneTab(pane) { tab ->
             val prev = tab.backStack.lastOrNull() ?: return@updatePaneTab tab
             targetTabId = tab.id
             targetPath = prev
+            targetBackend = inferBackendForPath(prev, tab.backend)
             buildTab(
                 id = tab.id,
                 path = prev,
-                backend = inferBackendForPath(prev, tab.backend),
+                backend = targetBackend,
                 backStack = tab.backStack.dropLast(1),
                 forwardStack = listOf(tab.path) + tab.forwardStack,
                 filterQuery = "",
@@ -530,21 +543,23 @@ class ExplorerController(
         val tabId = targetTabId
         val path = targetPath
         if (repository.isRealFileSystem && asyncScope != null && tabId != null && path != null) {
-            scheduleAsyncLoad(tabId, path, keepSelection = false)
+            scheduleAsyncLoad(tabId, path, targetBackend, keepSelection = false)
         }
     }
 
     fun goForward(pane: PaneId = state.activePane) {
         var targetTabId: String? = null
         var targetPath: String? = null
+        var targetBackend = AccessBackend.ORDINARY
         updatePaneTab(pane) { tab ->
             val next = tab.forwardStack.firstOrNull() ?: return@updatePaneTab tab
             targetTabId = tab.id
             targetPath = next
+            targetBackend = inferBackendForPath(next, tab.backend)
             buildTab(
                 id = tab.id,
                 path = next,
-                backend = inferBackendForPath(next, tab.backend),
+                backend = targetBackend,
                 backStack = tab.backStack + tab.path,
                 forwardStack = tab.forwardStack.drop(1),
                 filterQuery = "",
@@ -556,7 +571,7 @@ class ExplorerController(
         val tabId = targetTabId
         val path = targetPath
         if (repository.isRealFileSystem && asyncScope != null && tabId != null && path != null) {
-            scheduleAsyncLoad(tabId, path, keepSelection = false)
+            scheduleAsyncLoad(tabId, path, targetBackend, keepSelection = false)
         }
     }
 
@@ -774,9 +789,9 @@ class ExplorerController(
         if (repository.isRealFileSystem && jobManager != null) {
             if (clip.mode == ClipboardMode.CUT) {
                 setState(state.copy(clipboard = null))
-                jobManager.enqueueMove(clip.sourcePaths, tab.path)
+                jobManager.enqueueMove(clip.sourcePaths, tab.path, clip.sourceBackend, tab.backend)
             } else {
-                jobManager.enqueueCopy(clip.sourcePaths, tab.path)
+                jobManager.enqueueCopy(clip.sourcePaths, tab.path, clip.sourceBackend, tab.backend)
             }
             return
         }
@@ -808,6 +823,8 @@ class ExplorerController(
 
     fun dropPathsIntoPane(sourcePaths: List<String>, targetPane: PaneId, copyMode: Boolean) {
         if (sourcePaths.isEmpty()) return
+        val sourcePane = if (targetPane == PaneId.PRIMARY) PaneId.SECONDARY else PaneId.PRIMARY
+        val sourceTab = if (sourcePane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         val tab = if (targetPane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         if (!repository.supportsWriteMutations) {
             showInfo("当前后端不支持拖放写入")
@@ -818,8 +835,8 @@ class ExplorerController(
             return
         }
         if (repository.isRealFileSystem && jobManager != null) {
-            if (copyMode) jobManager.enqueueCopy(sourcePaths, tab.path)
-            else jobManager.enqueueMove(sourcePaths, tab.path)
+            if (copyMode) jobManager.enqueueCopy(sourcePaths, tab.path, sourceTab.backend, tab.backend)
+            else jobManager.enqueueMove(sourcePaths, tab.path, sourceTab.backend, tab.backend)
         } else {
             repository.paste(sourcePaths, tab.path, move = !copyMode).fold(
                 onSuccess = { created ->
@@ -828,6 +845,94 @@ class ExplorerController(
                     showInfo("已拖放$verb ${created.size} 个项目到 ${tab.title}")
                 },
                 onFailure = { err -> showInfo(err.message ?: "拖放失败") },
+            )
+        }
+    }
+
+    fun openCreateSymlinkDialog() {
+        if (!repository.supportsWriteMutations) {
+            showInfo("当前后端不支持创建符号链接")
+            return
+        }
+        if (state.focusedTab.isReadOnlyMount) {
+            showInfo("只读挂载不可创建符号链接")
+            return
+        }
+        setState(state.copy(activeDialog = ExplorerDialogState.CreateSymlink))
+    }
+
+    fun confirmCreateSymlink(linkName: String, targetPath: String) {
+        val tab = state.focusedTab
+        setState(state.copy(activeDialog = null))
+        val scope = asyncScope
+        if (repository.isRealFileSystem && scope != null) {
+            scope.launch {
+                val res = withContext(ioDispatcher) {
+                    repository.createSymlink(tab.path, linkName, targetPath, tab.backend)
+                }
+                res.fold(
+                    onSuccess = {
+                        refreshAllTabsKeepingSelection()
+                        showInfo("已创建符号链接: $linkName → $targetPath")
+                    },
+                    onFailure = { err -> showInfo(err.message ?: "创建符号链接失败") },
+                )
+            }
+        } else {
+            repository.createSymlink(tab.path, linkName, targetPath, tab.backend).fold(
+                onSuccess = {
+                    refreshAllTabsKeepingSelection()
+                    showInfo("已创建符号链接: $linkName → $targetPath")
+                },
+                onFailure = { err -> showInfo(err.message ?: "创建符号链接失败") },
+            )
+        }
+    }
+
+    fun openPropertiesDialog(entry: FsEntry? = null) {
+        val tab = state.focusedTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.Properties(
+                    targetEntry = target,
+                    backend = tab.backend,
+                    isReadOnlyMount = tab.isReadOnlyMount,
+                ),
+            ),
+        )
+    }
+
+    fun confirmApplyAttributes(
+        path: String,
+        backend: AccessBackend,
+        chmodMode: Int?,
+        chownUid: Int?,
+        chownGid: Int?,
+        selinuxContext: String?,
+    ) {
+        setState(state.copy(activeDialog = null))
+        val scope = asyncScope
+        if (repository.isRealFileSystem && scope != null) {
+            scope.launch {
+                val res = withContext(ioDispatcher) {
+                    repository.applyAttributes(path, backend, chmodMode, chownUid, chownGid, selinuxContext)
+                }
+                res.fold(
+                    onSuccess = {
+                        refreshAllTabsKeepingSelection()
+                        showInfo("已更新属性: ${PathFormat.fileName(path)}")
+                    },
+                    onFailure = { err -> showInfo(err.message ?: "属性修改失败") },
+                )
+            }
+        } else {
+            repository.applyAttributes(path, backend, chmodMode, chownUid, chownGid, selinuxContext).fold(
+                onSuccess = {
+                    refreshAllTabsKeepingSelection()
+                    showInfo("已更新属性: ${PathFormat.fileName(path)}")
+                },
+                onFailure = { err -> showInfo(err.message ?: "属性修改失败") },
             )
         }
     }
@@ -848,8 +953,8 @@ class ExplorerController(
         val tab = state.focusedTab
         if (repository.isRealFileSystem && jobManager != null) {
             setState(state.copy(activeDialog = null))
-            if (isDirectory) jobManager.enqueueCreateDirectory(tab.path, name)
-            else jobManager.enqueueCreateFile(tab.path, name)
+            if (isDirectory) jobManager.enqueueCreateDirectory(tab.path, name, tab.backend)
+            else jobManager.enqueueCreateFile(tab.path, name, tab.backend)
             return
         }
         val result = if (isDirectory) {
@@ -887,7 +992,7 @@ class ExplorerController(
     fun confirmRename(targetPath: String, newName: String) {
         if (repository.isRealFileSystem && jobManager != null) {
             setState(state.copy(activeDialog = null))
-            jobManager.enqueueRename(targetPath, newName)
+            jobManager.enqueueRename(targetPath, newName, state.focusedTab.backend)
             return
         }
         repository.rename(targetPath, newName).fold(
@@ -928,7 +1033,7 @@ class ExplorerController(
     fun confirmDelete(targets: List<FsEntry>) {
         if (repository.isRealFileSystem && jobManager != null) {
             setState(state.copy(activeDialog = null))
-            jobManager.enqueueDelete(targets.map { it.path }, state.focusedTab.path)
+            jobManager.enqueueDelete(targets.map { it.path }, state.focusedTab.path, state.focusedTab.backend)
             return
         }
         repository.delete(targets.map { it.path }).fold(

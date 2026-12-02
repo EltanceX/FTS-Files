@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <memory>
+#include <sstream>
 
 namespace fts {
 namespace {
@@ -189,6 +191,29 @@ MountSpaceInfo statMountAndSpace(const std::string& path) {
     return info;
 }
 
+BriefStatResult statBriefPosix(const std::string& path) {
+    BriefStatResult res{};
+    struct stat st {};
+    if (::lstat(path.c_str(), &st) != 0) {
+        res.err = errno;
+        return res;
+    }
+    res.kind = classifyMode(st.st_mode);
+    res.mode = static_cast<std::uint32_t>(st.st_mode);
+    res.uid = static_cast<std::uint32_t>(st.st_uid);
+    res.gid = static_cast<std::uint32_t>(st.st_gid);
+    res.sizeBytes = S_ISDIR(st.st_mode) ? -1LL : static_cast<std::int64_t>(st.st_size);
+    res.dev = static_cast<std::int64_t>(st.st_dev);
+    return res;
+}
+
+std::string readSymlinkTargetPosix(const std::string& path) {
+    char buf[4096];
+    const ssize_t n = ::readlink(path.c_str(), buf, sizeof(buf) - 1);
+    if (n <= 0) return {};
+    return std::string(buf, static_cast<std::size_t>(n));
+}
+
 std::string readSelinuxContext(const std::string& path) {
     char buf[512];
     const ssize_t n = ::lgetxattr(path.c_str(), "security.selinux", buf, sizeof(buf) - 1);
@@ -261,6 +286,14 @@ BoundedPreviewResult readBoundedTextPreview(const std::string& path, std::size_t
 
     res.text = std::move(data);
     return res;
+}
+
+std::string readMountInfoRaw() {
+    std::ifstream input("/proc/self/mountinfo");
+    if (!input.is_open()) return {};
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
 }
 
 int createDirectoryPosix(const std::string& path, std::uint32_t mode) {
@@ -341,6 +374,34 @@ std::int64_t statDeviceIdPosix(const std::string& path) {
     return static_cast<std::int64_t>(st.st_dev);
 }
 
+int chmodEntryPosix(const std::string& path, std::uint32_t mode) {
+    struct stat st {};
+    if (::lstat(path.c_str(), &st) != 0) {
+        return errno;
+    }
+    if (S_ISLNK(st.st_mode)) {
+        return EOPNOTSUPP;
+    }
+    return ::chmod(path.c_str(), static_cast<mode_t>(mode & 07777u)) == 0 ? 0 : errno;
+}
+
+int chownEntryPosix(const std::string& path, std::int32_t uid, std::int32_t gid) {
+    const uid_t u = uid < 0 ? static_cast<uid_t>(-1) : static_cast<uid_t>(uid);
+    const gid_t g = gid < 0 ? static_cast<gid_t>(-1) : static_cast<gid_t>(gid);
+    return ::lchown(path.c_str(), u, g) == 0 ? 0 : errno;
+}
+
+int setSelinuxContextPosix(const std::string& path, const std::string& context) {
+    if (context.empty()) return EINVAL;
+    return ::lsetxattr(
+        path.c_str(),
+        "security.selinux",
+        context.c_str(),
+        context.size() + 1,
+        0
+    ) == 0 ? 0 : errno;
+}
+
 }  // namespace fts
 
 namespace {
@@ -396,6 +457,37 @@ Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_statMountAndSp
     return arr;
 }
 
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_statBriefNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path) {
+    const fts::BriefStatResult res = fts::statBriefPosix(jstringToUtf8(env, path));
+    jlong values[7] = {
+        static_cast<jlong>(res.err),
+        static_cast<jlong>(res.kind),
+        static_cast<jlong>(res.mode),
+        static_cast<jlong>(res.uid),
+        static_cast<jlong>(res.gid),
+        static_cast<jlong>(res.sizeBytes),
+        static_cast<jlong>(res.dev),
+    };
+    jlongArray arr = env->NewLongArray(7);
+    if (!arr) return nullptr;
+    env->SetLongArrayRegion(arr, 0, 7, values);
+    return arr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_readSymlinkTargetNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path) {
+    const std::string target = fts::readSymlinkTargetPosix(jstringToUtf8(env, path));
+    if (target.empty()) return nullptr;
+    return env->NewStringUTF(target.c_str());
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_readSelinuxContextNative(
     JNIEnv* env,
@@ -422,6 +514,14 @@ Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_readBoundedPre
         return env->NewStringUTF(annotated.c_str());
     }
     return env->NewStringUTF(res.text.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_readMountInfoRawNative(
+    JNIEnv* env,
+    jobject /* this */) {
+    const std::string raw = fts::readMountInfoRaw();
+    return env->NewStringUTF(raw.c_str());
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -494,4 +594,32 @@ Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_statDeviceIdNa
     jobject /* this */,
     jstring path) {
     return static_cast<jlong>(fts::statDeviceIdPosix(jstringToUtf8(env, path)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_chmodEntryNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path,
+    jint mode) {
+    return static_cast<jint>(fts::chmodEntryPosix(jstringToUtf8(env, path), static_cast<std::uint32_t>(mode)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_chownEntryNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path,
+    jint uid,
+    jint gid) {
+    return static_cast<jint>(fts::chownEntryPosix(jstringToUtf8(env, path), static_cast<std::int32_t>(uid), static_cast<std::int32_t>(gid)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_setSelinuxContextNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path,
+    jstring context) {
+    return static_cast<jint>(fts::setSelinuxContextPosix(jstringToUtf8(env, path), jstringToUtf8(env, context)));
 }

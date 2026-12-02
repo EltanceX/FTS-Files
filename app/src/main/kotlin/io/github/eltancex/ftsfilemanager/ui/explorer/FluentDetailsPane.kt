@@ -59,7 +59,8 @@ fun FluentDetailsPane(
     onCopyPath: (String) -> Unit,
     onRenameEntry: (FsEntry) -> Unit,
     onOpenExternal: (FsEntry) -> Unit,
-    loadEntryDetails: suspend (FsEntry) -> EntryPreviewDetails,
+    onOpenProperties: (FsEntry) -> Unit = {},
+    loadEntryDetails: suspend (FsEntry, AccessBackend) -> EntryPreviewDetails,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -110,10 +111,10 @@ fun FluentDetailsPane(
                     mutableStateOf<ImageBitmap?>(null)
                 }
 
-                LaunchedEffect(entry.path, entry.modifiedEpochMs) {
-                    details = withContext(Dispatchers.IO) { loadEntryDetails(entry) }
+                LaunchedEffect(entry.path, entry.modifiedEpochMs, tab.backend) {
+                    details = withContext(Dispatchers.IO) { loadEntryDetails(entry, tab.backend) }
                 }
-                if (loadThumbnail != null && entry.supportsThumbnail) {
+                if (loadThumbnail != null && tab.backend == AccessBackend.ORDINARY && entry.supportsThumbnail) {
                     LaunchedEffect(entry.path, entry.modifiedEpochMs) {
                         previewBmp = loadThumbnail(entry, 256)
                     }
@@ -126,7 +127,7 @@ fun FluentDetailsPane(
                     subtitle = "${entry.typeLabel} · ${PathFormat.formatBytes(entry.sizeBytes)}",
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!entry.isDirectory) {
+                    if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY) {
                         FluentButton(
                             label = "外部打开",
                             variant = FluentButtonVariant.ACCENT,
@@ -135,20 +136,29 @@ fun FluentDetailsPane(
                         )
                     }
                     FluentButton(
+                        label = "属性/权限",
+                        variant = if (entry.isDirectory || tab.backend != AccessBackend.ORDINARY) {
+                            FluentButtonVariant.ACCENT
+                        } else {
+                            FluentButtonVariant.STANDARD
+                        },
+                        onClick = { onOpenProperties(entry) },
+                        modifier = Modifier.testTag("details_properties"),
+                    )
+                    FluentButton(
                         label = "复制路径",
                         leadingIcon = FluentIcon.Copy,
                         variant = FluentButtonVariant.STANDARD,
                         onClick = { onCopyPath(entry.path) },
                     )
-                    if (supportsWriteMutations) {
-                        FluentButton(
-                            label = "重命名",
-                            leadingIcon = FluentIcon.Rename,
-                            variant = FluentButtonVariant.STANDARD,
-                            enabled = !tab.isReadOnlyMount,
-                            onClick = { onRenameEntry(entry) },
-                        )
-                    }
+                }
+                if (supportsWriteMutations && !tab.isReadOnlyMount) {
+                    FluentButton(
+                        label = "重命名",
+                        leadingIcon = FluentIcon.Rename,
+                        variant = FluentButtonVariant.STANDARD,
+                        onClick = { onRenameEntry(entry) },
+                    )
                 }
 
                 FluentHorizontalDivider()

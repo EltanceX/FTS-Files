@@ -23,6 +23,8 @@ import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.nativebridge.NativeProbe
 import io.github.eltancex.ftsfilemanager.open.ExternalOpener
 import io.github.eltancex.ftsfilemanager.preview.MediaPreviewLoader
+import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
+import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerController
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerScreen
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTheme
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var controller: ExplorerController
     private lateinit var previewLoader: MediaPreviewLoader
     private var sharedJobManager: FileJobManager? = null
+    private var privilegedManager: PrivilegedBackendManager? = null
     private var capabilitiesState by mutableStateOf<CapabilitySnapshot?>(null)
     private var lastAllFilesGranted: Boolean? = null
 
@@ -49,17 +52,24 @@ class MainActivity : ComponentActivity() {
         capabilitiesState = initialCaps
         lastAllFilesGranted = initialCaps.allFilesAccessGranted
 
+        val privMgr = if (useMock) null else PrivilegedBackendManager.getShared(applicationContext)
+        privilegedManager = privMgr
+
         val repository = if (useMock) {
             MockVfsRepository()
         } else {
-            OrdinaryPosixVfsRepository(applicationContext)
+            OrdinaryPosixVfsRepository(applicationContext, privMgr)
         }
         val jobs = if (useMock) {
             null
         } else {
-            FileJobManager.getShared { active ->
-                if (active) FileJobForegroundService.ensureStarted(applicationContext)
-            }
+            val opsProvider = privMgr?.let { BackendAwareOpsProvider(it) }
+            FileJobManager.getShared(
+                opsResolver = opsProvider?.let { provider -> provider::resolveAdapter },
+                onForegroundNeeded = { active ->
+                    if (active) FileJobForegroundService.ensureStarted(applicationContext)
+                },
+            )
         }
         sharedJobManager = jobs
         controller = ExplorerController(
@@ -90,6 +100,7 @@ class MainActivity : ComponentActivity() {
                     onToggleTheme = { isDarkTheme = !isDarkTheme },
                     controller = controller,
                     jobManager = sharedJobManager,
+                    privilegedManager = privilegedManager,
                     onRequestAllFilesPermission = ::openAllFilesAccessSettings,
                     onOpenExternal = { entry ->
                         ExternalOpener.openEntry(this@MainActivity, entry).onFailure { err ->
@@ -104,6 +115,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        privilegedManager?.refreshShizukuAvailability()
         val updated = NativeProbe.collect(applicationContext)
         capabilitiesState = updated
         if (lastAllFilesGranted != updated.allFilesAccessGranted) {

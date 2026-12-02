@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.JobManagerUiState
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
+import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
+import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
@@ -102,21 +104,46 @@ fun ExplorerScreen(
     onToggleTheme: () -> Unit,
     controller: ExplorerController = remember { ExplorerController() },
     jobManager: FileJobManager? = controller.jobManager,
+    privilegedManager: PrivilegedBackendManager? = null,
     onRequestAllFilesPermission: () -> Unit = {},
     onOpenExternal: (FsEntry) -> Unit = {},
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
 ) {
     val uiState by controller.uiState.collectAsState()
     val jobState = jobManager?.uiState?.collectAsState()?.value ?: JobManagerUiState()
+    val privilegedState = privilegedManager?.state?.collectAsState()?.value ?: PrivilegedConnectionsState()
     val focusedTab = uiState.focusedTab
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
     val context = LocalContext.current
     val filterFocusRequester = remember { FocusRequester() }
-    val navSections = remember(controller) { controller.repository.navigationSections() }
+    val navSections = remember(controller, privilegedState.root.phase, privilegedState.root.mounts.size) {
+        controller.repository.navigationSections()
+    }
 
     var contextMenu by remember { mutableStateOf<ContextMenuRequest?>(null) }
     var compactDrawerOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(privilegedState.root.phase, privilegedState.shizuku.phase) {
+        if (privilegedState.root.isConnected || privilegedState.shizuku.isConnected) {
+            controller.refreshAllSilent()
+        }
+        val msg = privilegedState.root.message?.takeIf { privilegedState.root.phase.name in setOf("CONNECTED", "ERROR") }
+            ?: privilegedState.shizuku.message?.takeIf { privilegedState.shizuku.phase.name in setOf("CONNECTED", "ERROR") }
+        if (msg != null) {
+            controller.showInfo(msg)
+        }
+    }
+
+    fun requestPrivilegedBackend(backend: AccessBackend) {
+        when (backend) {
+            AccessBackend.ROOT -> privilegedManager?.connectRoot()
+                ?: controller.showInfo("当前为 Mock 模式，无法连接真实 Root 服务")
+            AccessBackend.SHIZUKU -> privilegedManager?.connectShizuku()
+                ?: controller.showInfo("当前为 Mock 模式，无法连接真实 Shizuku 服务")
+            AccessBackend.ORDINARY -> Unit
+        }
+    }
 
     LaunchedEffect(uiState.infoMessage) {
         if (uiState.infoMessage != null) {
@@ -206,6 +233,10 @@ fun ExplorerScreen(
                     }
                     event.isAltPressed && event.key == Key.P -> {
                         controller.toggleDetailsPane()
+                        true
+                    }
+                    event.isAltPressed && event.key == Key.Enter -> {
+                        controller.openPropertiesDialog()
                         true
                     }
                     event.key == Key.F2 -> {
@@ -300,13 +331,16 @@ fun ExplorerScreen(
                 showHidden = focusedTab.showHidden,
                 showDetailsPane = uiState.showDetailsPane,
                 canShowDetailsToggle = isExpanded && !uiState.isSplitView,
+                privilegedState = privilegedState,
                 onCreateFolder = { controller.openCreateDialog(isDirectory = true) },
                 onCreateFile = { controller.openCreateDialog(isDirectory = false) },
+                onCreateSymlink = controller::openCreateSymlinkDialog,
                 onCut = controller::cutSelection,
                 onCopy = controller::copySelection,
                 onPaste = controller::pasteClipboard,
                 onRename = { controller.openRenameDialog() },
                 onDelete = { controller.openDeleteDialog() },
+                onOpenProperties = { controller.openPropertiesDialog() },
                 onSelectSortField = { field -> controller.setSortField(field) },
                 onToggleSortDirection = controller::toggleSortDirection,
                 onSelectViewMode = controller::setViewMode,
@@ -315,6 +349,16 @@ fun ExplorerScreen(
                 onInvertSelection = controller::invertSelection,
                 onCopyCurrentPath = { copyPathToSystemClipboard(focusedTab.path) },
                 onToggleDetailsPane = controller::toggleDetailsPane,
+                onConnectRoot = { requestPrivilegedBackend(AccessBackend.ROOT) },
+                onDisconnectRoot = {
+                    privilegedManager?.disconnectRoot()
+                    controller.refreshAllSilent()
+                },
+                onConnectShizuku = { requestPrivilegedBackend(AccessBackend.SHIZUKU) },
+                onDisconnectShizuku = {
+                    privilegedManager?.disconnectShizuku()
+                    controller.refreshAllSilent()
+                },
             )
 
             FluentHorizontalDivider()
@@ -366,6 +410,7 @@ fun ExplorerScreen(
                                     onClickSortColumn = { f -> controller.setSortField(f, PaneId.PRIMARY) },
                                     onResizeColumn = controller::resizeColumn,
                                     onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                    onConnectPrivileged = ::requestPrivilegedBackend,
                                     onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.PRIMARY, copy) },
                                     loadThumbnail = loadThumbnail,
                                     modifier = Modifier.weight(uiState.splitRatio),
@@ -415,6 +460,7 @@ fun ExplorerScreen(
                                     onClickSortColumn = { f -> controller.setSortField(f, PaneId.SECONDARY) },
                                     onResizeColumn = controller::resizeColumn,
                                     onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                    onConnectPrivileged = ::requestPrivilegedBackend,
                                     onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.SECONDARY, copy) },
                                     loadThumbnail = loadThumbnail,
                                     modifier = Modifier.weight(1f - uiState.splitRatio),
@@ -443,6 +489,7 @@ fun ExplorerScreen(
                                 onClickSortColumn = { f -> controller.setSortField(f, PaneId.PRIMARY) },
                                 onResizeColumn = controller::resizeColumn,
                                 onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                onConnectPrivileged = ::requestPrivilegedBackend,
                                 onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.PRIMARY, copy) },
                                 loadThumbnail = loadThumbnail,
                                 modifier = Modifier.fillMaxSize(),
@@ -542,6 +589,15 @@ fun ExplorerScreen(
                                     add(FluentMenuEntry.divider("ctx_d2"))
                                     add(
                                         FluentMenuEntry(
+                                            id = "ctx_properties",
+                                            label = "属性与权限",
+                                            icon = FluentIcon.Info,
+                                            shortcut = "Alt+Enter",
+                                            onClick = { controller.openPropertiesDialog(menuReq.entry) },
+                                        ),
+                                    )
+                                    add(
+                                        FluentMenuEntry(
                                             id = "ctx_rename",
                                             label = "重命名",
                                             icon = FluentIcon.Rename,
@@ -605,6 +661,7 @@ fun ExplorerScreen(
                             onCopyPath = ::copyPathToSystemClipboard,
                             onRenameEntry = { entry -> controller.openRenameDialog(entry) },
                             onOpenExternal = onOpenExternal,
+                            onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
                             loadEntryDetails = controller.repository::loadEntryDetails,
                             loadThumbnail = loadThumbnail,
                             modifier = Modifier.width(292.dp),
@@ -682,6 +739,32 @@ fun ExplorerScreen(
                     )
                 }
             }
+            is ExplorerDialogState.CreateSymlink -> {
+                FluentCreateSymlinkDialog(
+                    parentPath = focusedTab.path,
+                    onDismiss = controller::dismissDialog,
+                    onConfirm = { name, target -> controller.confirmCreateSymlink(name, target) },
+                )
+            }
+            is ExplorerDialogState.Properties -> {
+                FluentPropertiesDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    isReadOnlyMount = dialog.isReadOnlyMount,
+                    loadDetails = controller.repository::loadEntryDetails,
+                    onDismiss = controller::dismissDialog,
+                    onApply = { mode, uid, gid, selinux ->
+                        controller.confirmApplyAttributes(
+                            path = dialog.targetEntry.path,
+                            backend = dialog.backend,
+                            chmodMode = mode,
+                            chownUid = uid,
+                            chownGid = gid,
+                            selinuxContext = selinux,
+                        )
+                    },
+                )
+            }
             is ExplorerDialogState.Rename -> {
                 var inputName by remember(dialog) { mutableStateOf(dialog.targetEntry.name) }
                 FluentDialog(
@@ -741,6 +824,7 @@ fun ExplorerScreen(
                         "Alt+← / Alt+→ / Backspace" to "后退 / 前进 / 上一级目录",
                         "Ctrl+C / X / V / A" to "复制 / 剪切 / 粘贴 / 全选",
                         "Ctrl+Shift+N / F2 / Del" to "新建文件夹 / 重命名 / 删除",
+                        "Alt+Enter" to "属性与权限 (chmod / chown / SELinux)",
                         "Ctrl+H / Space / F5" to "隐藏项 / 详情栏 / 刷新",
                         "鼠标拖拽空白处 / 双栏拖放" to "矩形框选 / 跨栏拖拽移动",
                     )
@@ -790,6 +874,7 @@ private fun ExplorerPaneContainer(
     onClickSortColumn: (SortField) -> Unit,
     onResizeColumn: (String, Float) -> Unit,
     onRequestAllFilesPermission: () -> Unit,
+    onConnectPrivileged: (AccessBackend) -> Unit,
     onDropPaths: (List<String>, Boolean) -> Unit,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     modifier: Modifier = Modifier,
@@ -928,6 +1013,7 @@ private fun ExplorerPaneContainer(
                 onClickSortColumn = onClickSortColumn,
                 onResizeColumn = onResizeColumn,
                 onRequestAllFilesPermission = onRequestAllFilesPermission,
+                onConnectPrivileged = onConnectPrivileged,
                 loadThumbnail = loadThumbnail,
                 modifier = Modifier.weight(1f),
             )

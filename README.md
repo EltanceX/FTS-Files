@@ -11,10 +11,10 @@
 
 ## 当前状态
 
-已完成 **Phase 0～Phase 3（Fluent 2 平板优先 UI + C++20 POSIX VFS + 文件任务引擎与前台服务）**：
-- 原生 Android + Jetpack Compose + C++20 NDK（`arm64-v8a` / `x86_64`）与 `FTS1` 二进制目录读取及 POSIX 原生写原语（Debug 下真机 10,000 条目录列表耗时 `402ms`）；
-- 自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 图标与 Win11 24H2 核心控件（无缝融合多标签、地址栏/编辑态、命令栏、可折叠导航树、可调列宽详情表/紧凑/大图标网格、右侧详情预览、状态栏、任务进度浮窗、冲突弹窗与快捷键体系）；
-- 支持 0ms 即时选中、双栏 Split View 与跨栏拖放、真实存储卷与容量显示、`MANAGE_EXTERNAL_STORAGE` 引导、异步图片/视频/APK 缩略图与有界文本预览、安全外部打开，以及可暂停/取消的流式复制/移动/删除与 `dataSync` 前台服务（详见 [Phase 1](docs/phase1-fluent2-ui.md) · [Phase 2](docs/phase2-ordinary-vfs.md) · [Phase 3](docs/phase3-file-jobs.md)）。
+已完成 **Phase 0～Phase 4（Fluent 2 平板优先 UI + C++20 POSIX VFS + 文件任务引擎 + Root/Shizuku 超级用户后端）**：
+- 原生 Android + Jetpack Compose + C++20 NDK（`arm64-v8a` / `x86_64`）与 `FTS1` 二进制目录读取、POSIX 写原语及 `chmod`/`lchown`/`lsetxattr` 权限原语（Debug 下真机 10,000 条目录列表耗时 `402ms`）；
+- 自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 图标与 Win11 24H2 核心控件（无缝融合多标签、地址栏/编辑态、命令栏、可折叠导航树、可调列宽详情表/紧凑/大图标网格、右侧详情预览、状态栏、任务进度浮窗、冲突弹窗、属性/权限矩阵弹窗与快捷键体系）；
+- 支持 0ms 即时选中、双栏 Split View 与跨栏拖放、真实存储卷与容量显示、`MANAGE_EXTERNAL_STORAGE` 引导、异步图片/视频/APK 缩略图与有界文本预览、安全外部打开、可暂停/取消的流式复制/移动/删除与 `dataSync` 前台服务，以及显式 `libsu 6.0.0 RootService` + `Shizuku` 特权后端、动态 `/proc/self/mountinfo` 挂载视图、符号链接与 POSIX/UID:GID/SELinux 属性编辑（详见 [Phase 1](docs/phase1-fluent2-ui.md) · [Phase 2](docs/phase2-ordinary-vfs.md) · [Phase 3](docs/phase3-file-jobs.md) · [Phase 4](docs/phase4-privileged-backends.md)）。
 
 ## 本机开发环境
 

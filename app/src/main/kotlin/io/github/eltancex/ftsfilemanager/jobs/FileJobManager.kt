@@ -1,5 +1,6 @@
 package io.github.eltancex.ftsfilemanager.jobs
 
+import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
 class FileJobManager(
     private val executor: LocalFileJobExecutor = LocalFileJobExecutor(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val opsResolver: ((AccessBackend, AccessBackend) -> PosixOpsAdapter)? = null,
     private val onForegroundNeeded: ((Boolean) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -40,40 +42,66 @@ class FileJobManager(
         mutationListeners -= listener
     }
 
-    fun enqueueCopy(sourcePaths: List<String>, targetDirPath: String): String = enqueue(
+    fun enqueueCopy(
+        sourcePaths: List<String>,
+        targetDirPath: String,
+        sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        targetBackend: AccessBackend = AccessBackend.ORDINARY,
+    ): String = enqueue(
         kind = FileJobKind.COPY,
         title = "复制 ${sourcePaths.size} 项 → ${PathFormat.fileName(targetDirPath)}",
-        request = FileJobRequest.Copy(sourcePaths, targetDirPath),
+        request = FileJobRequest.Copy(sourcePaths, targetDirPath, sourceBackend, targetBackend),
     )
 
-    fun enqueueMove(sourcePaths: List<String>, targetDirPath: String): String = enqueue(
+    fun enqueueMove(
+        sourcePaths: List<String>,
+        targetDirPath: String,
+        sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        targetBackend: AccessBackend = AccessBackend.ORDINARY,
+    ): String = enqueue(
         kind = FileJobKind.MOVE,
         title = "移动 ${sourcePaths.size} 项 → ${PathFormat.fileName(targetDirPath)}",
-        request = FileJobRequest.Move(sourcePaths, targetDirPath),
+        request = FileJobRequest.Move(sourcePaths, targetDirPath, sourceBackend, targetBackend),
     )
 
-    fun enqueueDelete(targetPaths: List<String>, parentDirPath: String?): String = enqueue(
+    fun enqueueDelete(
+        targetPaths: List<String>,
+        parentDirPath: String?,
+        backend: AccessBackend = AccessBackend.ORDINARY,
+    ): String = enqueue(
         kind = FileJobKind.DELETE,
         title = "删除 ${targetPaths.size} 个项目",
-        request = FileJobRequest.Delete(targetPaths, parentDirPath),
+        request = FileJobRequest.Delete(targetPaths, parentDirPath, backend, backend),
     )
 
-    fun enqueueCreateDirectory(parentDirPath: String, name: String): String = enqueue(
+    fun enqueueCreateDirectory(
+        parentDirPath: String,
+        name: String,
+        backend: AccessBackend = AccessBackend.ORDINARY,
+    ): String = enqueue(
         kind = FileJobKind.CREATE_DIR,
         title = "新建文件夹: $name",
-        request = FileJobRequest.CreateDirectory(parentDirPath, name),
+        request = FileJobRequest.CreateDirectory(parentDirPath, name, backend, backend),
     )
 
-    fun enqueueCreateFile(parentDirPath: String, name: String): String = enqueue(
+    fun enqueueCreateFile(
+        parentDirPath: String,
+        name: String,
+        backend: AccessBackend = AccessBackend.ORDINARY,
+    ): String = enqueue(
         kind = FileJobKind.CREATE_FILE,
         title = "新建文件: $name",
-        request = FileJobRequest.CreateFile(parentDirPath, name),
+        request = FileJobRequest.CreateFile(parentDirPath, name, backend, backend),
     )
 
-    fun enqueueRename(sourcePath: String, newName: String): String = enqueue(
+    fun enqueueRename(
+        sourcePath: String,
+        newName: String,
+        backend: AccessBackend = AccessBackend.ORDINARY,
+    ): String = enqueue(
         kind = FileJobKind.RENAME,
         title = "重命名 → $newName",
-        request = FileJobRequest.Rename(sourcePath, newName, PathFormat.parentPath(sourcePath)),
+        request = FileJobRequest.Rename(sourcePath, newName, PathFormat.parentPath(sourcePath), backend, backend),
     )
 
     private fun enqueue(
@@ -114,7 +142,15 @@ class FileJobManager(
         scope.launch {
             serialMutex.withLock {
                 try {
-                    val finalSnapshot = executor.execute(
+                    val activeExecutor = if (
+                        opsResolver != null &&
+                        (request.sourceBackend != AccessBackend.ORDINARY || request.targetBackend != AccessBackend.ORDINARY)
+                    ) {
+                        LocalFileJobExecutor(ops = opsResolver.invoke(request.sourceBackend, request.targetBackend))
+                    } else {
+                        executor
+                    }
+                    val finalSnapshot = activeExecutor.execute(
                         jobId = jobId,
                         initialSnapshot = initial,
                         request = request,
@@ -125,6 +161,15 @@ class FileJobManager(
                     controls.remove(jobId)
                     updateJobSnapshot(finalSnapshot)
                     mutationListeners.forEach { it(finalSnapshot) }
+                } catch (err: Exception) {
+                    val failedSnap = initial.copy(
+                        status = FileJobStatus.FAILED,
+                        errorSummary = err.message ?: "特权任务初始化失败",
+                        failedItems = listOf(err.message ?: "未知错误"),
+                    )
+                    controls.remove(jobId)
+                    updateJobSnapshot(failedSnap)
+                    mutationListeners.forEach { it(failedSnap) }
                 } finally {
                     foregroundPromotionJob?.cancel()
                 }
@@ -196,9 +241,15 @@ class FileJobManager(
         @Volatile
         private var sharedInstance: FileJobManager? = null
 
-        fun getShared(onForegroundNeeded: ((Boolean) -> Unit)? = null): FileJobManager {
+        fun getShared(
+            opsResolver: ((AccessBackend, AccessBackend) -> PosixOpsAdapter)? = null,
+            onForegroundNeeded: ((Boolean) -> Unit)? = null,
+        ): FileJobManager {
             return sharedInstance ?: synchronized(this) {
-                sharedInstance ?: FileJobManager(onForegroundNeeded = onForegroundNeeded).also {
+                sharedInstance ?: FileJobManager(
+                    opsResolver = opsResolver,
+                    onForegroundNeeded = onForegroundNeeded,
+                ).also {
                     sharedInstance = it
                 }
             }
