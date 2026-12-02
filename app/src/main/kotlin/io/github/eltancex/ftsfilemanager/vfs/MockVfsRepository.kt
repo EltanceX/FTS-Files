@@ -1,6 +1,9 @@
 package io.github.eltancex.ftsfilemanager.vfs
 
-class MockVfsRepository {
+class MockVfsRepository : VfsRepository {
+    override val isRealFileSystem: Boolean = false
+    override val supportsWriteMutations: Boolean = true
+
     private val entriesByPath = LinkedHashMap<String, FsEntry>()
     private var clockMs: Long = 1_796_140_000_000L
 
@@ -8,7 +11,16 @@ class MockVfsRepository {
         seedInitialTree()
     }
 
-    fun navigationSections(): List<NavTreeSection> = listOf(
+    override fun initialPrimaryTabs(): List<InitialTabSpec> = listOf(
+        InitialTabSpec("内部存储", "/storage/emulated/0", AccessBackend.ORDINARY),
+        InitialTabSpec("Download", "/storage/emulated/0/Download", AccessBackend.ORDINARY),
+        InitialTabSpec("tmp", "/data/local/tmp", AccessBackend.ROOT),
+    )
+
+    override fun initialSecondaryTab(): InitialTabSpec =
+        InitialTabSpec("Projects", "/storage/emulated/0/Documents/Projects", AccessBackend.ORDINARY)
+
+    override fun navigationSections(): List<NavTreeSection> = listOf(
         NavTreeSection(
             id = "quick",
             title = "快速访问",
@@ -42,19 +54,49 @@ class MockVfsRepository {
 
     fun stat(path: String): FsEntry? = entriesByPath[PathFormat.normalizePosixPath(path)]
 
-    fun listDirectory(path: String): List<FsEntry> {
+    override fun isDirectory(path: String): Boolean = stat(path)?.isDirectory == true
+
+    override fun listDirectory(path: String): VfsListResult {
         val norm = PathFormat.normalizePosixPath(path)
-        return entriesByPath.values.filter { entry ->
-            entry.path != norm && PathFormat.parentPath(entry.path) == norm
+        val entry = entriesByPath[norm]
+        if (entry == null || !entry.isDirectory) {
+            return VfsListResult(
+                entries = emptyList(),
+                isReadOnlyMount = isReadOnlyPath(norm),
+                errorMessage = "目录不存在: $norm",
+            )
         }
+        val items = entriesByPath.values.filter { item ->
+            item.path != norm && PathFormat.parentPath(item.path) == norm
+        }
+        return VfsListResult(
+            entries = items,
+            isReadOnlyMount = isReadOnlyPath(norm),
+            totalSpaceBytes = 256L * 1024 * 1024 * 1024,
+            availableSpaceBytes = 142L * 1024 * 1024 * 1024,
+        )
     }
 
-    fun isReadOnlyPath(path: String): Boolean {
+    override fun isReadOnlyPath(path: String): Boolean {
         val norm = PathFormat.normalizePosixPath(path)
         return norm == "/" || norm == "/system" || norm.startsWith("/system/")
     }
 
-    fun createDirectory(parentPath: String, name: String): Result<FsEntry> {
+    override fun resolveSymlinkTarget(entry: FsEntry): String? {
+        val target = entry.symlinkTarget ?: return null
+        return if (target.startsWith('/')) {
+            PathFormat.normalizePosixPath(target)
+        } else {
+            PathFormat.childPath(PathFormat.parentPath(entry.path), target)
+        }
+    }
+
+    override fun loadEntryDetails(entry: FsEntry): EntryPreviewDetails = EntryPreviewDetails(
+        selinuxContext = entry.selinuxContext,
+        textSnippet = entry.previewSnippet,
+    )
+
+    override fun createDirectory(parentPath: String, name: String): Result<FsEntry> {
         val cleanName = name.trim()
         if (cleanName.isEmpty() || cleanName.contains('/')) {
             return Result.failure(IllegalArgumentException("无效文件夹名称"))
@@ -85,7 +127,7 @@ class MockVfsRepository {
         return Result.success(entry)
     }
 
-    fun createFile(parentPath: String, name: String): Result<FsEntry> {
+    override fun createFile(parentPath: String, name: String): Result<FsEntry> {
         val cleanName = name.trim()
         if (cleanName.isEmpty() || cleanName.contains('/')) {
             return Result.failure(IllegalArgumentException("无效文件名称"))
@@ -111,13 +153,13 @@ class MockVfsRepository {
             owner = if (target.startsWith("/data") || target.startsWith("/system")) "root:root" else "u0_a120:ext_data",
             selinuxContext = defaultContextFor(target),
             isReadOnlyMount = isReadOnlyPath(target),
-            previewSnippet = "// Empty file created in Phase 1 mock VFS",
+            previewSnippet = "// Empty file created in mock VFS",
         )
         entriesByPath[target] = entry
         return Result.success(entry)
     }
 
-    fun rename(path: String, newName: String): Result<FsEntry> {
+    override fun rename(path: String, newName: String): Result<FsEntry> {
         val norm = PathFormat.normalizePosixPath(path)
         val cleanName = newName.trim()
         if (cleanName.isEmpty() || cleanName.contains('/')) {
@@ -148,7 +190,7 @@ class MockVfsRepository {
         return Result.success(entriesByPath[newPath]!!)
     }
 
-    fun delete(paths: Collection<String>): Int {
+    override fun delete(paths: Collection<String>): Result<Int> {
         var removedCount = 0
         paths.map { PathFormat.normalizePosixPath(it) }.distinct().forEach { norm ->
             val keys = entriesByPath.keys.filter { it == norm || it.startsWith("$norm/") }
@@ -157,10 +199,10 @@ class MockVfsRepository {
                 removedCount++
             }
         }
-        return removedCount
+        return Result.success(removedCount)
     }
 
-    fun paste(sourcePaths: List<String>, targetDirPath: String, move: Boolean): Result<List<String>> {
+    override fun paste(sourcePaths: List<String>, targetDirPath: String, move: Boolean): Result<List<String>> {
         val targetDir = PathFormat.normalizePosixPath(targetDirPath)
         if (!exists(targetDir)) {
             return Result.failure(IllegalStateException("目标目录不存在: $targetDir"))
@@ -329,7 +371,6 @@ class MockVfsRepository {
         addDir("/storage/emulated/0/Documents/Projects", "2026-12-02 00:30", "drwxrwx---")
         addDir("/storage/emulated/0/Pictures", "2026-12-01 18:10", "drwxrwx---")
 
-        // Files under /storage/emulated/0
         addFile("/storage/emulated/0/.nomedia", 0L, "2026-11-28 11:00", "-rw-rw----")
         addFile(
             "/storage/emulated/0/v1-design.md",
@@ -346,14 +387,12 @@ class MockVfsRepository {
         addFile("/storage/emulated/0/snapshot-2.json", 48_920L, "2026-12-01 20:15", snippet = "{\n  \"nodes\": 100001,\n  \"abi\": \"arm64-v8a\"\n}")
         addFile("/storage/emulated/0/snapshot-10.json", 91_410L, "2026-12-01 20:42", snippet = "{\n  \"nodes\": 1000001,\n  \"medianSec\": 57.82\n}")
 
-        // Download files
         addFile("/storage/emulated/0/Download/fts-filemanager-debug.apk", 12_845_120L, "2026-12-02 00:41")
         addFile("/storage/emulated/0/Download/disksize-arm64-release.apk", 8_942_016L, "2026-12-01 16:40")
         addFile("/storage/emulated/0/Download/ndk-symbols.tar.zst", 64_220_412L, "2026-11-30 14:22")
         addFile("/storage/emulated/0/Download/tablet-layout.png", 278_952L, "2026-12-02 17:51")
         addFile("/storage/emulated/0/Download/.download-cache.log", 4_128L, "2026-12-02 00:10", snippet = "[INFO] cache hit=94% entries=128")
 
-        // Documents & Projects
         addFile(
             "/storage/emulated/0/Documents/notes.md",
             3_812L,
@@ -374,7 +413,6 @@ class MockVfsRepository {
         )
         addFile("/storage/emulated/0/Documents/Projects/.gitignore", 284L, "2026-12-02 00:37", snippet = ".gradle/\nbuild/\nlocal.properties\n.local/")
 
-        // /data & /system (Privileged mock view)
         addDir("/data", "2026-11-30 08:00", "drwxrwx--x", "system:system")
         addDir("/data/local", "2026-11-30 08:00", "drwxr-x--x", "root:root")
         addDir("/data/local/tmp", "2026-12-02 17:50", "drwxrwx--x", "shell:shell")

@@ -93,7 +93,8 @@ class ExplorerControllerTest {
 
     @Test
     fun splitPaneCopyAndCutPasteAcrossPanesAndUniqueConflictSuffix() {
-        val controller = ExplorerController()
+        val mockRepo = io.github.eltancex.ftsfilemanager.vfs.MockVfsRepository()
+        val controller = ExplorerController(repository = mockRepo)
         controller.toggleSplitView()
         assertTrue(controller.state.isSplitView)
 
@@ -105,34 +106,35 @@ class ExplorerControllerTest {
         // Paste into secondary pane twice -> second paste gets unique (1) suffix
         controller.focusPane(PaneId.SECONDARY)
         controller.pasteClipboard(PaneId.SECONDARY)
-        assertTrue(controller.repository.exists("/storage/emulated/0/Documents/Projects/v1-design.md"))
+        assertTrue(mockRepo.exists("/storage/emulated/0/Documents/Projects/v1-design.md"))
 
         controller.pasteClipboard(PaneId.SECONDARY)
-        assertTrue(controller.repository.exists("/storage/emulated/0/Documents/Projects/v1-design (1).md"))
+        assertTrue(mockRepo.exists("/storage/emulated/0/Documents/Projects/v1-design (1).md"))
 
         // Cut the duplicated file back into Download
         controller.selectSingle("/storage/emulated/0/Documents/Projects/v1-design (1).md", PaneId.SECONDARY)
         controller.cutSelection(PaneId.SECONDARY)
         controller.navigateTo("/storage/emulated/0/Download", PaneId.PRIMARY)
         controller.pasteClipboard(PaneId.PRIMARY)
-        assertTrue(controller.repository.exists("/storage/emulated/0/Download/v1-design (1).md"))
-        assertFalse(controller.repository.exists("/storage/emulated/0/Documents/Projects/v1-design (1).md"))
+        assertTrue(mockRepo.exists("/storage/emulated/0/Download/v1-design (1).md"))
+        assertFalse(mockRepo.exists("/storage/emulated/0/Documents/Projects/v1-design (1).md"))
         assertNull(controller.state.clipboard)
     }
 
     @Test
     fun createRenameDeleteAndReadOnlyGuardrails() {
-        val controller = ExplorerController()
+        val mockRepo = io.github.eltancex.ftsfilemanager.vfs.MockVfsRepository()
+        val controller = ExplorerController(repository = mockRepo)
         controller.confirmCreateItem("phase1-demo", isDirectory = true)
-        assertTrue(controller.repository.exists("/storage/emulated/0/phase1-demo"))
+        assertTrue(mockRepo.exists("/storage/emulated/0/phase1-demo"))
 
         controller.confirmRename("/storage/emulated/0/phase1-demo", "phase1-renamed")
-        assertTrue(controller.repository.exists("/storage/emulated/0/phase1-renamed"))
-        assertFalse(controller.repository.exists("/storage/emulated/0/phase1-demo"))
+        assertTrue(mockRepo.exists("/storage/emulated/0/phase1-renamed"))
+        assertFalse(mockRepo.exists("/storage/emulated/0/phase1-demo"))
 
-        val target = controller.repository.stat("/storage/emulated/0/phase1-renamed")!!
+        val target = mockRepo.stat("/storage/emulated/0/phase1-renamed")!!
         controller.confirmDelete(listOf(target))
-        assertFalse(controller.repository.exists("/storage/emulated/0/phase1-renamed"))
+        assertFalse(mockRepo.exists("/storage/emulated/0/phase1-renamed"))
 
         // Navigate to read-only /system/bin and ensure write dialogs are blocked
         controller.navigateTo("/system/bin", explicitBackend = AccessBackend.ROOT)

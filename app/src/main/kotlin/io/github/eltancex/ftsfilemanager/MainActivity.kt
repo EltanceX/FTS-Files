@@ -1,7 +1,11 @@
 package io.github.eltancex.ftsfilemanager
 
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -12,19 +16,51 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.nativebridge.NativeProbe
+import io.github.eltancex.ftsfilemanager.open.ExternalOpener
+import io.github.eltancex.ftsfilemanager.preview.MediaPreviewLoader
+import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerController
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerScreen
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTheme
+import io.github.eltancex.ftsfilemanager.vfs.MockVfsRepository
+import io.github.eltancex.ftsfilemanager.vfs.OrdinaryPosixVfsRepository
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_USE_MOCK_VFS = "fts_use_mock_vfs"
+    }
+
+    private lateinit var controller: ExplorerController
+    private lateinit var previewLoader: MediaPreviewLoader
+    private var capabilitiesState by mutableStateOf<CapabilitySnapshot?>(null)
+    private var lastAllFilesGranted: Boolean? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val capabilities = NativeProbe.collect(applicationContext)
+
+        val useMock = intent?.getBooleanExtra(EXTRA_USE_MOCK_VFS, false) == true
+        val initialCaps = NativeProbe.collect(applicationContext)
+        capabilitiesState = initialCaps
+        lastAllFilesGranted = initialCaps.allFilesAccessGranted
+
+        val repository = if (useMock) {
+            MockVfsRepository()
+        } else {
+            OrdinaryPosixVfsRepository(applicationContext)
+        }
+        controller = ExplorerController(
+            repository = repository,
+            asyncScope = if (useMock) null else lifecycleScope,
+        )
+        previewLoader = MediaPreviewLoader(applicationContext)
 
         setContent {
             val systemDark = isSystemInDarkTheme()
             var isDarkTheme by remember(systemDark) { mutableStateOf(systemDark) }
+            val currentCaps = capabilitiesState ?: initialCaps
 
             LaunchedEffect(isDarkTheme) {
                 val barStyle = if (isDarkTheme) {
@@ -37,11 +73,43 @@ class MainActivity : ComponentActivity() {
 
             FluentTheme(darkTheme = isDarkTheme) {
                 ExplorerScreen(
-                    capabilities = capabilities,
+                    capabilities = currentCaps,
                     isDarkTheme = isDarkTheme,
                     onToggleTheme = { isDarkTheme = !isDarkTheme },
+                    controller = controller,
+                    onRequestAllFilesPermission = ::openAllFilesAccessSettings,
+                    onOpenExternal = { entry ->
+                        ExternalOpener.openEntry(this@MainActivity, entry).onFailure { err ->
+                            controller.showInfo(err.message ?: "无法外部打开: ${entry.name}")
+                        }
+                    },
+                    loadThumbnail = if (useMock) null else previewLoader::loadThumbnail,
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val updated = NativeProbe.collect(applicationContext)
+        capabilitiesState = updated
+        if (lastAllFilesGranted != updated.allFilesAccessGranted) {
+            lastAllFilesGranted = updated.allFilesAccessGranted
+            if (::controller.isInitialized) {
+                controller.refreshAllSilent()
+            }
+        }
+    }
+
+    private fun openAllFilesAccessSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val pkgUri = Uri.parse("package:$packageName")
+        val specific = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri)
+        val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+        runCatching { startActivity(specific) }
+            .recoverCatching { startActivity(fallback) }
+            .onFailure {
+                controller.showInfo("无法打开系统权限设置页，请在系统设置中授予所有文件访问权限")
+            }
     }
 }

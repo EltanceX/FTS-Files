@@ -11,3 +11,4 @@
 ## 阶段验证记录
 
 - [Phase 1：Fluent 2 设计系统与平板双模交互](phase1-fluent2-ui.md)：控件体系、键鼠/触控双模交互、双栏与平板实机验证记录。
+- [Phase 2：0ms 选中优化与 C++ POSIX 普通存储只读 VFS](phase2-ordinary-vfs.md)：`FTS1` 原生目录协议、真实存储卷、异步缩略图/文本预览、外部打开与 10,000 条真机实测。

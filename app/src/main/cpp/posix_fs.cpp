@@ -1,0 +1,348 @@
+#include "posix_fs.h"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <jni.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/xattr.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <limits>
+#include <memory>
+
+namespace fts {
+namespace {
+
+constexpr std::uint32_t kFts1Magic = 0x31535446u;  // "FTS1" little-endian
+
+template <typename T>
+void appendLe(std::vector<std::uint8_t>& out, T value) {
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(&value);
+    out.insert(out.end(), bytes, bytes + sizeof(T));
+}
+
+void writeLe32At(std::vector<std::uint8_t>& out, std::size_t offset, std::uint32_t value) {
+    std::memcpy(out.data() + offset, &value, sizeof(value));
+}
+
+std::uint8_t classifyMode(mode_t mode) {
+    if (S_ISDIR(mode)) return 0;
+    if (S_ISREG(mode)) return 1;
+    if (S_ISLNK(mode)) return 2;
+    return 3;
+}
+
+std::int64_t mtimeMillis(const struct stat& st) {
+    return static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1000LL +
+           static_cast<std::int64_t>(st.st_mtim.tv_nsec) / 1000000LL;
+}
+
+class ScopedFd {
+public:
+    explicit ScopedFd(int fd) : fd_(fd) {}
+    ~ScopedFd() {
+        if (fd_ >= 0) ::close(fd_);
+    }
+    ScopedFd(const ScopedFd&) = delete;
+    ScopedFd& operator=(const ScopedFd&) = delete;
+    int get() const { return fd_; }
+    int release() {
+        int f = fd_;
+        fd_ = -1;
+        return f;
+    }
+private:
+    int fd_;
+};
+
+}  // namespace
+
+std::vector<std::uint8_t> listDirectoryPacked(const std::string& dirPath, std::size_t maxEntries) {
+    std::vector<std::uint8_t> out;
+    out.reserve(4096);
+    appendLe<std::uint32_t>(out, kFts1Magic);
+    appendLe<std::int32_t>(out, 0);  // err placeholder
+    appendLe<std::int32_t>(out, 0);  // count placeholder
+
+    ScopedFd dirFd(::open(dirPath.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (dirFd.get() < 0) {
+        writeLe32At(out, 4, static_cast<std::uint32_t>(errno));
+        return out;
+    }
+
+    int rawDirFd = dirFd.get();
+    std::unique_ptr<DIR, decltype(&closedir)> dir(::fdopendir(dirFd.release()), &::closedir);
+    if (!dir) {
+        writeLe32At(out, 4, static_cast<std::uint32_t>(errno));
+        return out;
+    }
+
+    std::uint32_t count = 0;
+    char linkBuf[4096];
+
+    while (count < maxEntries) {
+        errno = 0;
+        struct dirent* ent = ::readdir(dir.get());
+        if (!ent) {
+            if (errno != 0 && count == 0) {
+                writeLe32At(out, 4, static_cast<std::uint32_t>(errno));
+            }
+            break;
+        }
+        const char* name = ent->d_name;
+        if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) {
+            continue;
+        }
+
+        const std::size_t nameLen = std::strlen(name);
+        if (nameLen == 0 || nameLen > std::numeric_limits<std::uint16_t>::max()) {
+            continue;
+        }
+
+        struct stat st {};
+        std::uint8_t kind = 3;
+        std::uint32_t mode = 0;
+        std::uint32_t uid = 0;
+        std::uint32_t gid = 0;
+        std::int64_t sizeBytes = -1;
+        std::int64_t modMs = 0;
+        std::uint64_t dev = 0;
+        std::uint64_t ino = static_cast<std::uint64_t>(ent->d_ino);
+        std::uint32_t nlink = 0;
+        std::string linkTarget;
+
+        if (::fstatat(rawDirFd, name, &st, AT_SYMLINK_NOFOLLOW) == 0) {
+            kind = classifyMode(st.st_mode);
+            mode = static_cast<std::uint32_t>(st.st_mode);
+            uid = static_cast<std::uint32_t>(st.st_uid);
+            gid = static_cast<std::uint32_t>(st.st_gid);
+            sizeBytes = S_ISDIR(st.st_mode) ? -1LL : static_cast<std::int64_t>(st.st_size);
+            modMs = mtimeMillis(st);
+            dev = static_cast<std::uint64_t>(st.st_dev);
+            ino = static_cast<std::uint64_t>(st.st_ino);
+            nlink = static_cast<std::uint32_t>(st.st_nlink);
+
+            if (S_ISLNK(st.st_mode)) {
+                const ssize_t n = ::readlinkat(rawDirFd, name, linkBuf, sizeof(linkBuf) - 1);
+                if (n > 0) {
+                    const std::size_t clamped = std::min<std::size_t>(
+                        static_cast<std::size_t>(n),
+                        std::numeric_limits<std::uint16_t>::max()
+                    );
+                    linkTarget.assign(linkBuf, clamped);
+                }
+            }
+        } else {
+            // Fallback to dirent d_type if entry cannot be lstat'd (e.g., restricted sub-entry)
+            if (ent->d_type == DT_DIR) kind = 0;
+            else if (ent->d_type == DT_REG) kind = 1;
+            else if (ent->d_type == DT_LNK) kind = 2;
+        }
+
+        appendLe<std::uint8_t>(out, kind);
+        appendLe<std::uint32_t>(out, mode);
+        appendLe<std::uint32_t>(out, uid);
+        appendLe<std::uint32_t>(out, gid);
+        appendLe<std::int64_t>(out, sizeBytes);
+        appendLe<std::int64_t>(out, modMs);
+        appendLe<std::uint64_t>(out, dev);
+        appendLe<std::uint64_t>(out, ino);
+        appendLe<std::uint32_t>(out, nlink);
+        appendLe<std::uint16_t>(out, static_cast<std::uint16_t>(nameLen));
+        out.insert(
+            out.end(),
+            reinterpret_cast<const std::uint8_t*>(name),
+            reinterpret_cast<const std::uint8_t*>(name) + nameLen
+        );
+        appendLe<std::uint16_t>(out, static_cast<std::uint16_t>(linkTarget.size()));
+        if (!linkTarget.empty()) {
+            out.insert(
+                out.end(),
+                reinterpret_cast<const std::uint8_t*>(linkTarget.data()),
+                reinterpret_cast<const std::uint8_t*>(linkTarget.data()) + linkTarget.size()
+            );
+        }
+        ++count;
+    }
+
+    writeLe32At(out, 8, count);
+    return out;
+}
+
+MountSpaceInfo statMountAndSpace(const std::string& path) {
+    MountSpaceInfo info{};
+    struct statvfs vfs {};
+    if (::statvfs(path.c_str(), &vfs) != 0) {
+        info.err = errno;
+        return info;
+    }
+    const std::uint64_t unit = vfs.f_frsize > 0 ? static_cast<std::uint64_t>(vfs.f_frsize)
+                                                : static_cast<std::uint64_t>(vfs.f_bsize);
+    info.readOnly = (vfs.f_flag & ST_RDONLY) != 0;
+    info.totalBytes = static_cast<std::int64_t>(unit * static_cast<std::uint64_t>(vfs.f_blocks));
+    info.availableBytes = static_cast<std::int64_t>(unit * static_cast<std::uint64_t>(vfs.f_bavail));
+    return info;
+}
+
+std::string readSelinuxContext(const std::string& path) {
+    char buf[512];
+    const ssize_t n = ::lgetxattr(path.c_str(), "security.selinux", buf, sizeof(buf) - 1);
+    if (n <= 0) {
+        return {};
+    }
+    std::size_t len = static_cast<std::size_t>(n);
+    while (len > 0 && buf[len - 1] == '\0') {
+        --len;
+    }
+    return std::string(buf, len);
+}
+
+BoundedPreviewResult readBoundedTextPreview(const std::string& path, std::size_t maxBytes) {
+    BoundedPreviewResult res{};
+    ScopedFd fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+    if (fd.get() < 0) {
+        res.err = errno;
+        return res;
+    }
+    struct stat st {};
+    if (::fstat(fd.get(), &st) != 0) {
+        res.err = errno;
+        return res;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        res.err = EINVAL;
+        return res;
+    }
+
+    std::string data;
+    data.resize(maxBytes);
+    std::size_t totalRead = 0;
+    while (totalRead < maxBytes) {
+        const ssize_t n = ::read(fd.get(), data.data() + totalRead, maxBytes - totalRead);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            res.err = errno;
+            return res;
+        }
+        if (n == 0) break;
+        totalRead += static_cast<std::size_t>(n);
+    }
+    data.resize(totalRead);
+    res.truncated = static_cast<std::int64_t>(totalRead) < st.st_size;
+
+    // Detect binary files by scanning for NUL bytes or excessive non-printable control chars
+    std::size_t controlCount = 0;
+    for (unsigned char c : data) {
+        if (c == 0) {
+            res.isBinary = true;
+            return res;
+        }
+        if (c < 0x09 || (c > 0x0D && c < 0x20)) {
+            ++controlCount;
+        }
+    }
+    if (!data.empty() && controlCount * 20 > data.size()) {
+        res.isBinary = true;
+        return res;
+    }
+
+    // Trim trailing incomplete UTF-8 multi-byte sequence if truncated
+    if (res.truncated && !data.empty()) {
+        while (!data.empty() && (static_cast<unsigned char>(data.back()) & 0xC0u) == 0x80u) {
+            data.pop_back();
+        }
+        if (!data.empty() && (static_cast<unsigned char>(data.back()) & 0x80u) != 0u) {
+            data.pop_back();
+        }
+    }
+
+    res.text = std::move(data);
+    return res;
+}
+
+}  // namespace fts
+
+namespace {
+
+std::string jstringToUtf8(JNIEnv* env, jstring input) {
+    if (!input) return {};
+    const char* chars = env->GetStringUTFChars(input, nullptr);
+    if (!chars) return {};
+    std::string out(chars);
+    env->ReleaseStringUTFChars(input, chars);
+    return out;
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_listDirectoryPackedNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path,
+    jint maxEntries) {
+    const std::string nativePath = jstringToUtf8(env, path);
+    const std::size_t limit = maxEntries > 0 ? static_cast<std::size_t>(maxEntries) : 200000u;
+    const std::vector<std::uint8_t> packed = fts::listDirectoryPacked(nativePath, limit);
+    jbyteArray arr = env->NewByteArray(static_cast<jsize>(packed.size()));
+    if (!arr) return nullptr;
+    if (!packed.empty()) {
+        env->SetByteArrayRegion(
+            arr,
+            0,
+            static_cast<jsize>(packed.size()),
+            reinterpret_cast<const jbyte*>(packed.data())
+        );
+    }
+    return arr;
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_statMountAndSpaceNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path) {
+    const fts::MountSpaceInfo info = fts::statMountAndSpace(jstringToUtf8(env, path));
+    jlong values[4] = {
+        static_cast<jlong>(info.err),
+        info.readOnly ? 1L : 0L,
+        static_cast<jlong>(info.totalBytes),
+        static_cast<jlong>(info.availableBytes),
+    };
+    jlongArray arr = env->NewLongArray(4);
+    if (!arr) return nullptr;
+    env->SetLongArrayRegion(arr, 0, 4, values);
+    return arr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_readSelinuxContextNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path) {
+    const std::string ctx = fts::readSelinuxContext(jstringToUtf8(env, path));
+    if (ctx.empty()) return nullptr;
+    return env->NewStringUTF(ctx.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_readBoundedPreviewNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path,
+    jint maxBytes) {
+    const std::size_t limit = maxBytes > 0 ? static_cast<std::size_t>(maxBytes) : 32768u;
+    const fts::BoundedPreviewResult res = fts::readBoundedTextPreview(jstringToUtf8(env, path), limit);
+    if (res.err != 0 || res.isBinary) {
+        return nullptr;
+    }
+    if (res.truncated) {
+        const std::string annotated = res.text + "\n\n... (已截断，仅展示前 " + std::to_string(limit / 1024) + " KiB)";
+        return env->NewStringUTF(annotated.c_str());
+    }
+    return env->NewStringUTF(res.text.c_str());
+}

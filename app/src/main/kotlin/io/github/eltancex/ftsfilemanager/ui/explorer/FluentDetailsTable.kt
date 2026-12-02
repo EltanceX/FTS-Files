@@ -1,12 +1,15 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,7 +36,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -52,6 +58,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -62,6 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentCheckbox
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentFileBadgeIcon
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentGlyph
@@ -79,6 +88,8 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private const val DOUBLE_CLICK_WINDOW_MS = 380L
 
 @Composable
 fun FluentFileViewport(
@@ -98,6 +109,8 @@ fun FluentFileViewport(
     onRequestContextMenu: (FsEntry, IntOffset) -> Unit,
     onClickSortColumn: (SortField) -> Unit,
     onResizeColumn: (String, Float) -> Unit,
+    onRequestAllFilesPermission: () -> Unit,
+    loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -110,6 +123,44 @@ fun FluentFileViewport(
     var viewportOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var ctrlHeld by remember { mutableStateOf(false) }
     var shiftHeld by remember { mutableStateOf(false) }
+
+    // Manual double-click window so first click selects at 0ms (never waits for Compose doubleTapTimeout!)
+    var lastClickedPath by remember(tab.path) { mutableStateOf<String?>(null) }
+    var lastClickUptimeMs by remember(tab.path) { mutableLongStateOf(0L) }
+
+    fun handlePrimaryClick(entry: FsEntry) {
+        onFocusPane()
+        when {
+            ctrlHeld -> {
+                lastClickedPath = null
+                onToggleSelect(entry.path)
+            }
+            shiftHeld -> {
+                lastClickedPath = null
+                onSelectRange(entry.path)
+            }
+            isDesktopInteraction -> {
+                val now = SystemClock.uptimeMillis()
+                if (lastClickedPath == entry.path && now - lastClickUptimeMs <= DOUBLE_CLICK_WINDOW_MS) {
+                    lastClickedPath = null
+                    lastClickUptimeMs = 0L
+                    onOpenEntry(entry)
+                } else {
+                    lastClickedPath = entry.path
+                    lastClickUptimeMs = now
+                    onSelectSingle(entry.path)
+                }
+            }
+            tab.selectedPaths.isNotEmpty() -> {
+                lastClickedPath = null
+                onToggleSelect(entry.path)
+            }
+            else -> {
+                lastClickedPath = null
+                onOpenEntry(entry)
+            }
+        }
+    }
 
     val marqueeRect: Rect? = remember(marqueeStart, marqueeCurrent) {
         val s = marqueeStart
@@ -156,6 +207,13 @@ fun FluentFileViewport(
         val showModifiedCol = viewportWidth >= 420.dp && viewMode == ViewLayoutMode.DETAILS
 
         Column(modifier = Modifier.fillMaxSize()) {
+            if (tab.requiresAllFilesPermission) {
+                PermissionGuidanceStrip(
+                    onGrantClick = onRequestAllFilesPermission,
+                )
+                FluentHorizontalDivider()
+            }
+
             if (viewMode != ViewLayoutMode.GRID) {
                 DetailsHeaderRow(
                     sortField = tab.sortField,
@@ -180,37 +238,44 @@ fun FluentFileViewport(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .pointerInput(tab.path, tab.entries, isDesktopInteraction) {
-                        detectDragGestures(
-                            onDragStart = { startOffset ->
-                                onFocusPane()
-                                marqueeStart = startOffset
-                                marqueeCurrent = startOffset
-                            },
-                            onDragEnd = {
-                                marqueeStart = null
-                                marqueeCurrent = null
-                            },
-                            onDragCancel = {
-                                marqueeStart = null
-                                marqueeCurrent = null
-                            },
-                            onDrag = { change, _ ->
-                                marqueeCurrent = change.position
-                                val s = marqueeStart ?: return@detectDragGestures
-                                val c = change.position
-                                val rect = Rect(
-                                    left = min(s.x, c.x),
-                                    top = min(s.y, c.y),
-                                    right = max(s.x, c.x),
-                                    bottom = max(s.y, c.y),
-                                )
-                                val hits = itemBounds.entries
-                                    .filter { (_, bounds) -> bounds.overlaps(rect) }
-                                    .mapTo(LinkedHashSet()) { it.key }
-                                onMarqueeSelection(hits)
-                            },
-                        )
+                    // Mouse/Stylus-only marquee box selection so Touch vertical scrolling has 0 contention
+                    .pointerInput(tab.path, tab.entries) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = true)
+                            if (down.type != PointerType.Mouse && down.type != PointerType.Stylus) {
+                                return@awaitEachGesture
+                            }
+                            if (currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
+                            val startPos = down.position
+                            var dragging = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val pos = change.position
+                                if (!dragging && (abs(pos.x - startPos.x) > 8f || abs(pos.y - startPos.y) > 8f)) {
+                                    dragging = true
+                                    onFocusPane()
+                                    marqueeStart = startPos
+                                }
+                                if (dragging) {
+                                    change.consume()
+                                    marqueeCurrent = pos
+                                    val rect = Rect(
+                                        left = min(startPos.x, pos.x),
+                                        top = min(startPos.y, pos.y),
+                                        right = max(startPos.x, pos.x),
+                                        bottom = max(startPos.y, pos.y),
+                                    )
+                                    val hits = itemBounds.entries
+                                        .filter { (_, bounds) -> bounds.overlaps(rect) }
+                                        .mapTo(LinkedHashSet()) { it.key }
+                                    onMarqueeSelection(hits)
+                                }
+                            }
+                            marqueeStart = null
+                            marqueeCurrent = null
+                        }
                     }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -221,115 +286,131 @@ fun FluentFileViewport(
                         },
                     ),
             ) {
-                if (tab.entries.isEmpty()) {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FluentGlyph(FluentIcon.Search, colors.textDisabled, size = 28.dp)
-                        BasicText(
-                            text = if (tab.filterQuery.isNotEmpty()) "没有匹配「${tab.filterQuery}」的条目" else "此文件夹为空",
-                            style = typography.body.copy(color = colors.textSecondary),
-                        )
-                    }
-                } else if (viewMode == ViewLayoutMode.GRID) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 128.dp),
-                        contentPadding = PaddingValues(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(tab.entries, key = { it.path }) { entry ->
-                            FileGridTile(
-                                entry = entry,
-                                selected = entry.path in tab.selectedPaths,
-                                anySelected = tab.selectedPaths.isNotEmpty(),
-                                isDesktopInteraction = isDesktopInteraction,
-                                onBoundsChanged = { itemBounds[entry.path] = it },
-                                onClick = {
-                                    onFocusPane()
-                                    when {
-                                        ctrlHeld -> onToggleSelect(entry.path)
-                                        shiftHeld -> onSelectRange(entry.path)
-                                        isDesktopInteraction -> onSelectSingle(entry.path)
-                                        tab.selectedPaths.isNotEmpty() -> onToggleSelect(entry.path)
-                                        else -> onOpenEntry(entry)
-                                    }
-                                },
-                                onDoubleClick = {
-                                    onFocusPane()
-                                    onOpenEntry(entry)
-                                },
-                                onLongClick = { offset ->
-                                    onFocusPane()
-                                    if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
-                                    onRequestContextMenu(entry, offset)
-                                },
-                                onRightClick = { offset ->
-                                    onFocusPane()
-                                    if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
-                                    onRequestContextMenu(entry, offset)
-                                },
-                                onToggleCheckbox = {
-                                    onFocusPane()
-                                    onToggleSelect(entry.path)
-                                },
-                                viewportOriginInRoot = viewportOriginInRoot,
+                when {
+                    tab.isLoading && tab.entries.isEmpty() -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FluentGlyph(FluentIcon.Refresh, colors.accent, size = 24.dp)
+                            BasicText(
+                                text = "正在读取目录...",
+                                style = typography.body.copy(color = colors.textSecondary),
                             )
                         }
                     }
-                } else {
-                    val rowHeight = if (viewMode == ViewLayoutMode.COMPACT) 32.dp else 40.dp
-                    LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(tab.entries, key = { it.path }) { entry ->
-                            FileDetailsRow(
-                                entry = entry,
-                                rowHeight = rowHeight,
-                                selected = entry.path in tab.selectedPaths,
-                                anySelected = tab.selectedPaths.isNotEmpty(),
-                                isDesktopInteraction = isDesktopInteraction,
-                                columnWidths = columnWidths,
-                                showModified = showModifiedCol,
-                                showType = showTypeCol,
-                                showMode = showModeCol,
-                                showOwner = showOwnerCol,
-                                viewportOriginInRoot = viewportOriginInRoot,
-                                onBoundsChanged = { itemBounds[entry.path] = it },
-                                onClick = {
-                                    onFocusPane()
-                                    when {
-                                        ctrlHeld -> onToggleSelect(entry.path)
-                                        shiftHeld -> onSelectRange(entry.path)
-                                        isDesktopInteraction -> onSelectSingle(entry.path)
-                                        tab.selectedPaths.isNotEmpty() -> onToggleSelect(entry.path)
-                                        else -> onOpenEntry(entry)
-                                    }
-                                },
-                                onDoubleClick = {
-                                    onFocusPane()
-                                    onOpenEntry(entry)
-                                },
-                                onLongClick = { offset ->
-                                    onFocusPane()
-                                    if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
-                                    onRequestContextMenu(entry, offset)
-                                },
-                                onRightClick = { offset ->
-                                    onFocusPane()
-                                    if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
-                                    onRequestContextMenu(entry, offset)
-                                },
-                                onToggleCheckbox = {
-                                    onFocusPane()
-                                    onToggleSelect(entry.path)
-                                },
+                    tab.errorMessage != null && tab.entries.isEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            FluentGlyph(FluentIcon.Shield, colors.textSecondary, size = 28.dp)
+                            BasicText(
+                                text = tab.errorMessage,
+                                style = typography.body.copy(color = colors.textSecondary, textAlign = TextAlign.Center),
                             )
+                            if (tab.requiresAllFilesPermission) {
+                                FluentButton(
+                                    label = "授予所有文件访问权限",
+                                    variant = FluentButtonVariant.ACCENT,
+                                    onClick = onRequestAllFilesPermission,
+                                    modifier = Modifier.testTag("grant_all_files_btn"),
+                                )
+                            }
+                        }
+                    }
+                    tab.entries.isEmpty() -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FluentGlyph(FluentIcon.Search, colors.textDisabled, size = 28.dp)
+                            BasicText(
+                                text = if (tab.filterQuery.isNotEmpty()) "没有匹配「${tab.filterQuery}」的条目" else "此文件夹为空",
+                                style = typography.body.copy(color = colors.textSecondary),
+                            )
+                        }
+                    }
+                    viewMode == ViewLayoutMode.GRID -> {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 128.dp),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(tab.entries, key = { it.path }) { entry ->
+                                FileGridTile(
+                                    entry = entry,
+                                    selected = entry.path in tab.selectedPaths,
+                                    anySelected = tab.selectedPaths.isNotEmpty(),
+                                    isDesktopInteraction = isDesktopInteraction,
+                                    loadThumbnail = loadThumbnail,
+                                    onBoundsChanged = { itemBounds[entry.path] = it },
+                                    onClick = { handlePrimaryClick(entry) },
+                                    onLongClick = { offset ->
+                                        onFocusPane()
+                                        if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
+                                        onRequestContextMenu(entry, offset)
+                                    },
+                                    onRightClick = { offset ->
+                                        onFocusPane()
+                                        if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
+                                        onRequestContextMenu(entry, offset)
+                                    },
+                                    onToggleCheckbox = {
+                                        onFocusPane()
+                                        onToggleSelect(entry.path)
+                                    },
+                                    viewportOriginInRoot = viewportOriginInRoot,
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        val rowHeight = if (viewMode == ViewLayoutMode.COMPACT) 32.dp else 40.dp
+                        LazyColumn(
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(tab.entries, key = { it.path }) { entry ->
+                                FileDetailsRow(
+                                    entry = entry,
+                                    rowHeight = rowHeight,
+                                    selected = entry.path in tab.selectedPaths,
+                                    anySelected = tab.selectedPaths.isNotEmpty(),
+                                    isDesktopInteraction = isDesktopInteraction,
+                                    columnWidths = columnWidths,
+                                    showModified = showModifiedCol,
+                                    showType = showTypeCol,
+                                    showMode = showModeCol,
+                                    showOwner = showOwnerCol,
+                                    viewportOriginInRoot = viewportOriginInRoot,
+                                    loadThumbnail = loadThumbnail,
+                                    onBoundsChanged = { itemBounds[entry.path] = it },
+                                    onClick = { handlePrimaryClick(entry) },
+                                    onLongClick = { offset ->
+                                        onFocusPane()
+                                        if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
+                                        onRequestContextMenu(entry, offset)
+                                    },
+                                    onRightClick = { offset ->
+                                        onFocusPane()
+                                        if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
+                                        onRequestContextMenu(entry, offset)
+                                    },
+                                    onToggleCheckbox = {
+                                        onFocusPane()
+                                        onToggleSelect(entry.path)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -356,6 +437,35 @@ fun FluentFileViewport(
 }
 
 @Composable
+private fun PermissionGuidanceStrip(onGrantClick: () -> Unit) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.accentSubtle)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        FluentGlyph(FluentIcon.Info, colors.accent, size = 15.dp)
+        BasicText(
+            text = "尚未授予「所有文件访问权限」，共享存储可能仅显示部分条目或无法读取。",
+            style = typography.caption.copy(color = colors.textPrimary),
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FluentButton(
+            label = "前往授权",
+            variant = FluentButtonVariant.ACCENT,
+            onClick = onGrantClick,
+            modifier = Modifier.testTag("banner_grant_all_files"),
+        )
+    }
+}
+
+@Composable
 private fun DetailsHeaderRow(
     sortField: SortField,
     sortDirection: SortDirection,
@@ -378,7 +488,7 @@ private fun DetailsHeaderRow(
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(modifier = Modifier.width(28.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.Center) {
             FluentCheckbox(
                 checked = allSelected,
                 onToggle = onToggleAll,
@@ -537,9 +647,9 @@ private fun FileDetailsRow(
     showMode: Boolean,
     showOwner: Boolean,
     viewportOriginInRoot: Offset,
+    loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     onBoundsChanged: (Rect) -> Unit,
     onClick: () -> Unit,
-    onDoubleClick: () -> Unit,
     onLongClick: (IntOffset) -> Unit,
     onRightClick: (IntOffset) -> Unit,
     onToggleCheckbox: () -> Unit,
@@ -552,6 +662,13 @@ private fun FileDetailsRow(
     var menuAnchorInRoot by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
 
+    var thumbnail by remember(entry.path, entry.modifiedEpochMs) { mutableStateOf<ImageBitmap?>(null) }
+    if (loadThumbnail != null && entry.supportsThumbnail) {
+        LaunchedEffect(entry.path, entry.modifiedEpochMs) {
+            thumbnail = loadThumbnail(entry, 64)
+        }
+    }
+
     val rowBg = when {
         selected && hovered -> colors.subtleSelectedHover
         selected -> colors.subtleSelected
@@ -559,7 +676,7 @@ private fun FileDetailsRow(
         else -> Color.Transparent
     }
     val shape = RoundedCornerShape(FluentTokens.CornerSmall)
-    val showCheckbox = selected || hovered || anySelected
+    val showCheckbox = selected || hovered || anySelected || !isDesktopInteraction
 
     Row(
         modifier = Modifier
@@ -592,11 +709,11 @@ private fun FileDetailsRow(
                     }
                 }
             }
+            // onDoubleClick MUST stay null so single-click selection/open has 0ms latency!
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
-                onDoubleClick = onDoubleClick,
                 onLongClick = {
                     val rel = rowOriginInRoot - viewportOriginInRoot
                     onLongClick(IntOffset(rel.x.roundToInt() + 140, rel.y.roundToInt() + 36))
@@ -607,10 +724,14 @@ private fun FileDetailsRow(
     ) {
         Box(
             modifier = Modifier
-                .width(28.dp)
+                .width(34.dp)
                 .fillMaxHeight()
                 .testTag("entry_check_${entry.name}")
-                .clickable(onClick = onToggleCheckbox),
+                .clickable(
+                    interactionSource = remember(entry.path) { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onToggleCheckbox,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (showCheckbox) {
@@ -622,7 +743,7 @@ private fun FileDetailsRow(
             }
         }
 
-        // Name + Icon + optional symlink target
+        // Name + Thumbnail/Icon + optional symlink target
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -630,7 +751,19 @@ private fun FileDetailsRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FluentFileBadgeIcon(category = entry.iconCategory, size = 19.dp)
+            val bmp = thumbnail
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                )
+            } else {
+                FluentFileBadgeIcon(category = entry.iconCategory, size = 19.dp)
+            }
             BasicText(
                 text = if (entry.symlinkTarget != null) "${entry.name} → ${entry.symlinkTarget}" else entry.name,
                 style = typography.body.copy(
@@ -733,10 +866,10 @@ private fun FileGridTile(
     selected: Boolean,
     anySelected: Boolean,
     isDesktopInteraction: Boolean,
+    loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     viewportOriginInRoot: Offset,
     onBoundsChanged: (Rect) -> Unit,
     onClick: () -> Unit,
-    onDoubleClick: () -> Unit,
     onLongClick: (IntOffset) -> Unit,
     onRightClick: (IntOffset) -> Unit,
     onToggleCheckbox: () -> Unit,
@@ -747,6 +880,13 @@ private fun FileGridTile(
     val hovered by interaction.collectIsHoveredAsState()
     var tileOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     val shape = RoundedCornerShape(FluentTokens.CornerMedium)
+
+    var thumbnail by remember(entry.path, entry.modifiedEpochMs) { mutableStateOf<ImageBitmap?>(null) }
+    if (loadThumbnail != null && entry.supportsThumbnail) {
+        LaunchedEffect(entry.path, entry.modifiedEpochMs) {
+            thumbnail = loadThumbnail(entry, 192)
+        }
+    }
 
     val bg = when {
         selected && hovered -> colors.subtleSelectedHover
@@ -784,11 +924,11 @@ private fun FileGridTile(
                     }
                 }
             }
+            // onDoubleClick MUST stay null so single-click selection/open has 0ms latency!
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
-                onDoubleClick = onDoubleClick,
                 onLongClick = {
                     val rel = tileOriginInRoot - viewportOriginInRoot
                     onLongClick(IntOffset(rel.x.roundToInt() + 40, rel.y.roundToInt() + 40))
@@ -812,7 +952,19 @@ private fun FileGridTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FluentFileBadgeIcon(category = entry.iconCategory, size = 44.dp)
+            val bmp = thumbnail
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+            } else {
+                FluentFileBadgeIcon(category = entry.iconCategory, size = 44.dp)
+            }
             BasicText(
                 text = entry.name,
                 style = typography.caption.copy(

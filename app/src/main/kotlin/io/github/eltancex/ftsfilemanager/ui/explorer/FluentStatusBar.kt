@@ -52,6 +52,11 @@ fun FluentStatusBar(
         }
     }
     val clipSummary = clipboard?.let { "  |  剪贴板(${it.mode.label}): ${it.sourcePaths.size} 项" }.orEmpty()
+    val spaceSummary = if (tab.totalSpaceBytes > 0L) {
+        "  |  可用 ${PathFormat.formatBytes(tab.availableSpaceBytes)} / ${PathFormat.formatBytes(tab.totalSpaceBytes)}"
+    } else {
+        ""
+    }
 
     Row(
         modifier = modifier
@@ -63,7 +68,7 @@ fun FluentStatusBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         BasicText(
-            text = "${tab.entries.size} 个项目$selectedSummary$clipSummary",
+            text = "${tab.entries.size} 个项目$selectedSummary$clipSummary$spaceSummary",
             style = typography.caption.copy(color = colors.textSecondary),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -72,7 +77,6 @@ fun FluentStatusBar(
                 .testTag("status_summary"),
         )
 
-        // Input Mode Indicator / Switcher
         Row(
             modifier = Modifier
                 .testTag("status_input_mode")
@@ -95,7 +99,6 @@ fun FluentStatusBar(
 
         FluentVerticalDivider(height = 14.dp)
 
-        // Context Badge
         val (bg, fg) = when (tab.backend) {
             AccessBackend.ROOT -> colors.rootBadgeBg to colors.rootBadgeFg
             AccessBackend.SHIZUKU -> colors.shizukuBadgeBg to colors.shizukuBadgeFg
@@ -109,7 +112,6 @@ fun FluentStatusBar(
 
         FluentVerticalDivider(height = 14.dp)
 
-        // Bottom-right quick layout toggles (Win11 Explorer style)
         Row(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,

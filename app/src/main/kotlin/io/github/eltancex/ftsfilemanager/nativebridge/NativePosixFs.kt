@@ -1,0 +1,244 @@
+package io.github.eltancex.ftsfilemanager.nativebridge
+
+import io.github.eltancex.ftsfilemanager.vfs.FsEntry
+import io.github.eltancex.ftsfilemanager.vfs.FsEntryKind
+import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+data class NativeDirListResult(
+    val errnoCode: Int,
+    val entries: List<FsEntry>,
+)
+
+data class NativeMountSpace(
+    val errnoCode: Int,
+    val isReadOnly: Boolean,
+    val totalBytes: Long,
+    val availableBytes: Long,
+)
+
+object NativePosixFs {
+    private const val FTS1_MAGIC = 0x31535446
+    private val dateFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US).withZone(ZoneId.systemDefault())
+
+    private val loaded: Boolean = runCatching {
+        System.loadLibrary("fts_native_core")
+        true
+    }.getOrDefault(false)
+
+    private external fun listDirectoryPackedNative(path: String, maxEntries: Int): ByteArray?
+    private external fun statMountAndSpaceNative(path: String): LongArray?
+    private external fun readSelinuxContextNative(path: String): String?
+    private external fun readBoundedPreviewNative(path: String, maxBytes: Int): String?
+
+    fun listDirectory(dirPath: String, isReadOnlyMount: Boolean, maxEntries: Int = 200_000): NativeDirListResult {
+        if (!loaded) return NativeDirListResult(errnoCode = -1, entries = emptyList())
+        val bytes = listDirectoryPackedNative(dirPath, maxEntries)
+            ?: return NativeDirListResult(errnoCode = -1, entries = emptyList())
+        return decodeFts1Packet(dirPath, bytes, isReadOnlyMount)
+    }
+
+    fun statMountAndSpace(path: String): NativeMountSpace {
+        if (!loaded) return NativeMountSpace(errnoCode = -1, isReadOnly = false, totalBytes = -1L, availableBytes = -1L)
+        val raw = statMountAndSpaceNative(path)
+            ?: return NativeMountSpace(errnoCode = -1, isReadOnly = false, totalBytes = -1L, availableBytes = -1L)
+        return NativeMountSpace(
+            errnoCode = raw[0].toInt(),
+            isReadOnly = raw[1] != 0L,
+            totalBytes = raw[2],
+            availableBytes = raw[3],
+        )
+    }
+
+    fun readSelinuxContext(path: String): String? {
+        if (!loaded) return null
+        return runCatching { readSelinuxContextNative(path) }.getOrNull()
+    }
+
+    fun readBoundedTextPreview(path: String, maxBytes: Int = 32_768): String? {
+        if (!loaded) return null
+        return runCatching { readBoundedPreviewNative(path, maxBytes) }.getOrNull()
+    }
+
+    internal fun decodeFts1Packet(
+        parentDir: String,
+        packet: ByteArray,
+        isReadOnlyMount: Boolean,
+    ): NativeDirListResult {
+        if (packet.size < 12) return NativeDirListResult(errnoCode = -1, entries = emptyList())
+        val buf = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN)
+        val magic = buf.int
+        if (magic != FTS1_MAGIC) return NativeDirListResult(errnoCode = -1, entries = emptyList())
+        val err = buf.int
+        val count = buf.int
+        if (count <= 0) return NativeDirListResult(errnoCode = err, entries = emptyList())
+
+        val parentNorm = PathFormat.normalizePosixPath(parentDir)
+        val result = ArrayList<FsEntry>(count)
+        repeat(count) {
+            if (buf.remaining() < 51) return@repeat
+            val kindByte = buf.get().toInt() and 0xFF
+            val mode = buf.int
+            val uid = buf.int
+            val gid = buf.int
+            val sizeRaw = buf.long
+            val mtimeMs = buf.long
+            @Suppress("UNUSED_VARIABLE")
+            val dev = buf.long
+            @Suppress("UNUSED_VARIABLE")
+            val ino = buf.long
+            @Suppress("UNUSED_VARIABLE")
+            val nlink = buf.int
+            val nameLen = buf.short.toInt() and 0xFFFF
+            if (buf.remaining() < nameLen + 2) return@repeat
+            val nameBytes = ByteArray(nameLen)
+            buf.get(nameBytes)
+            val name = String(nameBytes, Charsets.UTF_8)
+
+            val linkLen = buf.short.toInt() and 0xFFFF
+            val symlinkTarget = if (linkLen > 0 && buf.remaining() >= linkLen) {
+                val linkBytes = ByteArray(linkLen)
+                buf.get(linkBytes)
+                String(linkBytes, Charsets.UTF_8)
+            } else {
+                null
+            }
+
+            val kind = when (kindByte) {
+                0 -> FsEntryKind.DIRECTORY
+                1 -> FsEntryKind.FILE
+                2 -> FsEntryKind.SYMLINK
+                else -> FsEntryKind.OTHER
+            }
+            val fullPath = PathFormat.childPath(parentNorm, name)
+            val modifiedLabel = if (mtimeMs > 0L) {
+                dateFormatter.format(Instant.ofEpochMilli(mtimeMs))
+            } else {
+                "—"
+            }
+
+            result += FsEntry(
+                path = fullPath,
+                name = name,
+                kind = kind,
+                sizeBytes = if (sizeRaw >= 0L) sizeRaw else null,
+                modifiedLabel = modifiedLabel,
+                modifiedEpochMs = mtimeMs,
+                typeLabel = inferTypeLabel(kind, name),
+                posixMode = formatPosixMode(mode, kind),
+                owner = "${formatAndroidUid(uid)}:${formatAndroidUid(gid)}",
+                selinuxContext = "按需读取",
+                symlinkTarget = symlinkTarget,
+                isReadOnlyMount = isReadOnlyMount,
+                previewSnippet = null,
+            )
+        }
+        return NativeDirListResult(errnoCode = err, entries = result)
+    }
+
+    internal fun formatPosixMode(mode: Int, fallbackKind: FsEntryKind): String {
+        val typeChar = if (mode != 0) {
+            when (mode and 0xF000) {
+                0x4000 -> 'd'
+                0xA000 -> 'l'
+                0x8000 -> '-'
+                0x2000 -> 'c'
+                0x6000 -> 'b'
+                0x1000 -> 'p'
+                0xC000 -> 's'
+                else -> '?'
+            }
+        } else {
+            when (fallbackKind) {
+                FsEntryKind.DIRECTORY -> 'd'
+                FsEntryKind.SYMLINK -> 'l'
+                FsEntryKind.FILE -> '-'
+                FsEntryKind.OTHER -> '?'
+            }
+        }
+        if (mode == 0) return "${typeChar}---------"
+        val chars = CharArray(10)
+        chars[0] = typeChar
+        chars[1] = if ((mode and 0x0100) != 0) 'r' else '-'
+        chars[2] = if ((mode and 0x0080) != 0) 'w' else '-'
+        chars[3] = when {
+            (mode and 0x0800) != 0 && (mode and 0x0040) != 0 -> 's'
+            (mode and 0x0800) != 0 -> 'S'
+            (mode and 0x0040) != 0 -> 'x'
+            else -> '-'
+        }
+        chars[4] = if ((mode and 0x0020) != 0) 'r' else '-'
+        chars[5] = if ((mode and 0x0010) != 0) 'w' else '-'
+        chars[6] = when {
+            (mode and 0x0400) != 0 && (mode and 0x0008) != 0 -> 's'
+            (mode and 0x0400) != 0 -> 'S'
+            (mode and 0x0008) != 0 -> 'x'
+            else -> '-'
+        }
+        chars[7] = if ((mode and 0x0004) != 0) 'r' else '-'
+        chars[8] = if ((mode and 0x0002) != 0) 'w' else '-'
+        chars[9] = when {
+            (mode and 0x0200) != 0 && (mode and 0x0001) != 0 -> 't'
+            (mode and 0x0200) != 0 -> 'T'
+            (mode and 0x0001) != 0 -> 'x'
+            else -> '-'
+        }
+        return String(chars)
+    }
+
+    internal fun formatAndroidUid(id: Int): String = when {
+        id == 0 -> "root"
+        id == 1000 -> "system"
+        id == 1015 -> "sdcard_rw"
+        id == 1023 -> "media_rw"
+        id == 1028 -> "sdcard_r"
+        id == 1077 -> "ext_data"
+        id == 1078 -> "ext_obb"
+        id == 2000 -> "shell"
+        id == 9997 -> "everybody"
+        id in 10000..19999 -> "u0_a${id - 10000}"
+        id >= 100000 -> {
+            val user = id / 100000
+            val app = id % 100000
+            if (app in 10000..19999) "u${user}_a${app - 10000}" else id.toString()
+        }
+        else -> id.toString()
+    }
+
+    internal fun inferTypeLabel(kind: FsEntryKind, name: String): String = when (kind) {
+        FsEntryKind.DIRECTORY -> "文件夹"
+        FsEntryKind.SYMLINK -> "符号链接"
+        FsEntryKind.OTHER -> "特殊文件"
+        FsEntryKind.FILE -> {
+            val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            when (ext) {
+                "kt", "kts" -> "Kotlin 源码"
+                "java" -> "Java 源码"
+                "cpp", "cc", "c", "h", "hpp" -> "C/C++ 源码"
+                "py" -> "Python 脚本"
+                "rs" -> "Rust 源码"
+                "md" -> "Markdown 文档"
+                "txt" -> "文本文件"
+                "log" -> "日志文件"
+                "json" -> "JSON 文件"
+                "xml" -> "XML 文件"
+                "toml", "yaml", "yml" -> "配置文件"
+                "apk", "apks", "xapk" -> "Android 安装包"
+                "zip", "tar", "gz", "xz", "zst", "7z", "rar" -> "压缩归档"
+                "png", "jpg", "jpeg", "webp", "gif", "svg" -> "图像文件"
+                "mp4", "mkv", "mov", "webm" -> "视频文件"
+                "mp3", "flac", "ogg", "wav", "m4a" -> "音频文件"
+                "pdf" -> "PDF 文档"
+                "sh", "ps1" -> "脚本文件"
+                "so", "bin", "dex" -> "二进制文件"
+                else -> if ('.' in name && ext.isNotEmpty() && ext.length <= 8) "${ext.uppercase(Locale.ROOT)} 文件" else "文件"
+            }
+        }
+    }
+}

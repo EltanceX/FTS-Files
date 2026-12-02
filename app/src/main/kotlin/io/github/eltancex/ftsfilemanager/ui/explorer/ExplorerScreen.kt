@@ -22,8 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -47,7 +48,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
@@ -63,13 +63,13 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTabItem
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTabStrip
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTextBox
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
-import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTreeView
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentVerticalDivider
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
+import kotlinx.coroutines.delay
 
 private data class ContextMenuRequest(
     val pane: PaneId,
@@ -83,15 +83,11 @@ fun ExplorerScreen(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     controller: ExplorerController = remember { ExplorerController() },
+    onRequestAllFilesPermission: () -> Unit = {},
+    onOpenExternal: (FsEntry) -> Unit = {},
+    loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
 ) {
-    // Recomposition version tick paired with immutable state snapshot inside controller
-    var revision by remember { mutableIntStateOf(0) }
-    fun mutate(block: ExplorerController.() -> Unit) {
-        controller.block()
-        revision++
-    }
-
-    val uiState = remember(revision) { controller.state }
+    val uiState by controller.uiState.collectAsState()
     val focusedTab = uiState.focusedTab
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -105,14 +101,14 @@ fun ExplorerScreen(
     LaunchedEffect(uiState.infoMessage) {
         if (uiState.infoMessage != null) {
             delay(4_000L)
-            mutate { dismissInfo() }
+            controller.dismissInfo()
         }
     }
 
     fun copyPathToSystemClipboard(path: String) {
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         manager?.setPrimaryClip(ClipData.newPlainText("path", path))
-        mutate { showInfo("已复制路径: $path") }
+        controller.showInfo("已复制路径: $path")
     }
 
     BoxWithConstraints(
@@ -124,7 +120,7 @@ fun ExplorerScreen(
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (uiState.activeDialog != null) {
                     if (event.key == Key.Escape) {
-                        mutate { dismissDialog() }
+                        controller.dismissDialog()
                         return@onPreviewKeyEvent true
                     }
                     return@onPreviewKeyEvent false
@@ -133,15 +129,15 @@ fun ExplorerScreen(
 
                 when {
                     event.isCtrlPressed && event.isShiftPressed && event.key == Key.N -> {
-                        mutate { openCreateDialog(isDirectory = true) }
+                        controller.openCreateDialog(isDirectory = true)
                         true
                     }
                     event.isCtrlPressed && event.isShiftPressed && event.key == Key.S -> {
-                        mutate { toggleSplitView() }
+                        controller.toggleSplitView()
                         true
                     }
                     event.isCtrlPressed && event.key == Key.L -> {
-                        mutate { setEditingAddress(true) }
+                        controller.setEditingAddress(true)
                         true
                     }
                     event.isCtrlPressed && event.key == Key.F -> {
@@ -149,76 +145,76 @@ fun ExplorerScreen(
                         true
                     }
                     event.isCtrlPressed && event.key == Key.T -> {
-                        mutate { addTab() }
+                        controller.addTab()
                         true
                     }
                     event.isCtrlPressed && event.key == Key.W -> {
-                        mutate { closeTab(uiState.activePrimaryTabId) }
+                        controller.closeTab(uiState.activePrimaryTabId)
                         true
                     }
                     event.isCtrlPressed && event.key == Key.Tab -> {
-                        mutate { cycleNextTab() }
+                        controller.cycleNextTab()
                         true
                     }
                     event.isCtrlPressed && event.key == Key.A -> {
-                        mutate { selectAll() }
+                        controller.selectAll()
                         true
                     }
                     event.isCtrlPressed && event.key == Key.C -> {
-                        mutate { copySelection() }
+                        controller.copySelection()
                         true
                     }
                     event.isCtrlPressed && event.key == Key.X -> {
-                        mutate { cutSelection() }
+                        controller.cutSelection()
                         true
                     }
                     event.isCtrlPressed && event.key == Key.V -> {
-                        mutate { pasteClipboard() }
+                        controller.pasteClipboard()
                         true
                     }
                     event.isCtrlPressed && event.key == Key.H -> {
-                        mutate { toggleHidden() }
+                        controller.toggleHidden()
                         true
                     }
                     event.isAltPressed && event.key == Key.DirectionLeft -> {
-                        mutate { goBack() }
+                        controller.goBack()
                         true
                     }
                     event.isAltPressed && event.key == Key.DirectionRight -> {
-                        mutate { goForward() }
+                        controller.goForward()
                         true
                     }
                     event.isAltPressed && event.key == Key.P -> {
-                        mutate { toggleDetailsPane() }
+                        controller.toggleDetailsPane()
                         true
                     }
                     event.key == Key.F2 -> {
-                        mutate { openRenameDialog() }
+                        controller.openRenameDialog()
                         true
                     }
                     event.key == Key.F5 -> {
-                        mutate { refresh() }
+                        controller.refresh()
                         true
                     }
                     event.key == Key.F1 -> {
-                        mutate { openShortcutsDialog() }
+                        controller.openShortcutsDialog()
                         true
                     }
                     event.key == Key.Delete -> {
-                        mutate { openDeleteDialog() }
+                        controller.openDeleteDialog()
                         true
                     }
                     event.key == Key.Backspace -> {
-                        mutate { goUp() }
+                        controller.goUp()
                         true
                     }
                     event.key == Key.Spacebar -> {
-                        mutate { toggleDetailsPane() }
+                        controller.toggleDetailsPane()
                         true
                     }
                     event.key == Key.Escape -> {
                         contextMenu = null
-                        mutate { clearSelection() }
+                        controller.clearSelection()
                         true
                     }
                     else -> false
@@ -237,19 +233,19 @@ fun ExplorerScreen(
                     FluentTabItem(id = it.id, title = it.title, backend = it.backend)
                 },
                 activeTabId = uiState.activePrimaryTabId,
-                onSelectTab = { id -> mutate { selectTab(id) } },
-                onCloseTab = { id -> mutate { closeTab(id) } },
-                onAddTab = { mutate { addTab() } },
+                onSelectTab = controller::selectTab,
+                onCloseTab = controller::closeTab,
+                onAddTab = { controller.addTab() },
                 isSplitView = uiState.isSplitView,
-                onToggleSplitView = { mutate { toggleSplitView() } },
+                onToggleSplitView = controller::toggleSplitView,
                 showNavDrawerButton = !isMedium,
                 onToggleNavDrawer = { compactDrawerOpen = !compactDrawerOpen },
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
-                onShowShortcuts = { mutate { openShortcutsDialog() } },
+                onShowShortcuts = controller::openShortcutsDialog,
             )
 
-            // 2. Navigation + Breadcrumb Address Bar + Filter Box (merged directly below active tab)
+            // 2. Navigation + Breadcrumb Address Bar + Filter Box
             FluentBreadcrumbBar(
                 path = focusedTab.path,
                 backend = focusedTab.backend,
@@ -257,15 +253,15 @@ fun ExplorerScreen(
                 canGoBack = focusedTab.canGoBack,
                 canGoForward = focusedTab.canGoForward,
                 canGoUp = focusedTab.canGoUp,
-                onBack = { mutate { goBack() } },
-                onForward = { mutate { goForward() } },
-                onUp = { mutate { goUp() } },
-                onRefresh = { mutate { refresh() } },
-                onNavigatePath = { path -> mutate { navigateTo(path) } },
+                onBack = controller::goBack,
+                onForward = controller::goForward,
+                onUp = controller::goUp,
+                onRefresh = controller::refresh,
+                onNavigatePath = { path -> controller.navigateTo(path) },
                 isEditingPath = uiState.isEditingAddress,
-                onEditingPathChange = { editing -> mutate { setEditingAddress(editing) } },
+                onEditingPathChange = controller::setEditingAddress,
                 filterQuery = focusedTab.filterQuery,
-                onFilterQueryChange = { q -> mutate { setFilterQuery(q) } },
+                onFilterQueryChange = { q -> controller.setFilterQuery(q) },
                 showSearchBox = isMedium,
                 filterFocusRequester = filterFocusRequester,
             )
@@ -284,26 +280,26 @@ fun ExplorerScreen(
                 showHidden = focusedTab.showHidden,
                 showDetailsPane = uiState.showDetailsPane,
                 canShowDetailsToggle = isExpanded && !uiState.isSplitView,
-                onCreateFolder = { mutate { openCreateDialog(isDirectory = true) } },
-                onCreateFile = { mutate { openCreateDialog(isDirectory = false) } },
-                onCut = { mutate { cutSelection() } },
-                onCopy = { mutate { copySelection() } },
-                onPaste = { mutate { pasteClipboard() } },
-                onRename = { mutate { openRenameDialog() } },
-                onDelete = { mutate { openDeleteDialog() } },
-                onSelectSortField = { field -> mutate { setSortField(field) } },
-                onToggleSortDirection = { mutate { toggleSortDirection() } },
-                onSelectViewMode = { mode -> mutate { setViewMode(mode) } },
-                onToggleHidden = { mutate { toggleHidden() } },
-                onSelectAll = { mutate { selectAll() } },
-                onInvertSelection = { mutate { invertSelection() } },
+                onCreateFolder = { controller.openCreateDialog(isDirectory = true) },
+                onCreateFile = { controller.openCreateDialog(isDirectory = false) },
+                onCut = controller::cutSelection,
+                onCopy = controller::copySelection,
+                onPaste = controller::pasteClipboard,
+                onRename = { controller.openRenameDialog() },
+                onDelete = { controller.openDeleteDialog() },
+                onSelectSortField = { field -> controller.setSortField(field) },
+                onToggleSortDirection = controller::toggleSortDirection,
+                onSelectViewMode = controller::setViewMode,
+                onToggleHidden = controller::toggleHidden,
+                onSelectAll = controller::selectAll,
+                onInvertSelection = controller::invertSelection,
                 onCopyCurrentPath = { copyPathToSystemClipboard(focusedTab.path) },
-                onToggleDetailsPane = { mutate { toggleDetailsPane() } },
+                onToggleDetailsPane = controller::toggleDetailsPane,
             )
 
             FluentHorizontalDivider()
 
-            // 4. Main Workspace (Left TreeView + Single/Split File Viewport + Optional Details Pane)
+            // 4. Main Workspace
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -314,13 +310,12 @@ fun ExplorerScreen(
                         FluentTreeView(
                             sections = navSections,
                             currentPath = focusedTab.path,
-                            onSelectLocation = { loc -> mutate { navigateToLocation(loc) } },
+                            onSelectLocation = controller::navigateToLocation,
                             modifier = Modifier.width(if (isExpanded) 216.dp else 188.dp),
                         )
                         FluentVerticalDivider()
                     }
 
-                    // Center Viewport (Single or Dual-Pane Split View)
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
@@ -337,23 +332,24 @@ fun ExplorerScreen(
                                     viewMode = uiState.viewMode,
                                     isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                     columnWidths = uiState.columnWidths,
-                                    onPointerTypeDetected = { mutate { reportPointerDesktop(it) } },
-                                    onFocusPane = { mutate { focusPane(PaneId.PRIMARY) } },
-                                    onSelectSingle = { p -> mutate { selectSingle(p, PaneId.PRIMARY) } },
-                                    onToggleSelect = { p -> mutate { toggleSelection(p, PaneId.PRIMARY) } },
-                                    onSelectRange = { p -> mutate { selectRange(p, PaneId.PRIMARY) } },
-                                    onMarqueeSelection = { ps -> mutate { setMarqueeSelection(ps, PaneId.PRIMARY) } },
-                                    onClearSelection = { mutate { clearSelection(PaneId.PRIMARY) } },
-                                    onOpenEntry = { e -> mutate { openEntry(e, PaneId.PRIMARY) } },
+                                    onPointerTypeDetected = controller::reportPointerDesktop,
+                                    onFocusPane = { controller.focusPane(PaneId.PRIMARY) },
+                                    onSelectSingle = { p -> controller.selectSingle(p, PaneId.PRIMARY) },
+                                    onToggleSelect = { p -> controller.toggleSelection(p, PaneId.PRIMARY) },
+                                    onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
+                                    onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.PRIMARY) },
+                                    onClearSelection = { controller.clearSelection(PaneId.PRIMARY) },
+                                    onOpenEntry = { e -> controller.openEntry(e, PaneId.PRIMARY, onOpenExternal) },
                                     onRequestContextMenu = { e, off ->
                                         contextMenu = ContextMenuRequest(PaneId.PRIMARY, e, off)
                                     },
-                                    onClickSortColumn = { f -> mutate { setSortField(f, PaneId.PRIMARY) } },
-                                    onResizeColumn = { col, delta -> mutate { resizeColumn(col, delta) } },
+                                    onClickSortColumn = { f -> controller.setSortField(f, PaneId.PRIMARY) },
+                                    onResizeColumn = controller::resizeColumn,
+                                    onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                    loadThumbnail = loadThumbnail,
                                     modifier = Modifier.weight(uiState.splitRatio),
                                 )
 
-                                // Draggable vertical splitter
                                 Box(
                                     modifier = Modifier
                                         .width(8.dp)
@@ -362,7 +358,7 @@ fun ExplorerScreen(
                                         .background(colors.layerChrome)
                                         .pointerInput(totalCenterWidthPx) {
                                             detectHorizontalDragGestures { _, dragPx ->
-                                                mutate { updateSplitRatio(dragPx / totalCenterWidthPx) }
+                                                controller.updateSplitRatio(dragPx / totalCenterWidthPx)
                                             }
                                         },
                                     contentAlignment = Alignment.Center,
@@ -384,19 +380,21 @@ fun ExplorerScreen(
                                     viewMode = uiState.viewMode,
                                     isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                     columnWidths = uiState.columnWidths,
-                                    onPointerTypeDetected = { mutate { reportPointerDesktop(it) } },
-                                    onFocusPane = { mutate { focusPane(PaneId.SECONDARY) } },
-                                    onSelectSingle = { p -> mutate { selectSingle(p, PaneId.SECONDARY) } },
-                                    onToggleSelect = { p -> mutate { toggleSelection(p, PaneId.SECONDARY) } },
-                                    onSelectRange = { p -> mutate { selectRange(p, PaneId.SECONDARY) } },
-                                    onMarqueeSelection = { ps -> mutate { setMarqueeSelection(ps, PaneId.SECONDARY) } },
-                                    onClearSelection = { mutate { clearSelection(PaneId.SECONDARY) } },
-                                    onOpenEntry = { e -> mutate { openEntry(e, PaneId.SECONDARY) } },
+                                    onPointerTypeDetected = controller::reportPointerDesktop,
+                                    onFocusPane = { controller.focusPane(PaneId.SECONDARY) },
+                                    onSelectSingle = { p -> controller.selectSingle(p, PaneId.SECONDARY) },
+                                    onToggleSelect = { p -> controller.toggleSelection(p, PaneId.SECONDARY) },
+                                    onSelectRange = { p -> controller.selectRange(p, PaneId.SECONDARY) },
+                                    onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.SECONDARY) },
+                                    onClearSelection = { controller.clearSelection(PaneId.SECONDARY) },
+                                    onOpenEntry = { e -> controller.openEntry(e, PaneId.SECONDARY, onOpenExternal) },
                                     onRequestContextMenu = { e, off ->
                                         contextMenu = ContextMenuRequest(PaneId.SECONDARY, e, off)
                                     },
-                                    onClickSortColumn = { f -> mutate { setSortField(f, PaneId.SECONDARY) } },
-                                    onResizeColumn = { col, delta -> mutate { resizeColumn(col, delta) } },
+                                    onClickSortColumn = { f -> controller.setSortField(f, PaneId.SECONDARY) },
+                                    onResizeColumn = controller::resizeColumn,
+                                    onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                    loadThumbnail = loadThumbnail,
                                     modifier = Modifier.weight(1f - uiState.splitRatio),
                                 )
                             }
@@ -409,24 +407,25 @@ fun ExplorerScreen(
                                 viewMode = uiState.viewMode,
                                 isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                 columnWidths = uiState.columnWidths,
-                                onPointerTypeDetected = { mutate { reportPointerDesktop(it) } },
-                                onFocusPane = { mutate { focusPane(PaneId.PRIMARY) } },
-                                onSelectSingle = { p -> mutate { selectSingle(p, PaneId.PRIMARY) } },
-                                onToggleSelect = { p -> mutate { toggleSelection(p, PaneId.PRIMARY) } },
-                                onSelectRange = { p -> mutate { selectRange(p, PaneId.PRIMARY) } },
-                                onMarqueeSelection = { ps -> mutate { setMarqueeSelection(ps, PaneId.PRIMARY) } },
-                                onClearSelection = { mutate { clearSelection(PaneId.PRIMARY) } },
-                                onOpenEntry = { e -> mutate { openEntry(e, PaneId.PRIMARY) } },
+                                onPointerTypeDetected = controller::reportPointerDesktop,
+                                onFocusPane = { controller.focusPane(PaneId.PRIMARY) },
+                                onSelectSingle = { p -> controller.selectSingle(p, PaneId.PRIMARY) },
+                                onToggleSelect = { p -> controller.toggleSelection(p, PaneId.PRIMARY) },
+                                onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
+                                onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.PRIMARY) },
+                                onClearSelection = { controller.clearSelection(PaneId.PRIMARY) },
+                                onOpenEntry = { e -> controller.openEntry(e, PaneId.PRIMARY, onOpenExternal) },
                                 onRequestContextMenu = { e, off ->
                                     contextMenu = ContextMenuRequest(PaneId.PRIMARY, e, off)
                                 },
-                                onClickSortColumn = { f -> mutate { setSortField(f, PaneId.PRIMARY) } },
-                                onResizeColumn = { col, delta -> mutate { resizeColumn(col, delta) } },
+                                onClickSortColumn = { f -> controller.setSortField(f, PaneId.PRIMARY) },
+                                onResizeColumn = controller::resizeColumn,
+                                onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                loadThumbnail = loadThumbnail,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
 
-                        // Floating Context Menu Flyout for the viewport
                         val menuReq = contextMenu
                         if (menuReq != null) {
                             val menuTab = if (menuReq.pane == PaneId.SECONDARY) uiState.secondaryTab else uiState.activePrimaryTab
@@ -434,70 +433,94 @@ fun ExplorerScreen(
                                 expanded = true,
                                 onDismissRequest = { contextMenu = null },
                                 offset = menuReq.offset,
-                                entries = listOf(
-                                    FluentMenuEntry(
-                                        id = "ctx_open",
-                                        label = if (menuReq.entry.isDirectory) "打开文件夹" else "查看预览",
-                                        shortcut = "Enter",
-                                        onClick = { mutate { openEntry(menuReq.entry, menuReq.pane) } },
-                                    ),
-                                    FluentMenuEntry(
-                                        id = "ctx_open_new_tab",
-                                        label = "在新标签页中打开",
-                                        enabled = menuReq.entry.isDirectory,
-                                        onClick = {
-                                            mutate { addTab(menuReq.entry.path, menuTab.backend) }
-                                        },
-                                    ),
-                                    FluentMenuEntry.divider("ctx_d1"),
-                                    FluentMenuEntry(
-                                        id = "ctx_cut",
-                                        label = "剪切",
-                                        icon = FluentIcon.Cut,
-                                        shortcut = "Ctrl+X",
-                                        enabled = !menuTab.isReadOnlyMount,
-                                        onClick = { mutate { cutSelection(menuReq.pane) } },
-                                    ),
-                                    FluentMenuEntry(
-                                        id = "ctx_copy",
-                                        label = "复制",
-                                        icon = FluentIcon.Copy,
-                                        shortcut = "Ctrl+C",
-                                        onClick = { mutate { copySelection(menuReq.pane) } },
-                                    ),
-                                    FluentMenuEntry(
-                                        id = "ctx_copy_path",
-                                        label = "复制完整路径",
-                                        icon = FluentIcon.Copy,
-                                        onClick = { copyPathToSystemClipboard(menuReq.entry.path) },
-                                    ),
-                                    FluentMenuEntry.divider("ctx_d2"),
-                                    FluentMenuEntry(
-                                        id = "ctx_rename",
-                                        label = "重命名",
-                                        icon = FluentIcon.Rename,
-                                        shortcut = "F2",
-                                        enabled = !menuTab.isReadOnlyMount,
-                                        onClick = { mutate { openRenameDialog(menuReq.entry) } },
-                                    ),
-                                    FluentMenuEntry(
-                                        id = "ctx_delete",
-                                        label = "删除",
-                                        icon = FluentIcon.Delete,
-                                        shortcut = "Del",
-                                        danger = true,
-                                        enabled = !menuTab.isReadOnlyMount,
-                                        onClick = { mutate { openDeleteDialog(listOf(menuReq.entry)) } },
-                                    ),
-                                ),
+                                entries = buildList {
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "ctx_open",
+                                            label = if (menuReq.entry.isDirectory) "打开文件夹" else "使用外部应用打开",
+                                            shortcut = "Enter",
+                                            onClick = { controller.openEntry(menuReq.entry, menuReq.pane, onOpenExternal) },
+                                        ),
+                                    )
+                                    if (!menuReq.entry.isDirectory) {
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_preview",
+                                                label = "在右侧详情栏预览",
+                                                onClick = {
+                                                    controller.selectSingle(menuReq.entry.path, menuReq.pane)
+                                                    if (!uiState.showDetailsPane) controller.toggleDetailsPane()
+                                                },
+                                            ),
+                                        )
+                                    } else {
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_open_new_tab",
+                                                label = "在新标签页中打开",
+                                                onClick = { controller.addTab(menuReq.entry.path, menuTab.backend) },
+                                            ),
+                                        )
+                                    }
+                                    add(FluentMenuEntry.divider("ctx_d1"))
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "ctx_cut",
+                                            label = "剪切",
+                                            icon = FluentIcon.Cut,
+                                            shortcut = "Ctrl+X",
+                                            enabled = !menuTab.isReadOnlyMount,
+                                            onClick = { controller.cutSelection(menuReq.pane) },
+                                        ),
+                                    )
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "ctx_copy",
+                                            label = "复制",
+                                            icon = FluentIcon.Copy,
+                                            shortcut = "Ctrl+C",
+                                            onClick = { controller.copySelection(menuReq.pane) },
+                                        ),
+                                    )
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "ctx_copy_path",
+                                            label = "复制完整路径",
+                                            icon = FluentIcon.Copy,
+                                            onClick = { copyPathToSystemClipboard(menuReq.entry.path) },
+                                        ),
+                                    )
+                                    add(FluentMenuEntry.divider("ctx_d2"))
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "ctx_rename",
+                                            label = "重命名",
+                                            icon = FluentIcon.Rename,
+                                            shortcut = "F2",
+                                            enabled = !menuTab.isReadOnlyMount,
+                                            onClick = { controller.openRenameDialog(menuReq.entry) },
+                                        ),
+                                    )
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "ctx_delete",
+                                            label = "删除",
+                                            icon = FluentIcon.Delete,
+                                            shortcut = "Del",
+                                            danger = true,
+                                            enabled = !menuTab.isReadOnlyMount,
+                                            onClick = { controller.openDeleteDialog(listOf(menuReq.entry)) },
+                                        ),
+                                    )
+                                },
                             )
                         }
-                        // Floating Win11 InfoBar Notification inside center viewport (never overlaps Details Pane)
+
                         val message = uiState.infoMessage
                         if (message != null) {
                             FluentInfoBar(
                                 message = message,
-                                onDismiss = { mutate { dismissInfo() } },
+                                onDismiss = controller::dismissInfo,
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(14.dp)
@@ -506,7 +529,6 @@ fun ExplorerScreen(
                         }
                     }
 
-                    // Right Details / Preview Pane
                     if (isExpanded && uiState.showDetailsPane && !uiState.isSplitView) {
                         FluentVerticalDivider()
                         FluentDetailsPane(
@@ -514,14 +536,17 @@ fun ExplorerScreen(
                             capabilities = capabilities,
                             windowWidthDp = windowWidthDp,
                             windowHeightDp = windowHeightDp,
+                            supportsWriteMutations = controller.repository.supportsWriteMutations,
                             onCopyPath = ::copyPathToSystemClipboard,
-                            onRenameEntry = { entry -> mutate { openRenameDialog(entry) } },
+                            onRenameEntry = { entry -> controller.openRenameDialog(entry) },
+                            onOpenExternal = onOpenExternal,
+                            loadEntryDetails = controller.repository::loadEntryDetails,
+                            loadThumbnail = loadThumbnail,
                             modifier = Modifier.width(292.dp),
                         )
                     }
                 }
 
-                // Compact Navigation Overlay Drawer
                 if (!isMedium && compactDrawerOpen) {
                     Box(
                         modifier = Modifier
@@ -534,7 +559,7 @@ fun ExplorerScreen(
                             currentPath = focusedTab.path,
                             onSelectLocation = { loc ->
                                 compactDrawerOpen = false
-                                mutate { navigateToLocation(loc) }
+                                controller.navigateToLocation(loc)
                             },
                             modifier = Modifier
                                 .width(248.dp)
@@ -546,19 +571,17 @@ fun ExplorerScreen(
 
             FluentHorizontalDivider()
 
-            // 5. Win11 Status Bar
             FluentStatusBar(
                 tab = focusedTab,
                 clipboard = uiState.clipboard,
                 viewMode = uiState.viewMode,
                 inputMode = uiState.inputMode,
                 effectiveDesktop = uiState.effectiveDesktopInteraction,
-                onCycleInputMode = { mutate { cycleInputMode() } },
-                onSelectViewMode = { mode -> mutate { setViewMode(mode) } },
+                onCycleInputMode = controller::cycleInputMode,
+                onSelectViewMode = controller::setViewMode,
             )
         }
 
-        // Modal Fluent 2 Dialogs
         when (val dialog = uiState.activeDialog) {
             is ExplorerDialogState.CreateItem -> {
                 var inputName by remember(dialog) {
@@ -566,10 +589,10 @@ fun ExplorerScreen(
                 }
                 FluentDialog(
                     title = if (dialog.isDirectory) "新建文件夹" else "新建空文件",
-                    onDismissRequest = { mutate { dismissDialog() } },
+                    onDismissRequest = controller::dismissDialog,
                     confirmLabel = "创建",
                     confirmEnabled = inputName.isNotBlank(),
-                    onConfirm = { mutate { confirmCreateItem(inputName, dialog.isDirectory) } },
+                    onConfirm = { controller.confirmCreateItem(inputName, dialog.isDirectory) },
                 ) {
                     BasicText(
                         text = "目标目录: ${focusedTab.path}",
@@ -588,10 +611,10 @@ fun ExplorerScreen(
                 var inputName by remember(dialog) { mutableStateOf(dialog.targetEntry.name) }
                 FluentDialog(
                     title = "重命名",
-                    onDismissRequest = { mutate { dismissDialog() } },
+                    onDismissRequest = controller::dismissDialog,
                     confirmLabel = "确定",
                     confirmEnabled = inputName.isNotBlank() && inputName != dialog.targetEntry.name,
-                    onConfirm = { mutate { confirmRename(dialog.targetEntry.path, inputName) } },
+                    onConfirm = { controller.confirmRename(dialog.targetEntry.path, inputName) },
                 ) {
                     BasicText(
                         text = "原路径: ${dialog.targetEntry.path}",
@@ -611,7 +634,7 @@ fun ExplorerScreen(
                     if (dialog.targets.size > 4) "\n… 等共 ${dialog.targets.size} 项" else ""
                 FluentDialog(
                     title = "确认删除 ${dialog.targets.size} 个项目？",
-                    onDismissRequest = { mutate { dismissDialog() } },
+                    onDismissRequest = controller::dismissDialog,
                     warningBanner = if (dialog.isRootContext) {
                         "当前处于 Root 上下文，请仔细核对路径范围，删除后无法从系统回收站恢复。"
                     } else {
@@ -619,7 +642,7 @@ fun ExplorerScreen(
                     },
                     confirmLabel = "删除",
                     confirmVariant = FluentButtonVariant.DANGER,
-                    onConfirm = { mutate { confirmDelete(dialog.targets) } },
+                    onConfirm = { controller.confirmDelete(dialog.targets) },
                 ) {
                     BasicText(
                         text = previewNames,
@@ -630,10 +653,10 @@ fun ExplorerScreen(
             ExplorerDialogState.ShortcutsHelp -> {
                 FluentDialog(
                     title = "键鼠操作与快捷键",
-                    onDismissRequest = { mutate { dismissDialog() } },
+                    onDismissRequest = controller::dismissDialog,
                     confirmLabel = "知道了",
                     dismissLabel = null,
-                    onConfirm = { mutate { dismissDialog() } },
+                    onConfirm = controller::dismissDialog,
                 ) {
                     val shortcuts = listOf(
                         "Ctrl+L" to "编辑地址栏路径",
@@ -690,6 +713,8 @@ private fun ExplorerPaneContainer(
     onRequestContextMenu: (FsEntry, IntOffset) -> Unit,
     onClickSortColumn: (SortField) -> Unit,
     onResizeColumn: (String, Float) -> Unit,
+    onRequestAllFilesPermission: () -> Unit,
+    loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -757,6 +782,8 @@ private fun ExplorerPaneContainer(
             onRequestContextMenu = onRequestContextMenu,
             onClickSortColumn = onClickSortColumn,
             onResizeColumn = onResizeColumn,
+            onRequestAllFilesPermission = onRequestAllFilesPermission,
+            loadThumbnail = loadThumbnail,
             modifier = Modifier.weight(1f),
         )
     }

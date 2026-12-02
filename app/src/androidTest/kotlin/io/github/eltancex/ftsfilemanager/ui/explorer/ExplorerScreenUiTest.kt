@@ -45,7 +45,7 @@ class ExplorerScreenUiTest {
         val userId = Process.myUid() / 100_000
         val out = ParcelFileDescriptor.AutoCloseInputStream(
             instrumentation.uiAutomation.executeShellCommand(
-                "am start -W --user $userId --activity-clear-task -n $component",
+                "am start -W --user $userId --activity-clear-task --ez ${MainActivity.EXTRA_USE_MOCK_VFS} true -n $component",
             ),
         ).bufferedReader().use { it.readText() }
         check(out.lineSequence().any { it.trim() == "Status: ok" }) {

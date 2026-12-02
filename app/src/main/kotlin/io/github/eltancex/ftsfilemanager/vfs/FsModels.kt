@@ -1,6 +1,7 @@
 package io.github.eltancex.ftsfilemanager.vfs
 
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
+import java.util.Locale
 
 enum class AccessBackend(val badgeLabel: String, val displayLabel: String) {
     ORDINARY("Ordinary", "普通存储"),
@@ -33,24 +34,35 @@ data class FsEntry(
     val isDirectory: Boolean get() = kind == FsEntryKind.DIRECTORY
     val isHidden: Boolean get() = name.startsWith('.')
 
+    val extensionLower: String
+        get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+
+    val supportsThumbnail: Boolean
+        get() = kind == FsEntryKind.FILE && extensionLower in THUMBNAIL_EXTENSIONS
+
     val iconCategory: FileIconCategory
         get() = when (kind) {
             FsEntryKind.DIRECTORY -> FileIconCategory.FOLDER
             FsEntryKind.SYMLINK -> FileIconCategory.SYMLINK
             FsEntryKind.OTHER -> FileIconCategory.BINARY
-            FsEntryKind.FILE -> {
-                val ext = name.substringAfterLast('.', "").lowercase()
-                when (ext) {
-                    "kt", "kts", "java", "cpp", "h", "hpp", "c", "py", "rs", "sh", "ps1", "xml", "json", "toml", "yaml", "yml" ->
-                        FileIconCategory.CODE
-                    "md", "txt", "log", "csv", "conf", "prop" -> FileIconCategory.DOCUMENT
-                    "zip", "tar", "gz", "xz", "zst", "7z", "rar" -> FileIconCategory.ARCHIVE
-                    "png", "jpg", "jpeg", "webp", "svg", "gif" -> FileIconCategory.IMAGE
-                    "apk", "apks", "xapk" -> FileIconCategory.APK
-                    else -> FileIconCategory.BINARY
-                }
+            FsEntryKind.FILE -> when (extensionLower) {
+                "kt", "kts", "java", "cpp", "cc", "h", "hpp", "c", "py", "rs", "sh", "ps1", "xml", "json", "toml", "yaml", "yml" ->
+                    FileIconCategory.CODE
+                "md", "txt", "log", "csv", "conf", "prop" -> FileIconCategory.DOCUMENT
+                "zip", "tar", "gz", "xz", "zst", "7z", "rar" -> FileIconCategory.ARCHIVE
+                "png", "jpg", "jpeg", "webp", "svg", "gif", "bmp", "mp4", "mkv", "mov", "webm" -> FileIconCategory.IMAGE
+                "apk", "apks", "xapk" -> FileIconCategory.APK
+                else -> FileIconCategory.BINARY
             }
         }
+
+    companion object {
+        private val THUMBNAIL_EXTENSIONS = setOf(
+            "png", "jpg", "jpeg", "webp", "gif", "bmp",
+            "mp4", "mkv", "mov", "webm",
+            "apk",
+        )
+    }
 }
 
 enum class SortField(val label: String) {
@@ -101,4 +113,25 @@ data class NavTreeSection(
     val id: String,
     val title: String,
     val items: List<NavTreeLocation>,
+)
+
+data class InitialTabSpec(
+    val title: String,
+    val path: String,
+    val backend: AccessBackend,
+)
+
+data class VfsListResult(
+    val entries: List<FsEntry>,
+    val isReadOnlyMount: Boolean = false,
+    val totalSpaceBytes: Long = -1L,
+    val availableSpaceBytes: Long = -1L,
+    val errorMessage: String? = null,
+    val requiresAllFilesPermission: Boolean = false,
+)
+
+data class EntryPreviewDetails(
+    val selinuxContext: String? = null,
+    val textSnippet: String? = null,
+    val apkInfoSummary: String? = null,
 )

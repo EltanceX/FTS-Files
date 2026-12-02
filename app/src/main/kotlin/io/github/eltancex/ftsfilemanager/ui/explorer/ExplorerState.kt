@@ -10,7 +10,17 @@ import io.github.eltancex.ftsfilemanager.vfs.NavTreeLocation
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
+import io.github.eltancex.ftsfilemanager.vfs.VfsListResult
+import io.github.eltancex.ftsfilemanager.vfs.VfsRepository
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class PaneId {
     PRIMARY,
@@ -25,6 +35,7 @@ data class TabState(
     val isReadOnlyMount: Boolean,
     val backStack: List<String> = emptyList(),
     val forwardStack: List<String> = emptyList(),
+    val rawEntries: List<FsEntry> = emptyList(),
     val entries: List<FsEntry> = emptyList(),
     val selectedPaths: Set<String> = emptySet(),
     val selectionAnchorPath: String? = null,
@@ -32,6 +43,11 @@ data class TabState(
     val sortField: SortField = SortField.NAME,
     val sortDirection: SortDirection = SortDirection.ASC,
     val showHidden: Boolean = false,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val requiresAllFilesPermission: Boolean = false,
+    val totalSpaceBytes: Long = -1L,
+    val availableSpaceBytes: Long = -1L,
 ) {
     val canGoBack: Boolean get() = backStack.isNotEmpty()
     val canGoForward: Boolean get() = forwardStack.isNotEmpty()
@@ -93,21 +109,41 @@ data class ExplorerUiState(
 }
 
 class ExplorerController(
-    val repository: MockVfsRepository = MockVfsRepository(),
+    val repository: VfsRepository = MockVfsRepository(),
+    private val asyncScope: CoroutineScope? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    private var nextTabSeq = 4
+    private var nextTabSeq = 1
+    private val loadGeneration = HashMap<String, Long>()
 
-    var state: ExplorerUiState = createInitialState()
-        private set
+    private val _uiState = MutableStateFlow(createInitialState())
+    val uiState: StateFlow<ExplorerUiState> = _uiState.asStateFlow()
+
+    val state: ExplorerUiState
+        get() = _uiState.value
+
+    init {
+        if (repository.isRealFileSystem && asyncScope != null) {
+            state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, keepSelection = false) }
+            scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, keepSelection = false)
+        }
+    }
+
+    private fun setState(newState: ExplorerUiState) {
+        _uiState.value = newState
+    }
 
     private fun createInitialState(): ExplorerUiState {
-        val tab1 = buildTab("tab-1", "/storage/emulated/0", AccessBackend.ORDINARY)
-        val tab2 = buildTab("tab-2", "/storage/emulated/0/Download", AccessBackend.ORDINARY)
-        val tab3 = buildTab("tab-3", "/data/local/tmp", AccessBackend.ROOT)
-        val secondary = buildTab("pane-sec", "/storage/emulated/0/Documents/Projects", AccessBackend.ORDINARY)
+        val specs = repository.initialPrimaryTabs()
+        val tabs = specs.map { spec ->
+            val id = "tab-${nextTabSeq++}"
+            buildTab(id, spec.path, spec.backend, titleOverride = spec.title)
+        }
+        val secSpec = repository.initialSecondaryTab()
+        val secondary = buildTab("pane-sec", secSpec.path, secSpec.backend, titleOverride = secSpec.title)
         return ExplorerUiState(
-            primaryTabs = listOf(tab1, tab2, tab3),
-            activePrimaryTabId = tab1.id,
+            primaryTabs = tabs,
+            activePrimaryTabId = tabs.first().id,
             secondaryTab = secondary,
         )
     }
@@ -122,27 +158,97 @@ class ExplorerController(
         sortField: SortField = SortField.NAME,
         sortDirection: SortDirection = SortDirection.ASC,
         showHidden: Boolean = false,
+        titleOverride: String? = null,
     ): TabState {
         val norm = PathFormat.normalizePosixPath(path)
-        val rawEntries = repository.listDirectory(norm)
-        val filtered = applyFilterAndSort(rawEntries, filterQuery, sortField, sortDirection, showHidden)
-        val title = tabTitleForPath(norm)
-        return TabState(
-            id = id,
-            title = title,
-            path = norm,
-            backend = backend,
-            isReadOnlyMount = repository.isReadOnlyPath(norm),
-            backStack = backStack,
-            forwardStack = forwardStack,
-            entries = filtered,
-            selectedPaths = emptySet(),
-            selectionAnchorPath = null,
-            filterQuery = filterQuery,
-            sortField = sortField,
-            sortDirection = sortDirection,
-            showHidden = showHidden,
+        val title = titleOverride ?: tabTitleForPath(norm)
+        if (repository.isRealFileSystem && asyncScope != null) {
+            return TabState(
+                id = id,
+                title = title,
+                path = norm,
+                backend = backend,
+                isReadOnlyMount = false,
+                backStack = backStack,
+                forwardStack = forwardStack,
+                rawEntries = emptyList(),
+                entries = emptyList(),
+                filterQuery = filterQuery,
+                sortField = sortField,
+                sortDirection = sortDirection,
+                showHidden = showHidden,
+                isLoading = true,
+            )
+        }
+        val listed = repository.listDirectory(norm)
+        return applyListResult(
+            TabState(
+                id = id,
+                title = title,
+                path = norm,
+                backend = backend,
+                isReadOnlyMount = listed.isReadOnlyMount,
+                backStack = backStack,
+                forwardStack = forwardStack,
+                filterQuery = filterQuery,
+                sortField = sortField,
+                sortDirection = sortDirection,
+                showHidden = showHidden,
+            ),
+            listed,
+            keepSelection = false,
         )
+    }
+
+    private fun applyListResult(
+        tab: TabState,
+        listed: VfsListResult,
+        keepSelection: Boolean,
+    ): TabState {
+        val visible = applyFilterAndSort(
+            listed.entries,
+            tab.filterQuery,
+            tab.sortField,
+            tab.sortDirection,
+            tab.showHidden,
+        )
+        val validPaths = visible.mapTo(HashSet()) { it.path }
+        return tab.copy(
+            rawEntries = listed.entries,
+            entries = visible,
+            isReadOnlyMount = listed.isReadOnlyMount,
+            totalSpaceBytes = listed.totalSpaceBytes,
+            availableSpaceBytes = listed.availableSpaceBytes,
+            isLoading = false,
+            errorMessage = listed.errorMessage,
+            requiresAllFilesPermission = listed.requiresAllFilesPermission,
+            selectedPaths = if (keepSelection) {
+                tab.selectedPaths.filterTo(LinkedHashSet()) { it in validPaths }
+            } else {
+                emptySet()
+            },
+            selectionAnchorPath = if (keepSelection) {
+                tab.selectionAnchorPath?.takeIf { it in validPaths }
+            } else {
+                null
+            },
+        )
+    }
+
+    private fun scheduleAsyncLoad(tabId: String, path: String, keepSelection: Boolean) {
+        val scope = asyncScope ?: return
+        val gen = (loadGeneration[tabId] ?: 0L) + 1L
+        loadGeneration[tabId] = gen
+        scope.launch {
+            val result = withContext(ioDispatcher) {
+                repository.listDirectory(path)
+            }
+            if (loadGeneration[tabId] != gen) return@launch
+            updateTabById(tabId) { current ->
+                if (current.path != PathFormat.normalizePosixPath(path)) current
+                else applyListResult(current, result, keepSelection)
+            }
+        }
     }
 
     private fun tabTitleForPath(path: String): String = when (path) {
@@ -171,7 +277,6 @@ class ExplorerController(
                 (q.isEmpty() || entry.name.lowercase().contains(q) || entry.typeLabel.lowercase().contains(q))
         }
         val comparator = Comparator<FsEntry> { a, b ->
-            // Win11 Explorer always groups folders before files
             if (a.isDirectory != b.isDirectory) {
                 return@Comparator if (a.isDirectory) -1 else 1
             }
@@ -188,54 +293,76 @@ class ExplorerController(
         return filtered.sortedWith(comparator)
     }
 
-    private fun updatePaneTab(pane: PaneId, transform: (TabState) -> TabState) {
-        state = if (pane == PaneId.SECONDARY && state.isSplitView) {
-            state.copy(secondaryTab = transform(state.secondaryTab))
+    private fun updateTabById(tabId: String, transform: (TabState) -> TabState) {
+        val cur = state
+        if (cur.secondaryTab.id == tabId) {
+            setState(cur.copy(secondaryTab = transform(cur.secondaryTab)))
         } else {
-            val activeId = state.activePrimaryTabId
-            state.copy(
-                primaryTabs = state.primaryTabs.map { tab ->
-                    if (tab.id == activeId) transform(tab) else tab
-                },
+            setState(
+                cur.copy(
+                    primaryTabs = cur.primaryTabs.map { tab ->
+                        if (tab.id == tabId) transform(tab) else tab
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun updatePaneTab(pane: PaneId, transform: (TabState) -> TabState) {
+        val cur = state
+        if (pane == PaneId.SECONDARY && cur.isSplitView) {
+            setState(cur.copy(secondaryTab = transform(cur.secondaryTab)))
+        } else {
+            val activeId = cur.activePrimaryTabId
+            setState(
+                cur.copy(
+                    primaryTabs = cur.primaryTabs.map { tab ->
+                        if (tab.id == activeId) transform(tab) else tab
+                    },
+                ),
             )
         }
     }
 
     private fun refreshAllTabsKeepingSelection() {
-        fun reload(tab: TabState): TabState {
-            val refreshedEntries = applyFilterAndSort(
-                repository.listDirectory(tab.path),
-                tab.filterQuery,
-                tab.sortField,
-                tab.sortDirection,
-                tab.showHidden,
-            )
-            val validPaths = refreshedEntries.mapTo(HashSet()) { it.path }
-            return tab.copy(
-                entries = refreshedEntries,
-                selectedPaths = tab.selectedPaths.filterTo(LinkedHashSet()) { it in validPaths },
-                selectionAnchorPath = tab.selectionAnchorPath?.takeIf { it in validPaths },
-                isReadOnlyMount = repository.isReadOnlyPath(tab.path),
-            )
+        if (repository.isRealFileSystem && asyncScope != null) {
+            state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, keepSelection = true) }
+            scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, keepSelection = true)
+            return
         }
-        state = state.copy(
-            primaryTabs = state.primaryTabs.map(::reload),
-            secondaryTab = reload(state.secondaryTab),
+        val cur = state
+        setState(
+            cur.copy(
+                primaryTabs = cur.primaryTabs.map { tab ->
+                    applyListResult(tab, repository.listDirectory(tab.path), keepSelection = true)
+                },
+                secondaryTab = applyListResult(
+                    cur.secondaryTab,
+                    repository.listDirectory(cur.secondaryTab.path),
+                    keepSelection = true,
+                ),
+            ),
         )
+    }
+
+    fun refreshAllSilent() {
+        refreshAllTabsKeepingSelection()
     }
 
     fun focusPane(pane: PaneId) {
         if (state.activePane != pane) {
-            state = state.copy(activePane = pane, isEditingAddress = false)
+            setState(state.copy(activePane = pane, isEditingAddress = false))
         }
     }
 
     fun selectTab(tabId: String) {
         if (state.primaryTabs.any { it.id == tabId }) {
-            state = state.copy(
-                activePrimaryTabId = tabId,
-                activePane = PaneId.PRIMARY,
-                isEditingAddress = false,
+            setState(
+                state.copy(
+                    activePrimaryTabId = tabId,
+                    activePane = PaneId.PRIMARY,
+                    isEditingAddress = false,
+                ),
             )
         }
     }
@@ -243,12 +370,17 @@ class ExplorerController(
     fun addTab(path: String = "/storage/emulated/0", backend: AccessBackend = AccessBackend.ORDINARY) {
         val id = "tab-${nextTabSeq++}"
         val newTab = buildTab(id, path, backend)
-        state = state.copy(
-            primaryTabs = state.primaryTabs + newTab,
-            activePrimaryTabId = id,
-            activePane = PaneId.PRIMARY,
-            isEditingAddress = false,
+        setState(
+            state.copy(
+                primaryTabs = state.primaryTabs + newTab,
+                activePrimaryTabId = id,
+                activePane = PaneId.PRIMARY,
+                isEditingAddress = false,
+            ),
         )
+        if (repository.isRealFileSystem && asyncScope != null) {
+            scheduleAsyncLoad(id, newTab.path, keepSelection = false)
+        }
     }
 
     fun cycleNextTab() {
@@ -270,42 +402,47 @@ class ExplorerController(
         } else {
             state.activePrimaryTabId
         }
-        state = state.copy(
-            primaryTabs = remaining,
-            activePrimaryTabId = nextActiveId,
-            isEditingAddress = false,
+        setState(
+            state.copy(
+                primaryTabs = remaining,
+                activePrimaryTabId = nextActiveId,
+                isEditingAddress = false,
+            ),
         )
     }
 
     fun toggleSplitView() {
         val enabling = !state.isSplitView
-        state = state.copy(
-            isSplitView = enabling,
-            activePane = if (enabling) state.activePane else PaneId.PRIMARY,
+        setState(
+            state.copy(
+                isSplitView = enabling,
+                activePane = if (enabling) state.activePane else PaneId.PRIMARY,
+            ),
         )
     }
 
     fun updateSplitRatio(deltaFraction: Float) {
-        state = state.copy(splitRatio = (state.splitRatio + deltaFraction).coerceIn(0.28f, 0.72f))
+        setState(state.copy(splitRatio = (state.splitRatio + deltaFraction).coerceIn(0.28f, 0.72f)))
     }
 
     fun navigateTo(rawPath: String, pane: PaneId = state.activePane, explicitBackend: AccessBackend? = null) {
         val norm = PathFormat.normalizePosixPath(rawPath)
-        val entry = repository.stat(norm)
-        if (entry == null || !entry.isDirectory) {
+        if (!repository.isRealFileSystem && !repository.isDirectory(norm)) {
             showInfo("路径不存在或不是目录: $norm")
             return
         }
+        var targetTabId: String? = null
         updatePaneTab(pane) { tab ->
+            targetTabId = tab.id
             val backend = explicitBackend ?: inferBackendForPath(norm, tab.backend)
-            if (tab.path == norm && tab.backend == backend) {
+            if (tab.path == norm && tab.backend == backend && !tab.isLoading && tab.errorMessage == null) {
                 tab
             } else {
                 buildTab(
                     id = tab.id,
                     path = norm,
                     backend = backend,
-                    backStack = tab.backStack + tab.path,
+                    backStack = if (tab.path != norm) tab.backStack + tab.path else tab.backStack,
                     forwardStack = emptyList(),
                     filterQuery = "",
                     sortField = tab.sortField,
@@ -314,39 +451,50 @@ class ExplorerController(
                 )
             }
         }
-        state = state.copy(activePane = pane, isEditingAddress = false)
+        setState(state.copy(activePane = pane, isEditingAddress = false))
+        val tabId = targetTabId
+        if (repository.isRealFileSystem && asyncScope != null && tabId != null) {
+            scheduleAsyncLoad(tabId, norm, keepSelection = false)
+        }
     }
 
     fun navigateToLocation(loc: NavTreeLocation) {
         navigateTo(loc.path, pane = state.activePane, explicitBackend = loc.backend)
     }
 
-    fun openEntry(entry: FsEntry, pane: PaneId = state.activePane) {
+    fun openEntry(
+        entry: FsEntry,
+        pane: PaneId = state.activePane,
+        onExternalOpen: ((FsEntry) -> Unit)? = null,
+    ) {
         if (entry.isDirectory) {
             navigateTo(entry.path, pane = pane)
         } else if (entry.symlinkTarget != null) {
-            val target = if (entry.symlinkTarget.startsWith('/')) {
-                entry.symlinkTarget
-            } else {
-                PathFormat.childPath(PathFormat.parentPath(entry.path), entry.symlinkTarget)
-            }
-            val resolved = repository.stat(target)
-            if (resolved != null && resolved.isDirectory) {
-                navigateTo(resolved.path, pane = pane)
+            val resolved = repository.resolveSymlinkTarget(entry)
+            if (resolved != null && repository.isDirectory(resolved)) {
+                navigateTo(resolved, pane = pane)
             } else {
                 selectSingle(entry.path, pane)
                 showInfo("符号链接指向: ${entry.symlinkTarget}")
             }
         } else {
             selectSingle(entry.path, pane)
-            state = state.copy(showDetailsPane = true)
-            showInfo("预览文件: ${entry.name}（Phase 2 将支持系统外部打开）")
+            if (repository.isRealFileSystem && onExternalOpen != null) {
+                onExternalOpen(entry)
+            } else {
+                setState(state.copy(showDetailsPane = true))
+                showInfo("预览文件: ${entry.name}")
+            }
         }
     }
 
     fun goBack(pane: PaneId = state.activePane) {
+        var targetTabId: String? = null
+        var targetPath: String? = null
         updatePaneTab(pane) { tab ->
             val prev = tab.backStack.lastOrNull() ?: return@updatePaneTab tab
+            targetTabId = tab.id
+            targetPath = prev
             buildTab(
                 id = tab.id,
                 path = prev,
@@ -359,11 +507,20 @@ class ExplorerController(
                 showHidden = tab.showHidden,
             )
         }
+        val tabId = targetTabId
+        val path = targetPath
+        if (repository.isRealFileSystem && asyncScope != null && tabId != null && path != null) {
+            scheduleAsyncLoad(tabId, path, keepSelection = false)
+        }
     }
 
     fun goForward(pane: PaneId = state.activePane) {
+        var targetTabId: String? = null
+        var targetPath: String? = null
         updatePaneTab(pane) { tab ->
             val next = tab.forwardStack.firstOrNull() ?: return@updatePaneTab tab
+            targetTabId = tab.id
+            targetPath = next
             buildTab(
                 id = tab.id,
                 path = next,
@@ -375,6 +532,11 @@ class ExplorerController(
                 sortDirection = tab.sortDirection,
                 showHidden = tab.showHidden,
             )
+        }
+        val tabId = targetTabId
+        val path = targetPath
+        if (repository.isRealFileSystem && asyncScope != null && tabId != null && path != null) {
+            scheduleAsyncLoad(tabId, path, keepSelection = false)
         }
     }
 
@@ -392,7 +554,7 @@ class ExplorerController(
     fun setFilterQuery(query: String, pane: PaneId = state.activePane) {
         updatePaneTab(pane) { tab ->
             val entries = applyFilterAndSort(
-                repository.listDirectory(tab.path),
+                tab.rawEntries,
                 query,
                 tab.sortField,
                 tab.sortDirection,
@@ -410,7 +572,7 @@ class ExplorerController(
                 SortDirection.ASC
             }
             val entries = applyFilterAndSort(
-                repository.listDirectory(tab.path),
+                tab.rawEntries,
                 tab.filterQuery,
                 field,
                 nextDir,
@@ -424,7 +586,7 @@ class ExplorerController(
         updatePaneTab(pane) { tab ->
             val nextDir = if (tab.sortDirection == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC
             val entries = applyFilterAndSort(
-                repository.listDirectory(tab.path),
+                tab.rawEntries,
                 tab.filterQuery,
                 tab.sortField,
                 nextDir,
@@ -438,7 +600,7 @@ class ExplorerController(
         updatePaneTab(pane) { tab ->
             val nextHidden = !tab.showHidden
             val entries = applyFilterAndSort(
-                repository.listDirectory(tab.path),
+                tab.rawEntries,
                 tab.filterQuery,
                 tab.sortField,
                 tab.sortDirection,
@@ -449,39 +611,39 @@ class ExplorerController(
     }
 
     fun setViewMode(mode: ViewLayoutMode) {
-        state = state.copy(viewMode = mode)
+        setState(state.copy(viewMode = mode))
     }
 
     fun cycleInputMode() {
         val modes = InputInteractionMode.entries
         val next = modes[(modes.indexOf(state.inputMode) + 1) % modes.size]
-        state = state.copy(inputMode = next)
+        setState(state.copy(inputMode = next))
         showInfo("交互模式已切换为: ${next.label}")
     }
 
     fun reportPointerDesktop(isDesktopPointer: Boolean) {
         if (state.lastDetectedPointerDesktop != isDesktopPointer) {
-            state = state.copy(lastDetectedPointerDesktop = isDesktopPointer)
+            setState(state.copy(lastDetectedPointerDesktop = isDesktopPointer))
         }
     }
 
     fun toggleDetailsPane() {
-        state = state.copy(showDetailsPane = !state.showDetailsPane)
+        setState(state.copy(showDetailsPane = !state.showDetailsPane))
     }
 
     fun setEditingAddress(editing: Boolean) {
-        state = state.copy(isEditingAddress = editing)
+        setState(state.copy(isEditingAddress = editing))
     }
 
     fun selectSingle(path: String, pane: PaneId = state.activePane) {
-        state = state.copy(activePane = pane)
+        setState(state.copy(activePane = pane))
         updatePaneTab(pane) { tab ->
             tab.copy(selectedPaths = setOf(path), selectionAnchorPath = path)
         }
     }
 
     fun toggleSelection(path: String, pane: PaneId = state.activePane) {
-        state = state.copy(activePane = pane)
+        setState(state.copy(activePane = pane))
         updatePaneTab(pane) { tab ->
             val next = tab.selectedPaths.toMutableSet()
             if (!next.add(path)) next.remove(path)
@@ -490,7 +652,7 @@ class ExplorerController(
     }
 
     fun selectRange(targetPath: String, pane: PaneId = state.activePane) {
-        state = state.copy(activePane = pane)
+        setState(state.copy(activePane = pane))
         updatePaneTab(pane) { tab ->
             val anchor = tab.selectionAnchorPath ?: return@updatePaneTab tab.copy(
                 selectedPaths = setOf(targetPath),
@@ -509,7 +671,7 @@ class ExplorerController(
     }
 
     fun setMarqueeSelection(paths: Set<String>, pane: PaneId = state.activePane) {
-        state = state.copy(activePane = pane)
+        setState(state.copy(activePane = pane))
         updatePaneTab(pane) { tab ->
             tab.copy(
                 selectedPaths = paths,
@@ -543,11 +705,13 @@ class ExplorerController(
     fun copySelection(pane: PaneId = state.activePane) {
         val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         if (tab.selectedPaths.isEmpty()) return
-        state = state.copy(
-            clipboard = ClipboardState(
-                mode = ClipboardMode.COPY,
-                sourceBackend = tab.backend,
-                sourcePaths = tab.selectedPaths.toList(),
+        setState(
+            state.copy(
+                clipboard = ClipboardState(
+                    mode = ClipboardMode.COPY,
+                    sourceBackend = tab.backend,
+                    sourcePaths = tab.selectedPaths.toList(),
+                ),
             ),
         )
         showInfo("已复制 ${tab.selectedPaths.size} 个项目")
@@ -556,15 +720,21 @@ class ExplorerController(
     fun cutSelection(pane: PaneId = state.activePane) {
         val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         if (tab.selectedPaths.isEmpty()) return
+        if (!repository.supportsWriteMutations) {
+            showInfo("Phase 2 为只读浏览模式，剪切/移动任务将在 Phase 3 接入")
+            return
+        }
         if (tab.isReadOnlyMount) {
             showInfo("只读挂载不可剪切: ${tab.path}")
             return
         }
-        state = state.copy(
-            clipboard = ClipboardState(
-                mode = ClipboardMode.CUT,
-                sourceBackend = tab.backend,
-                sourcePaths = tab.selectedPaths.toList(),
+        setState(
+            state.copy(
+                clipboard = ClipboardState(
+                    mode = ClipboardMode.CUT,
+                    sourceBackend = tab.backend,
+                    sourcePaths = tab.selectedPaths.toList(),
+                ),
             ),
         )
         showInfo("已剪切 ${tab.selectedPaths.size} 个项目")
@@ -572,6 +742,10 @@ class ExplorerController(
 
     fun pasteClipboard(pane: PaneId = state.activePane) {
         val clip = state.clipboard ?: return
+        if (!repository.supportsWriteMutations) {
+            showInfo("Phase 2 为只读浏览模式，粘贴写入任务将在 Phase 3 接入")
+            return
+        }
         val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         if (tab.isReadOnlyMount) {
             showInfo("目标目录为只读挂载: ${tab.path}")
@@ -585,7 +759,7 @@ class ExplorerController(
         result.fold(
             onSuccess = { created ->
                 if (clip.mode == ClipboardMode.CUT) {
-                    state = state.copy(clipboard = null)
+                    setState(state.copy(clipboard = null))
                 }
                 refreshAllTabsKeepingSelection()
                 updatePaneTab(pane) { updated ->
@@ -604,11 +778,15 @@ class ExplorerController(
     }
 
     fun openCreateDialog(isDirectory: Boolean) {
+        if (!repository.supportsWriteMutations) {
+            showInfo("Phase 2 为只读浏览模式，新建功能将在 Phase 3 接入")
+            return
+        }
         if (state.focusedTab.isReadOnlyMount) {
             showInfo("只读挂载不可新建项目")
             return
         }
-        state = state.copy(activeDialog = ExplorerDialogState.CreateItem(isDirectory))
+        setState(state.copy(activeDialog = ExplorerDialogState.CreateItem(isDirectory)))
     }
 
     fun confirmCreateItem(name: String, isDirectory: Boolean) {
@@ -620,7 +798,7 @@ class ExplorerController(
         }
         result.fold(
             onSuccess = { entry ->
-                state = state.copy(activeDialog = null)
+                setState(state.copy(activeDialog = null))
                 refreshAllTabsKeepingSelection()
                 selectSingle(entry.path, state.activePane)
                 showInfo("已新建: ${entry.name}")
@@ -632,19 +810,23 @@ class ExplorerController(
     }
 
     fun openRenameDialog(entry: FsEntry? = null) {
+        if (!repository.supportsWriteMutations) {
+            showInfo("Phase 2 为只读浏览模式，重命名功能将在 Phase 3 接入")
+            return
+        }
         val tab = state.focusedTab
         if (tab.isReadOnlyMount) {
             showInfo("只读挂载不可重命名")
             return
         }
         val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
-        state = state.copy(activeDialog = ExplorerDialogState.Rename(target))
+        setState(state.copy(activeDialog = ExplorerDialogState.Rename(target)))
     }
 
     fun confirmRename(targetPath: String, newName: String) {
         repository.rename(targetPath, newName).fold(
             onSuccess = { renamed ->
-                state = state.copy(activeDialog = null)
+                setState(state.copy(activeDialog = null))
                 refreshAllTabsKeepingSelection()
                 selectSingle(renamed.path, state.activePane)
                 showInfo("已重命名为: ${renamed.name}")
@@ -656,6 +838,10 @@ class ExplorerController(
     }
 
     fun openDeleteDialog(entries: List<FsEntry>? = null) {
+        if (!repository.supportsWriteMutations) {
+            showInfo("Phase 2 为只读浏览模式，删除任务将在 Phase 3 接入")
+            return
+        }
         val tab = state.focusedTab
         if (tab.isReadOnlyMount) {
             showInfo("只读挂载不可删除")
@@ -663,48 +849,59 @@ class ExplorerController(
         }
         val targets = entries ?: tab.selectedEntries
         if (targets.isEmpty()) return
-        state = state.copy(
-            activeDialog = ExplorerDialogState.DeleteConfirm(
-                targets = targets,
-                isRootContext = tab.backend == AccessBackend.ROOT,
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.DeleteConfirm(
+                    targets = targets,
+                    isRootContext = tab.backend == AccessBackend.ROOT,
+                ),
             ),
         )
     }
 
     fun confirmDelete(targets: List<FsEntry>) {
-        val removed = repository.delete(targets.map { it.path })
-        state = state.copy(activeDialog = null)
-        refreshAllTabsKeepingSelection()
-        showInfo("已删除 $removed 个项目")
-    }
-
-    fun openShortcutsDialog() {
-        state = state.copy(activeDialog = ExplorerDialogState.ShortcutsHelp)
-    }
-
-    fun dismissDialog() {
-        state = state.copy(activeDialog = null)
-    }
-
-    fun resizeColumn(columnKey: String, deltaDp: Float) {
-        val cur = state.columnWidths
-        state = state.copy(
-            columnWidths = when (columnKey) {
-                "modified" -> cur.copy(modifiedWidthDp = (cur.modifiedWidthDp + deltaDp).coerceIn(96f, 220f))
-                "type" -> cur.copy(typeWidthDp = (cur.typeWidthDp + deltaDp).coerceIn(76f, 180f))
-                "mode" -> cur.copy(modeWidthDp = (cur.modeWidthDp + deltaDp).coerceIn(76f, 148f))
-                "owner" -> cur.copy(ownerWidthDp = (cur.ownerWidthDp + deltaDp).coerceIn(88f, 200f))
-                "size" -> cur.copy(sizeWidthDp = (cur.sizeWidthDp + deltaDp).coerceIn(64f, 140f))
-                else -> cur
+        repository.delete(targets.map { it.path }).fold(
+            onSuccess = { removed ->
+                setState(state.copy(activeDialog = null))
+                refreshAllTabsKeepingSelection()
+                showInfo("已删除 $removed 个项目")
+            },
+            onFailure = { err ->
+                setState(state.copy(activeDialog = null))
+                showInfo(err.message ?: "删除失败")
             },
         )
     }
 
+    fun openShortcutsDialog() {
+        setState(state.copy(activeDialog = ExplorerDialogState.ShortcutsHelp))
+    }
+
+    fun dismissDialog() {
+        setState(state.copy(activeDialog = null))
+    }
+
+    fun resizeColumn(columnKey: String, deltaDp: Float) {
+        val cur = state.columnWidths
+        setState(
+            state.copy(
+                columnWidths = when (columnKey) {
+                    "modified" -> cur.copy(modifiedWidthDp = (cur.modifiedWidthDp + deltaDp).coerceIn(96f, 220f))
+                    "type" -> cur.copy(typeWidthDp = (cur.typeWidthDp + deltaDp).coerceIn(76f, 180f))
+                    "mode" -> cur.copy(modeWidthDp = (cur.modeWidthDp + deltaDp).coerceIn(76f, 148f))
+                    "owner" -> cur.copy(ownerWidthDp = (cur.ownerWidthDp + deltaDp).coerceIn(88f, 200f))
+                    "size" -> cur.copy(sizeWidthDp = (cur.sizeWidthDp + deltaDp).coerceIn(64f, 140f))
+                    else -> cur
+                },
+            ),
+        )
+    }
+
     fun showInfo(message: String) {
-        state = state.copy(infoMessage = message)
+        setState(state.copy(infoMessage = message))
     }
 
     fun dismissInfo() {
-        state = state.copy(infoMessage = null)
+        setState(state.copy(infoMessage = null))
     }
 }
