@@ -3,8 +3,10 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <linux/fs.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -137,7 +139,6 @@ std::vector<std::uint8_t> listDirectoryPacked(const std::string& dirPath, std::s
                 }
             }
         } else {
-            // Fallback to dirent d_type if entry cannot be lstat'd (e.g., restricted sub-entry)
             if (ent->d_type == DT_DIR) kind = 0;
             else if (ent->d_type == DT_REG) kind = 1;
             else if (ent->d_type == DT_LNK) kind = 2;
@@ -234,7 +235,6 @@ BoundedPreviewResult readBoundedTextPreview(const std::string& path, std::size_t
     data.resize(totalRead);
     res.truncated = static_cast<std::int64_t>(totalRead) < st.st_size;
 
-    // Detect binary files by scanning for NUL bytes or excessive non-printable control chars
     std::size_t controlCount = 0;
     for (unsigned char c : data) {
         if (c == 0) {
@@ -250,7 +250,6 @@ BoundedPreviewResult readBoundedTextPreview(const std::string& path, std::size_t
         return res;
     }
 
-    // Trim trailing incomplete UTF-8 multi-byte sequence if truncated
     if (res.truncated && !data.empty()) {
         while (!data.empty() && (static_cast<unsigned char>(data.back()) & 0xC0u) == 0x80u) {
             data.pop_back();
@@ -262,6 +261,84 @@ BoundedPreviewResult readBoundedTextPreview(const std::string& path, std::size_t
 
     res.text = std::move(data);
     return res;
+}
+
+int createDirectoryPosix(const std::string& path, std::uint32_t mode) {
+    if (::mkdir(path.c_str(), static_cast<mode_t>(mode)) == 0) {
+        return 0;
+    }
+    return errno;
+}
+
+int createEmptyFilePosix(const std::string& path, std::uint32_t mode) {
+    ScopedFd fd(::open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, static_cast<mode_t>(mode)));
+    if (fd.get() < 0) {
+        return errno;
+    }
+    return 0;
+}
+
+int renameEntryPosix(const std::string& srcPath, const std::string& dstPath, bool replaceExisting) {
+    if (!replaceExisting) {
+#if defined(__NR_renameat2) && defined(RENAME_NOREPLACE)
+        const long rc = ::syscall(
+            __NR_renameat2,
+            AT_FDCWD,
+            srcPath.c_str(),
+            AT_FDCWD,
+            dstPath.c_str(),
+            static_cast<unsigned int>(RENAME_NOREPLACE)
+        );
+        if (rc == 0) {
+            return 0;
+        }
+        if (errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP) {
+            return errno;
+        }
+#endif
+        struct stat existing {};
+        if (::lstat(dstPath.c_str(), &existing) == 0) {
+            return EEXIST;
+        }
+    }
+    if (::rename(srcPath.c_str(), dstPath.c_str()) == 0) {
+        return 0;
+    }
+    return errno;
+}
+
+int unlinkSingleEntryPosix(const std::string& path) {
+    struct stat st {};
+    if (::lstat(path.c_str(), &st) != 0) {
+        return errno;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        return ::rmdir(path.c_str()) == 0 ? 0 : errno;
+    }
+    return ::unlink(path.c_str()) == 0 ? 0 : errno;
+}
+
+int createSymlinkPosix(const std::string& target, const std::string& linkPath) {
+    return ::symlink(target.c_str(), linkPath.c_str()) == 0 ? 0 : errno;
+}
+
+int copyTimestampsPosix(const std::string& srcPath, const std::string& dstPath) {
+    struct stat st {};
+    if (::lstat(srcPath.c_str(), &st) != 0) {
+        return errno;
+    }
+    struct timespec times[2];
+    times[0] = st.st_atim;
+    times[1] = st.st_mtim;
+    return ::utimensat(AT_FDCWD, dstPath.c_str(), times, AT_SYMLINK_NOFOLLOW) == 0 ? 0 : errno;
+}
+
+std::int64_t statDeviceIdPosix(const std::string& path) {
+    struct stat st {};
+    if (::lstat(path.c_str(), &st) != 0) {
+        return -1;
+    }
+    return static_cast<std::int64_t>(st.st_dev);
 }
 
 }  // namespace fts
@@ -345,4 +422,76 @@ Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_readBoundedPre
         return env->NewStringUTF(annotated.c_str());
     }
     return env->NewStringUTF(res.text.c_str());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_createDirectoryNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path,
+    jint mode) {
+    return static_cast<jint>(fts::createDirectoryPosix(jstringToUtf8(env, path), static_cast<std::uint32_t>(mode)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_createEmptyFileNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path,
+    jint mode) {
+    return static_cast<jint>(fts::createEmptyFilePosix(jstringToUtf8(env, path), static_cast<std::uint32_t>(mode)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_renameEntryNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring srcPath,
+    jstring dstPath,
+    jboolean replaceExisting) {
+    return static_cast<jint>(fts::renameEntryPosix(
+        jstringToUtf8(env, srcPath),
+        jstringToUtf8(env, dstPath),
+        replaceExisting == JNI_TRUE
+    ));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_unlinkSingleEntryNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path) {
+    return static_cast<jint>(fts::unlinkSingleEntryPosix(jstringToUtf8(env, path)));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_createSymlinkNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring target,
+    jstring linkPath) {
+    return static_cast<jint>(fts::createSymlinkPosix(
+        jstringToUtf8(env, target),
+        jstringToUtf8(env, linkPath)
+    ));
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_copyTimestampsNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring srcPath,
+    jstring dstPath) {
+    return static_cast<jint>(fts::copyTimestampsPosix(
+        jstringToUtf8(env, srcPath),
+        jstringToUtf8(env, dstPath)
+    ));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_io_github_eltancex_ftsfilemanager_nativebridge_NativePosixFs_statDeviceIdNative(
+    JNIEnv* env,
+    jobject /* this */,
+    jstring path) {
+    return static_cast<jlong>(fts::statDeviceIdPosix(jstringToUtf8(env, path)));
 }

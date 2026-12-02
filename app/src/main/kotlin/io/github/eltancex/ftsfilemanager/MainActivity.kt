@@ -17,6 +17,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
+import io.github.eltancex.ftsfilemanager.jobs.FileJobForegroundService
+import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.nativebridge.NativeProbe
 import io.github.eltancex.ftsfilemanager.open.ExternalOpener
@@ -34,6 +36,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var controller: ExplorerController
     private lateinit var previewLoader: MediaPreviewLoader
+    private var sharedJobManager: FileJobManager? = null
     private var capabilitiesState by mutableStateOf<CapabilitySnapshot?>(null)
     private var lastAllFilesGranted: Boolean? = null
 
@@ -51,9 +54,18 @@ class MainActivity : ComponentActivity() {
         } else {
             OrdinaryPosixVfsRepository(applicationContext)
         }
+        val jobs = if (useMock) {
+            null
+        } else {
+            FileJobManager.getShared { active ->
+                if (active) FileJobForegroundService.ensureStarted(applicationContext)
+            }
+        }
+        sharedJobManager = jobs
         controller = ExplorerController(
             repository = repository,
             asyncScope = if (useMock) null else lifecycleScope,
+            jobManager = jobs,
         )
         previewLoader = MediaPreviewLoader(applicationContext)
 
@@ -77,6 +89,7 @@ class MainActivity : ComponentActivity() {
                     isDarkTheme = isDarkTheme,
                     onToggleTheme = { isDarkTheme = !isDarkTheme },
                     controller = controller,
+                    jobManager = sharedJobManager,
                     onRequestAllFilesPermission = ::openAllFilesAccessSettings,
                     onOpenExternal = { entry ->
                         ExternalOpener.openEntry(this@MainActivity, entry).onFailure { err ->
@@ -99,6 +112,13 @@ class MainActivity : ComponentActivity() {
                 controller.refreshAllSilent()
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (::controller.isInitialized) {
+            controller.dispose()
+        }
+        super.onDestroy()
     }
 
     private fun openAllFilesAccessSettings() {

@@ -36,6 +36,36 @@ object NativePosixFs {
     private external fun statMountAndSpaceNative(path: String): LongArray?
     private external fun readSelinuxContextNative(path: String): String?
     private external fun readBoundedPreviewNative(path: String, maxBytes: Int): String?
+    private external fun createDirectoryNative(path: String, mode: Int): Int
+    private external fun createEmptyFileNative(path: String, mode: Int): Int
+    private external fun renameEntryNative(srcPath: String, dstPath: String, replaceExisting: Boolean): Int
+    private external fun unlinkSingleEntryNative(path: String): Int
+    private external fun createSymlinkNative(target: String, linkPath: String): Int
+    private external fun copyTimestampsNative(srcPath: String, dstPath: String): Int
+    private external fun statDeviceIdNative(path: String): Long
+
+    val isNativeLoaded: Boolean get() = loaded
+
+    fun createDirectory(path: String, mode: Int = 0b111_111_101): Int =
+        if (loaded) createDirectoryNative(path, mode) else -1
+
+    fun createEmptyFile(path: String, mode: Int = 0b110_110_100): Int =
+        if (loaded) createEmptyFileNative(path, mode) else -1
+
+    fun renameEntry(srcPath: String, dstPath: String, replaceExisting: Boolean): Int =
+        if (loaded) renameEntryNative(srcPath, dstPath, replaceExisting) else -1
+
+    fun unlinkSingleEntry(path: String): Int =
+        if (loaded) unlinkSingleEntryNative(path) else -1
+
+    fun createSymlink(target: String, linkPath: String): Int =
+        if (loaded) createSymlinkNative(target, linkPath) else -1
+
+    fun copyTimestamps(srcPath: String, dstPath: String): Int =
+        if (loaded) copyTimestampsNative(srcPath, dstPath) else -1
+
+    fun statDeviceId(path: String): Long =
+        if (loaded) statDeviceIdNative(path) else -1L
 
     fun listDirectory(dirPath: String, isReadOnlyMount: Boolean, maxEntries: Int = 200_000): NativeDirListResult {
         if (!loaded) return NativeDirListResult(errnoCode = -1, entries = emptyList())

@@ -1,5 +1,8 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
+import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
+import io.github.eltancex.ftsfilemanager.jobs.FileJobSnapshot
+import io.github.eltancex.ftsfilemanager.jobs.FileJobStatus
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardMode
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardState
@@ -112,6 +115,7 @@ class ExplorerController(
     val repository: VfsRepository = MockVfsRepository(),
     private val asyncScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    val jobManager: FileJobManager? = null,
 ) {
     private var nextTabSeq = 1
     private val loadGeneration = HashMap<String, Long>()
@@ -122,11 +126,27 @@ class ExplorerController(
     val state: ExplorerUiState
         get() = _uiState.value
 
+    private val jobListener: (FileJobSnapshot) -> Unit = { snap ->
+        refreshAllTabsKeepingSelection()
+        if (snap.status == FileJobStatus.COMPLETED) {
+            showInfo("已完成: ${snap.title}")
+        } else if (snap.status == FileJobStatus.FAILED && snap.errorSummary != null) {
+            showInfo(snap.errorSummary)
+        } else if (snap.status == FileJobStatus.CANCELLED) {
+            showInfo("已取消: ${snap.title}")
+        }
+    }
+
     init {
+        jobManager?.addMutationListener(jobListener)
         if (repository.isRealFileSystem && asyncScope != null) {
             state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, keepSelection = false) }
             scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, keepSelection = false)
         }
+    }
+
+    fun dispose() {
+        jobManager?.removeMutationListener(jobListener)
     }
 
     private fun setState(newState: ExplorerUiState) {
@@ -743,12 +763,21 @@ class ExplorerController(
     fun pasteClipboard(pane: PaneId = state.activePane) {
         val clip = state.clipboard ?: return
         if (!repository.supportsWriteMutations) {
-            showInfo("Phase 2 为只读浏览模式，粘贴写入任务将在 Phase 3 接入")
+            showInfo("当前后端不支持写入操作")
             return
         }
         val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         if (tab.isReadOnlyMount) {
             showInfo("目标目录为只读挂载: ${tab.path}")
+            return
+        }
+        if (repository.isRealFileSystem && jobManager != null) {
+            if (clip.mode == ClipboardMode.CUT) {
+                setState(state.copy(clipboard = null))
+                jobManager.enqueueMove(clip.sourcePaths, tab.path)
+            } else {
+                jobManager.enqueueCopy(clip.sourcePaths, tab.path)
+            }
             return
         }
         val result = repository.paste(
@@ -777,9 +806,35 @@ class ExplorerController(
         )
     }
 
+    fun dropPathsIntoPane(sourcePaths: List<String>, targetPane: PaneId, copyMode: Boolean) {
+        if (sourcePaths.isEmpty()) return
+        val tab = if (targetPane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        if (!repository.supportsWriteMutations) {
+            showInfo("当前后端不支持拖放写入")
+            return
+        }
+        if (tab.isReadOnlyMount) {
+            showInfo("目标目录为只读挂载: ${tab.path}")
+            return
+        }
+        if (repository.isRealFileSystem && jobManager != null) {
+            if (copyMode) jobManager.enqueueCopy(sourcePaths, tab.path)
+            else jobManager.enqueueMove(sourcePaths, tab.path)
+        } else {
+            repository.paste(sourcePaths, tab.path, move = !copyMode).fold(
+                onSuccess = { created ->
+                    refreshAllTabsKeepingSelection()
+                    val verb = if (copyMode) "复制" else "移动"
+                    showInfo("已拖放$verb ${created.size} 个项目到 ${tab.title}")
+                },
+                onFailure = { err -> showInfo(err.message ?: "拖放失败") },
+            )
+        }
+    }
+
     fun openCreateDialog(isDirectory: Boolean) {
         if (!repository.supportsWriteMutations) {
-            showInfo("Phase 2 为只读浏览模式，新建功能将在 Phase 3 接入")
+            showInfo("当前后端不支持新建项目")
             return
         }
         if (state.focusedTab.isReadOnlyMount) {
@@ -791,6 +846,12 @@ class ExplorerController(
 
     fun confirmCreateItem(name: String, isDirectory: Boolean) {
         val tab = state.focusedTab
+        if (repository.isRealFileSystem && jobManager != null) {
+            setState(state.copy(activeDialog = null))
+            if (isDirectory) jobManager.enqueueCreateDirectory(tab.path, name)
+            else jobManager.enqueueCreateFile(tab.path, name)
+            return
+        }
         val result = if (isDirectory) {
             repository.createDirectory(tab.path, name)
         } else {
@@ -811,7 +872,7 @@ class ExplorerController(
 
     fun openRenameDialog(entry: FsEntry? = null) {
         if (!repository.supportsWriteMutations) {
-            showInfo("Phase 2 为只读浏览模式，重命名功能将在 Phase 3 接入")
+            showInfo("当前后端不支持重命名")
             return
         }
         val tab = state.focusedTab
@@ -824,6 +885,11 @@ class ExplorerController(
     }
 
     fun confirmRename(targetPath: String, newName: String) {
+        if (repository.isRealFileSystem && jobManager != null) {
+            setState(state.copy(activeDialog = null))
+            jobManager.enqueueRename(targetPath, newName)
+            return
+        }
         repository.rename(targetPath, newName).fold(
             onSuccess = { renamed ->
                 setState(state.copy(activeDialog = null))
@@ -839,7 +905,7 @@ class ExplorerController(
 
     fun openDeleteDialog(entries: List<FsEntry>? = null) {
         if (!repository.supportsWriteMutations) {
-            showInfo("Phase 2 为只读浏览模式，删除任务将在 Phase 3 接入")
+            showInfo("当前后端不支持删除")
             return
         }
         val tab = state.focusedTab
@@ -860,6 +926,11 @@ class ExplorerController(
     }
 
     fun confirmDelete(targets: List<FsEntry>) {
+        if (repository.isRealFileSystem && jobManager != null) {
+            setState(state.copy(activeDialog = null))
+            jobManager.enqueueDelete(targets.map { it.path }, state.focusedTab.path)
+            return
+        }
         repository.delete(targets.map { it.path }).fold(
             onSuccess = { removed ->
                 setState(state.copy(activeDialog = null))

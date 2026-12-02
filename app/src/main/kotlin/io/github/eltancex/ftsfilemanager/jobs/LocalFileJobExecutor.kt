@@ -1,0 +1,600 @@
+package io.github.eltancex.ftsfilemanager.jobs
+
+import io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs
+import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+class JobControlHandle {
+    val paused = AtomicBoolean(false)
+    val cancelled = AtomicBoolean(false)
+
+    suspend fun checkpoint(onStatusPauseChange: (Boolean) -> Unit) {
+        if (cancelled.get()) throw CancellationException("Job cancelled")
+        if (paused.get()) {
+            onStatusPauseChange(true)
+            while (paused.get() && !cancelled.get()) {
+                delay(60L)
+            }
+            if (cancelled.get()) throw CancellationException("Job cancelled")
+            onStatusPauseChange(false)
+        }
+    }
+}
+
+interface PosixOpsAdapter {
+    fun existsNoFollow(path: String): Boolean
+    fun isDirectoryNoFollow(path: String): Boolean
+    fun isSymlink(path: String): Boolean
+    fun readSymlinkTarget(path: String): String?
+    fun fileSizeNoFollow(path: String): Long?
+    fun listChildren(dirPath: String): List<String>
+    fun createDirectory(path: String): Int
+    fun createEmptyFile(path: String): Int
+    fun rename(srcPath: String, dstPath: String, replaceExisting: Boolean): Int
+    fun unlinkSingle(path: String): Int
+    fun createSymlink(target: String, linkPath: String): Int
+    fun copyTimestamps(srcPath: String, dstPath: String)
+    fun sameDevice(pathA: String, pathB: String): Boolean
+    fun openInputStream(path: String): InputStream
+    fun openOutputStream(path: String): FileOutputStream
+}
+
+class DefaultPosixOpsAdapter : PosixOpsAdapter {
+    private val useNative: Boolean get() = NativePosixFs.isNativeLoaded
+    private val isWindowsHost: Boolean =
+        System.getProperty("os.name").orEmpty().lowercase().contains("win")
+
+    private fun toHostFilePath(posixPath: String): String {
+        if (isWindowsHost && posixPath.length >= 3 && posixPath[0] == '/' && posixPath[2] == ':') {
+            return posixPath.substring(1)
+        }
+        return posixPath
+    }
+
+    private fun toHostPath(posixPath: String): Path = Path.of(toHostFilePath(posixPath))
+
+    override fun existsNoFollow(path: String): Boolean =
+        Files.exists(toHostPath(path), LinkOption.NOFOLLOW_LINKS)
+
+    override fun isDirectoryNoFollow(path: String): Boolean =
+        Files.isDirectory(toHostPath(path), LinkOption.NOFOLLOW_LINKS)
+
+    override fun isSymlink(path: String): Boolean =
+        Files.isSymbolicLink(toHostPath(path))
+
+    override fun readSymlinkTarget(path: String): String? =
+        runCatching { Files.readSymbolicLink(toHostPath(path)).toString() }.getOrNull()
+
+    override fun fileSizeNoFollow(path: String): Long? {
+        val p = toHostPath(path)
+        if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS) || Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)) {
+            return null
+        }
+        return runCatching { Files.size(p) }.getOrNull()
+    }
+
+    override fun listChildren(dirPath: String): List<String> {
+        val children = mutableListOf<String>()
+        Files.newDirectoryStream(toHostPath(dirPath)).use { stream ->
+            for (child in stream) {
+                val raw = child.toAbsolutePath().toString().replace('\\', '/')
+                children += PathFormat.normalizePosixPath(raw)
+            }
+        }
+        return children
+    }
+
+    override fun createDirectory(path: String): Int {
+        if (useNative) return NativePosixFs.createDirectory(path)
+        return try {
+            Files.createDirectory(toHostPath(path))
+            0
+        } catch (_: java.nio.file.FileAlreadyExistsException) {
+            17 // EEXIST
+        } catch (_: IOException) {
+            5 // EIO
+        }
+    }
+
+    override fun createEmptyFile(path: String): Int {
+        if (useNative) return NativePosixFs.createEmptyFile(path)
+        return try {
+            Files.createFile(toHostPath(path))
+            0
+        } catch (_: java.nio.file.FileAlreadyExistsException) {
+            17
+        } catch (_: IOException) {
+            5
+        }
+    }
+
+    override fun rename(srcPath: String, dstPath: String, replaceExisting: Boolean): Int {
+        if (useNative) return NativePosixFs.renameEntry(srcPath, dstPath, replaceExisting)
+        return try {
+            val src = toHostPath(srcPath)
+            val dst = toHostPath(dstPath)
+            if (!replaceExisting && Files.exists(dst, LinkOption.NOFOLLOW_LINKS)) return 17
+            if (replaceExisting) {
+                Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING)
+            } else {
+                Files.move(src, dst)
+            }
+            0
+        } catch (_: java.nio.file.FileAlreadyExistsException) {
+            17
+        } catch (_: IOException) {
+            18 // EXDEV / fallback to streaming copy
+        }
+    }
+
+    override fun unlinkSingle(path: String): Int {
+        if (useNative) return NativePosixFs.unlinkSingleEntry(path)
+        return try {
+            Files.delete(toHostPath(path))
+            0
+        } catch (_: IOException) {
+            5
+        }
+    }
+
+    override fun createSymlink(target: String, linkPath: String): Int {
+        if (useNative) return NativePosixFs.createSymlink(target, linkPath)
+        return try {
+            Files.createSymbolicLink(toHostPath(linkPath), toHostPath(target))
+            0
+        } catch (_: IOException) {
+            5
+        }
+    }
+
+    override fun copyTimestamps(srcPath: String, dstPath: String) {
+        if (useNative) {
+            NativePosixFs.copyTimestamps(srcPath, dstPath)
+            return
+        }
+        runCatching {
+            val mtime = Files.getLastModifiedTime(toHostPath(srcPath), LinkOption.NOFOLLOW_LINKS)
+            Files.setLastModifiedTime(toHostPath(dstPath), mtime)
+        }
+    }
+
+    override fun sameDevice(pathA: String, pathB: String): Boolean {
+        if (useNative) {
+            val devA = NativePosixFs.statDeviceId(pathA)
+            val devB = NativePosixFs.statDeviceId(pathB)
+            return devA >= 0L && devA == devB
+        }
+        return runCatching {
+            Files.getFileStore(toHostPath(pathA)) == Files.getFileStore(toHostPath(pathB))
+        }.getOrDefault(true)
+    }
+
+    override fun openInputStream(path: String): InputStream =
+        FileInputStream(File(toHostFilePath(path)))
+
+    override fun openOutputStream(path: String): FileOutputStream =
+        FileOutputStream(File(toHostFilePath(path)))
+}
+
+class LocalFileJobExecutor(
+    private val ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
+    private val chunkSizeBytes: Int = 256 * 1024,
+    private val progressEmitIntervalMs: Long = 80L,
+) {
+    private data class ProgressTracker(
+        var completedItems: Int = 0,
+        var totalItems: Int = 0,
+        var completedBytes: Long = 0L,
+        var totalBytes: Long = 0L,
+        var lastEmitTimeMs: Long = 0L,
+        var lastSpeedSampleMs: Long = System.currentTimeMillis(),
+        var lastSpeedBytes: Long = 0L,
+        var bytesPerSecond: Long = 0L,
+        val failedItems: MutableList<String> = mutableListOf(),
+        val createdPaths: MutableList<String> = mutableListOf(),
+    )
+
+    suspend fun execute(
+        jobId: String,
+        initialSnapshot: FileJobSnapshot,
+        request: FileJobRequest,
+        control: JobControlHandle,
+        onUpdate: (FileJobSnapshot) -> Unit,
+        onConflict: suspend (ConflictPrompt) -> ConflictDecision,
+    ): FileJobSnapshot {
+        val tracker = ProgressTracker()
+        var current = initialSnapshot.copy(status = FileJobStatus.RUNNING)
+        var rememberedConflict: ConflictAction? = null
+
+        fun emit(force: Boolean = false, itemName: String? = null, statusOverride: FileJobStatus? = null) {
+            val now = System.currentTimeMillis()
+            val dt = now - tracker.lastSpeedSampleMs
+            if (dt >= 250L) {
+                val deltaBytes = (tracker.completedBytes - tracker.lastSpeedBytes).coerceAtLeast(0L)
+                val instant = (deltaBytes * 1000L) / dt
+                tracker.bytesPerSecond = if (tracker.bytesPerSecond == 0L) {
+                    instant
+                } else {
+                    (tracker.bytesPerSecond * 6 + instant * 4) / 10
+                }
+                tracker.lastSpeedSampleMs = now
+                tracker.lastSpeedBytes = tracker.completedBytes
+            }
+            if (force || statusOverride != null || now - tracker.lastEmitTimeMs >= progressEmitIntervalMs) {
+                tracker.lastEmitTimeMs = now
+                current = current.copy(
+                    status = statusOverride ?: current.status,
+                    currentItemName = itemName ?: current.currentItemName,
+                    completedItems = tracker.completedItems,
+                    totalItems = tracker.totalItems,
+                    completedBytes = tracker.completedBytes,
+                    totalBytes = tracker.totalBytes,
+                    bytesPerSecond = if (statusOverride == FileJobStatus.PAUSED) 0L else tracker.bytesPerSecond,
+                    failedItems = tracker.failedItems.toList(),
+                    createdPaths = tracker.createdPaths.toList(),
+                )
+                onUpdate(current)
+            }
+        }
+
+        suspend fun checkPauseCancel() {
+            control.checkpoint { paused ->
+                emit(force = true, statusOverride = if (paused) FileJobStatus.PAUSED else FileJobStatus.RUNNING)
+            }
+        }
+
+        suspend fun resolveConflict(sourcePath: String, targetPath: String): ConflictAction {
+            rememberedConflict?.let { return it }
+            emit(force = true, statusOverride = FileJobStatus.WAITING_CONFLICT)
+            val prompt = ConflictPrompt(
+                jobId = jobId,
+                sourcePath = sourcePath,
+                targetPath = targetPath,
+                sourceSizeBytes = ops.fileSizeNoFollow(sourcePath),
+                targetSizeBytes = ops.fileSizeNoFollow(targetPath),
+                sourceIsDirectory = ops.isDirectoryNoFollow(sourcePath),
+                targetIsDirectory = ops.isDirectoryNoFollow(targetPath),
+            )
+            val decision = onConflict(prompt)
+            if (decision.applyToAll) {
+                rememberedConflict = decision.action
+            }
+            emit(force = true, statusOverride = FileJobStatus.RUNNING)
+            return decision.action
+        }
+
+        fun uniquePathFor(targetDir: String, originalName: String): String {
+            val dot = originalName.lastIndexOf('.')
+            val base = if (dot > 0) originalName.substring(0, dot) else originalName
+            val ext = if (dot > 0) originalName.substring(dot) else ""
+            var idx = 1
+            while (true) {
+                val candidate = PathFormat.childPath(targetDir, "$base ($idx)$ext")
+                if (!ops.existsNoFollow(candidate)) return candidate
+                idx++
+            }
+        }
+
+        fun preScanStats(paths: List<String>) {
+            val stack = ArrayDeque(paths)
+            while (stack.isNotEmpty()) {
+                val p = stack.removeLast()
+                if (!ops.existsNoFollow(p)) continue
+                tracker.totalItems++
+                if (ops.isSymlink(p)) continue
+                if (ops.isDirectoryNoFollow(p)) {
+                    runCatching { ops.listChildren(p) }.getOrDefault(emptyList()).forEach { stack.addLast(it) }
+                } else {
+                    tracker.totalBytes += ops.fileSizeNoFollow(p) ?: 0L
+                }
+            }
+        }
+
+        suspend fun streamCopyFile(srcPath: String, dstPath: String, replaceExisting: Boolean) {
+            val parentDir = PathFormat.parentPath(dstPath)
+            val fileName = PathFormat.fileName(dstPath)
+            val tempPath = PathFormat.childPath(parentDir, ".fts-part-${UUID.randomUUID().toString().take(8)}-$fileName")
+            val buffer = ByteArray(chunkSizeBytes)
+            var succeeded = false
+            try {
+                ops.openInputStream(srcPath).use { input ->
+                    ops.openOutputStream(tempPath).use { output ->
+                        while (true) {
+                            checkPauseCancel()
+                            val n = input.read(buffer)
+                            if (n <= 0) break
+                            output.write(buffer, 0, n)
+                            tracker.completedBytes += n
+                            emit(itemName = fileName)
+                        }
+                        output.fd.sync()
+                    }
+                }
+                val renameErr = ops.rename(tempPath, dstPath, replaceExisting = replaceExisting)
+                if (renameErr != 0) {
+                    throw IOException("无法落盘目标文件: $dstPath (errno=$renameErr)")
+                }
+                ops.copyTimestamps(srcPath, dstPath)
+                succeeded = true
+            } finally {
+                if (!succeeded && ops.existsNoFollow(tempPath)) {
+                    ops.unlinkSingle(tempPath)
+                }
+            }
+        }
+
+        suspend fun copyOrMoveRecursive(srcPath: String, targetDir: String, move: Boolean) {
+            checkPauseCancel()
+            val normSrc = PathFormat.normalizePosixPath(srcPath)
+            val normTargetDir = PathFormat.normalizePosixPath(targetDir)
+            val name = PathFormat.fileName(normSrc)
+            emit(itemName = name)
+
+            if (!ops.existsNoFollow(normSrc)) {
+                tracker.failedItems += "$name (源文件不存在)"
+                return
+            }
+            if (normTargetDir == normSrc || normTargetDir.startsWith("$normSrc/")) {
+                tracker.failedItems += "$name (不能操作到自身子目录中)"
+                return
+            }
+
+            var dstPath = PathFormat.childPath(normTargetDir, name)
+            var replaceExisting = false
+
+            // Same path copy defaults to KEEP_BOTH (Win11 Explorer "Copy & Paste in same folder" behavior)
+            if (dstPath == normSrc) {
+                if (move) {
+                    tracker.completedItems++
+                    emit(force = true)
+                    return
+                }
+                dstPath = uniquePathFor(normTargetDir, name)
+            } else if (ops.existsNoFollow(dstPath)) {
+                when (resolveConflict(normSrc, dstPath)) {
+                    ConflictAction.SKIP -> {
+                        tracker.completedItems++
+                        emit(force = true)
+                        return
+                    }
+                    ConflictAction.KEEP_BOTH -> {
+                        dstPath = uniquePathFor(normTargetDir, name)
+                    }
+                    ConflictAction.REPLACE -> {
+                        replaceExisting = true
+                    }
+                }
+            }
+
+            // Fast path: atomic same-volume move when not merging into an existing directory
+            if (move && ops.sameDevice(normSrc, normTargetDir)) {
+                val dstIsExistingDir = replaceExisting && ops.isDirectoryNoFollow(dstPath)
+                if (!dstIsExistingDir) {
+                    if (replaceExisting && ops.existsNoFollow(dstPath)) {
+                        if (ops.isDirectoryNoFollow(dstPath)) {
+                            deleteRecursive(dstPath, checkPause = { checkPauseCancel() }, onItemDone = {})
+                        } else {
+                            ops.unlinkSingle(dstPath)
+                        }
+                    }
+                    val rc = ops.rename(normSrc, dstPath, replaceExisting = replaceExisting)
+                    if (rc == 0) {
+                        tracker.createdPaths += dstPath
+                        tracker.completedItems++
+                        tracker.completedBytes += ops.fileSizeNoFollow(dstPath) ?: 0L
+                        emit(force = true)
+                        return
+                    }
+                }
+            }
+
+            // Symlink preservation (never follow!)
+            if (ops.isSymlink(normSrc)) {
+                val linkTarget = ops.readSymlinkTarget(normSrc)
+                    ?: throw IOException("无法读取符号链接目标: $normSrc")
+                if (replaceExisting && ops.existsNoFollow(dstPath)) {
+                    ops.unlinkSingle(dstPath)
+                }
+                val rc = ops.createSymlink(linkTarget, dstPath)
+                if (rc != 0) throw IOException("无法创建符号链接: $dstPath (errno=$rc)")
+                if (move) ops.unlinkSingle(normSrc)
+                tracker.createdPaths += dstPath
+                tracker.completedItems++
+                emit(force = true)
+                return
+            }
+
+            // Directory copy / merge
+            if (ops.isDirectoryNoFollow(normSrc)) {
+                if (!ops.existsNoFollow(dstPath)) {
+                    val mkErr = ops.createDirectory(dstPath)
+                    if (mkErr != 0) throw IOException("无法创建目录: $dstPath (errno=$mkErr)")
+                } else if (!ops.isDirectoryNoFollow(dstPath)) {
+                    ops.unlinkSingle(dstPath)
+                    val mkErr = ops.createDirectory(dstPath)
+                    if (mkErr != 0) throw IOException("无法替换文件为目录: $dstPath (errno=$mkErr)")
+                }
+                tracker.createdPaths += dstPath
+                tracker.completedItems++
+                emit()
+
+                val children = ops.listChildren(normSrc)
+                for (child in children) {
+                    copyOrMoveRecursive(child, dstPath, move)
+                }
+                ops.copyTimestamps(normSrc, dstPath)
+                if (move) {
+                    // Only remove source directory if all children moved out cleanly
+                    val remaining = runCatching { ops.listChildren(normSrc) }.getOrDefault(emptyList())
+                    if (remaining.isEmpty()) {
+                        ops.unlinkSingle(normSrc)
+                    }
+                }
+                return
+            }
+
+            // Regular file streaming copy
+            streamCopyFile(normSrc, dstPath, replaceExisting = replaceExisting)
+            if (move) {
+                val unlinkErr = ops.unlinkSingle(normSrc)
+                if (unlinkErr != 0) {
+                    tracker.failedItems += "$name (已复制但无法删除源文件 errno=$unlinkErr)"
+                }
+            }
+            tracker.createdPaths += dstPath
+            tracker.completedItems++
+            emit(force = true)
+        }
+
+        return try {
+            emit(force = true, statusOverride = FileJobStatus.RUNNING)
+            when (request) {
+                is FileJobRequest.CreateDirectory -> {
+                    tracker.totalItems = 1
+                    val clean = request.name.trim()
+                    require(clean.isNotEmpty() && '/' !in clean) { "无效文件夹名称" }
+                    val dst = PathFormat.childPath(request.targetDirPath, clean)
+                    val rc = ops.createDirectory(dst)
+                    if (rc != 0) throw IOException("新建文件夹失败: $clean (errno=$rc)")
+                    tracker.createdPaths += dst
+                    tracker.completedItems = 1
+                }
+                is FileJobRequest.CreateFile -> {
+                    tracker.totalItems = 1
+                    val clean = request.name.trim()
+                    require(clean.isNotEmpty() && '/' !in clean) { "无效文件名称" }
+                    val dst = PathFormat.childPath(request.targetDirPath, clean)
+                    val rc = ops.createEmptyFile(dst)
+                    if (rc != 0) throw IOException("新建文件失败: $clean (errno=$rc)")
+                    tracker.createdPaths += dst
+                    tracker.completedItems = 1
+                }
+                is FileJobRequest.Rename -> {
+                    tracker.totalItems = 1
+                    val clean = request.newName.trim()
+                    require(clean.isNotEmpty() && '/' !in clean) { "无效名称" }
+                    val normSrc = PathFormat.normalizePosixPath(request.sourcePath)
+                    val parent = PathFormat.parentPath(normSrc)
+                    val dst = PathFormat.childPath(parent, clean)
+                    val rc = ops.rename(normSrc, dst, replaceExisting = false)
+                    if (rc != 0) throw IOException("重命名失败: $clean (errno=$rc)")
+                    tracker.createdPaths += dst
+                    tracker.completedItems = 1
+                }
+                is FileJobRequest.Delete -> {
+                    preScanStats(request.targetPaths)
+                    emit(force = true)
+                    for (path in request.targetPaths) {
+                        checkPauseCancel()
+                        deleteRecursive(
+                            path = path,
+                            checkPause = { checkPauseCancel() },
+                            onItemDone = { itemName ->
+                                tracker.completedItems++
+                                emit(itemName = itemName)
+                            },
+                            onError = { errText -> tracker.failedItems += errText },
+                        )
+                    }
+                }
+                is FileJobRequest.Copy -> {
+                    preScanStats(request.sourcePaths)
+                    emit(force = true)
+                    for (src in request.sourcePaths) {
+                        copyOrMoveRecursive(src, request.targetDirPath, move = false)
+                    }
+                }
+                is FileJobRequest.Move -> {
+                    preScanStats(request.sourcePaths)
+                    emit(force = true)
+                    for (src in request.sourcePaths) {
+                        copyOrMoveRecursive(src, request.targetDirPath, move = true)
+                    }
+                }
+            }
+
+            val finalStatus = if (tracker.failedItems.isEmpty()) FileJobStatus.COMPLETED else FileJobStatus.FAILED
+            val errorText = if (tracker.failedItems.isNotEmpty()) {
+                "有 ${tracker.failedItems.size} 项未完成：${tracker.failedItems.first()}"
+            } else {
+                null
+            }
+            current.copy(
+                status = finalStatus,
+                completedItems = tracker.completedItems,
+                totalItems = tracker.totalItems.coerceAtLeast(tracker.completedItems),
+                completedBytes = tracker.completedBytes,
+                totalBytes = tracker.totalBytes.coerceAtLeast(tracker.completedBytes),
+                bytesPerSecond = 0L,
+                failedItems = tracker.failedItems.toList(),
+                errorSummary = errorText,
+                createdPaths = tracker.createdPaths.toList(),
+            ).also(onUpdate)
+        } catch (_: CancellationException) {
+            current.copy(
+                status = FileJobStatus.CANCELLED,
+                completedItems = tracker.completedItems,
+                completedBytes = tracker.completedBytes,
+                bytesPerSecond = 0L,
+                errorSummary = "任务已取消（源文件已保留）",
+                failedItems = tracker.failedItems.toList(),
+                createdPaths = tracker.createdPaths.toList(),
+            ).also(onUpdate)
+        } catch (err: Exception) {
+            current.copy(
+                status = FileJobStatus.FAILED,
+                completedItems = tracker.completedItems,
+                completedBytes = tracker.completedBytes,
+                bytesPerSecond = 0L,
+                errorSummary = err.message ?: "文件操作失败",
+                failedItems = (tracker.failedItems + (err.message ?: "未知错误")).distinct(),
+                createdPaths = tracker.createdPaths.toList(),
+            ).also(onUpdate)
+        }
+    }
+
+    private suspend fun deleteRecursive(
+        path: String,
+        checkPause: suspend () -> Unit,
+        onItemDone: (String) -> Unit,
+        onError: (String) -> Unit = {},
+    ) {
+        checkPause()
+        val norm = PathFormat.normalizePosixPath(path)
+        val name = PathFormat.fileName(norm)
+        if (!ops.existsNoFollow(norm)) return
+
+        // CRITICAL: Never descend into a symlinked directory when deleting!
+        if (ops.isSymlink(norm)) {
+            val rc = ops.unlinkSingle(norm)
+            if (rc != 0) onError("$name (errno=$rc)")
+            onItemDone(name)
+            return
+        }
+
+        if (ops.isDirectoryNoFollow(norm)) {
+            val children = runCatching { ops.listChildren(norm) }.getOrElse {
+                onError("$name (无法列举子项)")
+                emptyList()
+            }
+            for (child in children) {
+                deleteRecursive(child, checkPause, onItemDone, onError)
+            }
+        }
+        val rc = ops.unlinkSingle(norm)
+        if (rc != 0) onError("$name (errno=$rc)")
+        onItemDone(name)
+    }
+}

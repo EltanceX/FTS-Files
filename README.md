@@ -11,10 +11,10 @@
 
 ## 当前状态
 
-已完成 **Phase 0～Phase 2（Fluent 2 平板优先 UI + C++20 POSIX 普通存储只读 VFS）**：
-- 原生 Android + Jetpack Compose + C++20 NDK（`arm64-v8a` / `x86_64`）与 `FTS1` 紧凑二进制 JNI 目录读取协议（Debug 下真机 10,000 条目录列表耗时 `402ms`）；
-- 自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 图标与 Win11 24H2 核心控件（无缝融合多标签、地址栏/编辑态、命令栏、可折叠导航树、可调列宽详情表/紧凑/大图标网格、右侧详情预览、状态栏、浮层菜单与弹窗）；
-- 支持 0ms 即时选中、双栏 Split View、键鼠与触控双模交互、真实存储卷与容量显示、`MANAGE_EXTERNAL_STORAGE` 引导、异步图片/视频/APK 缩略图与有界文本预览、以及基于 `SelectedDocumentsProvider` 的安全外部打开（详见 [Phase 1 验证记录](docs/phase1-fluent2-ui.md)、[Phase 2 验证记录](docs/phase2-ordinary-vfs.md)）。
+已完成 **Phase 0～Phase 3（Fluent 2 平板优先 UI + C++20 POSIX VFS + 文件任务引擎与前台服务）**：
+- 原生 Android + Jetpack Compose + C++20 NDK（`arm64-v8a` / `x86_64`）与 `FTS1` 二进制目录读取及 POSIX 原生写原语（Debug 下真机 10,000 条目录列表耗时 `402ms`）；
+- 自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 图标与 Win11 24H2 核心控件（无缝融合多标签、地址栏/编辑态、命令栏、可折叠导航树、可调列宽详情表/紧凑/大图标网格、右侧详情预览、状态栏、任务进度浮窗、冲突弹窗与快捷键体系）；
+- 支持 0ms 即时选中、双栏 Split View 与跨栏拖放、真实存储卷与容量显示、`MANAGE_EXTERNAL_STORAGE` 引导、异步图片/视频/APK 缩略图与有界文本预览、安全外部打开，以及可暂停/取消的流式复制/移动/删除与 `dataSync` 前台服务（详见 [Phase 1](docs/phase1-fluent2-ui.md) · [Phase 2](docs/phase2-ordinary-vfs.md) · [Phase 3](docs/phase3-file-jobs.md)）。
 
 ## 本机开发环境
 

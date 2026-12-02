@@ -12,3 +12,4 @@
 
 - [Phase 1：Fluent 2 设计系统与平板双模交互](phase1-fluent2-ui.md)：控件体系、键鼠/触控双模交互、双栏与平板实机验证记录。
 - [Phase 2：0ms 选中优化与 C++ POSIX 普通存储只读 VFS](phase2-ordinary-vfs.md)：`FTS1` 原生目录协议、真实存储卷、异步缩略图/文本预览、外部打开与 10,000 条真机实测。
+- [Phase 3：文件操作引擎、前台任务管理器与双栏拖放](phase3-file-jobs.md)：C++ POSIX 写原语、可暂停/取消流式引擎、冲突弹窗、`dataSync` 前台服务、Win11 进度浮窗与跨栏拖放实测。

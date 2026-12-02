@@ -13,7 +13,7 @@ class OrdinaryPosixVfsRepository(
     private val context: Context,
 ) : VfsRepository {
     override val isRealFileSystem: Boolean = true
-    override val supportsWriteMutations: Boolean = false
+    override val supportsWriteMutations: Boolean = true
 
     private val primaryStorageRoot: String
         get() = PathFormat.normalizePosixPath(Environment.getExternalStorageDirectory().absolutePath)

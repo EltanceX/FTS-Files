@@ -1,10 +1,16 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.view.View
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropSource
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropTransferData
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -48,6 +59,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
+import io.github.eltancex.ftsfilemanager.jobs.JobManagerUiState
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
@@ -63,13 +76,18 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTabItem
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTabStrip
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTextBox
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTreeView
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentVerticalDivider
+import io.github.eltancex.ftsfilemanager.ui.jobs.FluentConflictDialog
+import io.github.eltancex.ftsfilemanager.ui.jobs.FluentJobProgressCard
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
 import kotlinx.coroutines.delay
+
+private const val FTS_DND_MIME = "application/x-fts-file-paths"
 
 private data class ContextMenuRequest(
     val pane: PaneId,
@@ -83,11 +101,13 @@ fun ExplorerScreen(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     controller: ExplorerController = remember { ExplorerController() },
+    jobManager: FileJobManager? = controller.jobManager,
     onRequestAllFilesPermission: () -> Unit = {},
     onOpenExternal: (FsEntry) -> Unit = {},
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
 ) {
     val uiState by controller.uiState.collectAsState()
+    val jobState = jobManager?.uiState?.collectAsState()?.value ?: JobManagerUiState()
     val focusedTab = uiState.focusedTab
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -346,6 +366,7 @@ fun ExplorerScreen(
                                     onClickSortColumn = { f -> controller.setSortField(f, PaneId.PRIMARY) },
                                     onResizeColumn = controller::resizeColumn,
                                     onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                    onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.PRIMARY, copy) },
                                     loadThumbnail = loadThumbnail,
                                     modifier = Modifier.weight(uiState.splitRatio),
                                 )
@@ -394,6 +415,7 @@ fun ExplorerScreen(
                                     onClickSortColumn = { f -> controller.setSortField(f, PaneId.SECONDARY) },
                                     onResizeColumn = controller::resizeColumn,
                                     onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                    onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.SECONDARY, copy) },
                                     loadThumbnail = loadThumbnail,
                                     modifier = Modifier.weight(1f - uiState.splitRatio),
                                 )
@@ -421,6 +443,7 @@ fun ExplorerScreen(
                                 onClickSortColumn = { f -> controller.setSortField(f, PaneId.PRIMARY) },
                                 onResizeColumn = controller::resizeColumn,
                                 onRequestAllFilesPermission = onRequestAllFilesPermission,
+                                onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.PRIMARY, copy) },
                                 loadThumbnail = loadThumbnail,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -429,6 +452,12 @@ fun ExplorerScreen(
                         val menuReq = contextMenu
                         if (menuReq != null) {
                             val menuTab = if (menuReq.pane == PaneId.SECONDARY) uiState.secondaryTab else uiState.activePrimaryTab
+                            val oppositePane = if (menuReq.pane == PaneId.PRIMARY) PaneId.SECONDARY else PaneId.PRIMARY
+                            val transferPaths = if (menuReq.entry.path in menuTab.selectedPaths) {
+                                menuTab.selectedPaths.toList()
+                            } else {
+                                listOf(menuReq.entry.path)
+                            }
                             FluentMenuFlyout(
                                 expanded = true,
                                 onDismissRequest = { contextMenu = null },
@@ -459,6 +488,26 @@ fun ExplorerScreen(
                                                 id = "ctx_open_new_tab",
                                                 label = "在新标签页中打开",
                                                 onClick = { controller.addTab(menuReq.entry.path, menuTab.backend) },
+                                            ),
+                                        )
+                                    }
+                                    if (uiState.isSplitView) {
+                                        add(FluentMenuEntry.divider("ctx_split_div"))
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_copy_other",
+                                                label = "复制到对侧栏 (${transferPaths.size} 项)",
+                                                icon = FluentIcon.Copy,
+                                                onClick = { controller.dropPathsIntoPane(transferPaths, oppositePane, copyMode = true) },
+                                            ),
+                                        )
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_move_other",
+                                                label = "移动到对侧栏 (${transferPaths.size} 项)",
+                                                icon = FluentIcon.Cut,
+                                                enabled = !menuTab.isReadOnlyMount,
+                                                onClick = { controller.dropPathsIntoPane(transferPaths, oppositePane, copyMode = false) },
                                             ),
                                         )
                                     }
@@ -516,16 +565,32 @@ fun ExplorerScreen(
                             )
                         }
 
-                        val message = uiState.infoMessage
-                        if (message != null) {
-                            FluentInfoBar(
-                                message = message,
-                                onDismiss = controller::dismissInfo,
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(14.dp)
-                                    .testTag("info_bar"),
-                            )
+                        // Bottom-right overlay stack: Job Progress Card + InfoBar
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val message = uiState.infoMessage
+                            if (message != null) {
+                                FluentInfoBar(
+                                    message = message,
+                                    onDismiss = controller::dismissInfo,
+                                    modifier = Modifier.testTag("info_bar"),
+                                )
+                            }
+                            if (jobManager != null && jobState.hasVisibleJobs) {
+                                FluentJobProgressCard(
+                                    jobState = jobState,
+                                    onToggleExpanded = jobManager::togglePanelExpanded,
+                                    onTogglePause = jobManager::togglePause,
+                                    onCancelJob = jobManager::cancelJob,
+                                    onDismissJob = jobManager::dismissJob,
+                                    onClearFinished = jobManager::clearFinishedJobs,
+                                )
+                            }
                         }
                     }
 
@@ -579,6 +644,16 @@ fun ExplorerScreen(
                 effectiveDesktop = uiState.effectiveDesktopInteraction,
                 onCycleInputMode = controller::cycleInputMode,
                 onSelectViewMode = controller::setViewMode,
+            )
+        }
+
+        // Conflict Resolution Modal Dialog
+        val conflict = jobState.activeConflict
+        if (conflict != null && jobManager != null) {
+            FluentConflictDialog(
+                prompt = conflict,
+                onResolve = jobManager::resolveConflict,
+                onCancelJob = { jobManager.cancelJob(conflict.jobId) },
             )
         }
 
@@ -667,7 +742,7 @@ fun ExplorerScreen(
                         "Ctrl+C / X / V / A" to "复制 / 剪切 / 粘贴 / 全选",
                         "Ctrl+Shift+N / F2 / Del" to "新建文件夹 / 重命名 / 删除",
                         "Ctrl+H / Space / F5" to "隐藏项 / 详情栏 / 刷新",
-                        "鼠标拖拽空白处" to "矩形框选多个文件",
+                        "鼠标拖拽空白处 / 双栏拖放" to "矩形框选 / 跨栏拖拽移动",
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         shortcuts.forEach { (keys, desc) ->
@@ -693,6 +768,7 @@ fun ExplorerScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ExplorerPaneContainer(
     paneId: PaneId,
@@ -714,77 +790,170 @@ private fun ExplorerPaneContainer(
     onClickSortColumn: (SortField) -> Unit,
     onResizeColumn: (String, Float) -> Unit,
     onRequestAllFilesPermission: () -> Unit,
+    onDropPaths: (List<String>, Boolean) -> Unit,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
+    var isDropTargetHovered by remember { mutableStateOf(false) }
 
-    Column(
+    val dndTarget = remember(tab.path) {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) {
+                isDropTargetHovered = true
+            }
+
+            override fun onExited(event: DragAndDropEvent) {
+                isDropTargetHovered = false
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                isDropTargetHovered = false
+            }
+
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                isDropTargetHovered = false
+                val clip = event.toAndroidDragEvent().clipData ?: return false
+                if (clip.itemCount <= 0) return false
+                val payload = clip.getItemAt(0)?.text?.toString() ?: return false
+                val paths = payload.lineSequence().map { it.trim() }.filter { it.startsWith("/") }.toList()
+                if (paths.isEmpty()) return false
+                onDropPaths(paths, false)
+                return true
+            }
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxHeight()
-            .testTag("pane_${paneId.name.lowercase()}"),
+            .testTag("pane_${paneId.name.lowercase()}")
+            .dragAndDropTarget(
+                shouldStartDragAndDrop = { event ->
+                    event.mimeTypes().any { it == FTS_DND_MIME || it == ClipDescription.MIMETYPE_TEXT_PLAIN }
+                },
+                target = dndTarget,
+            ),
     ) {
-        if (showPaneHeader) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (showPaneHeader) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(if (isFocused) colors.accent else Color.Transparent),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isFocused) colors.layerSubChrome else colors.layerChrome)
+                        .clickable(onClick = onFocusPane)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicText(
+                        text = if (paneId == PaneId.PRIMARY) "左栏" else "右栏",
+                        style = typography.captionStrong.copy(
+                            color = if (isFocused) colors.accent else colors.textSecondary,
+                        ),
+                    )
+                    BasicText(
+                        text = tab.path,
+                        style = typography.monoCaption.copy(color = colors.textPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (tab.selectedPaths.isNotEmpty() && !tab.isReadOnlyMount) {
+                        val selectedList = tab.selectedPaths.toList()
+                        Box(
+                            modifier = Modifier
+                                .testTag("pane_drag_chip_${paneId.name.lowercase()}")
+                                .clip(RoundedCornerShape(FluentTokens.CornerSmall))
+                                .background(colors.accentSubtle)
+                                .border(
+                                    FluentTokens.StrokeWidth,
+                                    colors.accent.copy(alpha = 0.45f),
+                                    RoundedCornerShape(FluentTokens.CornerSmall),
+                                )
+                                .dragAndDropSource(
+                                    transferData = {
+                                        val desc = ClipDescription(
+                                            "FTS Files (${selectedList.size})",
+                                            arrayOf(FTS_DND_MIME, ClipDescription.MIMETYPE_TEXT_PLAIN),
+                                        )
+                                        val clip = ClipData(desc, ClipData.Item(selectedList.joinToString("\n")))
+                                        DragAndDropTransferData(
+                                            clipData = clip,
+                                            flags = View.DRAG_FLAG_GLOBAL,
+                                        )
+                                    },
+                                )
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                        ) {
+                            BasicText(
+                                text = "长按拖放 ${selectedList.size} 项",
+                                style = typography.micro.copy(color = colors.accent),
+                            )
+                        }
+                    }
+                    if (tab.backend != AccessBackend.ORDINARY) {
+                        FluentBadge(
+                            text = tab.backend.badgeLabel,
+                            background = if (tab.backend == AccessBackend.ROOT) colors.rootBadgeBg else colors.shizukuBadgeBg,
+                            foreground = if (tab.backend == AccessBackend.ROOT) colors.rootBadgeFg else colors.shizukuBadgeFg,
+                        )
+                    }
+                }
+                FluentHorizontalDivider()
+            }
+
+            FluentFileViewport(
+                paneId = paneId,
+                tab = tab,
+                viewMode = viewMode,
+                isDesktopInteraction = isDesktopInteraction,
+                columnWidths = columnWidths,
+                onPointerTypeDetected = onPointerTypeDetected,
+                onFocusPane = onFocusPane,
+                onSelectSingle = onSelectSingle,
+                onToggleSelect = onToggleSelect,
+                onSelectRange = onSelectRange,
+                onMarqueeSelection = onMarqueeSelection,
+                onClearSelection = onClearSelection,
+                onOpenEntry = onOpenEntry,
+                onRequestContextMenu = onRequestContextMenu,
+                onClickSortColumn = onClickSortColumn,
+                onResizeColumn = onResizeColumn,
+                onRequestAllFilesPermission = onRequestAllFilesPermission,
+                loadThumbnail = loadThumbnail,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (isDropTargetHovered) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(if (isFocused) colors.accent else Color.Transparent),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (isFocused) colors.layerSubChrome else colors.layerChrome)
-                    .clickable(onClick = onFocusPane)
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .fillMaxSize()
+                    .background(colors.accentSubtle)
+                    .border(2.dp, colors.accent, RoundedCornerShape(FluentTokens.CornerSmall)),
+                contentAlignment = Alignment.Center,
             ) {
-                BasicText(
-                    text = if (paneId == PaneId.PRIMARY) "左栏" else "右栏",
-                    style = typography.captionStrong.copy(
-                        color = if (isFocused) colors.accent else colors.textSecondary,
-                    ),
-                )
-                BasicText(
-                    text = tab.path,
-                    style = typography.monoCaption.copy(color = colors.textPrimary),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (tab.backend != AccessBackend.ORDINARY) {
-                    FluentBadge(
-                        text = tab.backend.badgeLabel,
-                        background = if (tab.backend == AccessBackend.ROOT) colors.rootBadgeBg else colors.shizukuBadgeBg,
-                        foreground = if (tab.backend == AccessBackend.ROOT) colors.rootBadgeFg else colors.shizukuBadgeFg,
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(FluentTokens.CornerLarge))
+                        .background(colors.flyoutSurface)
+                        .border(FluentTokens.StrokeWidth, colors.accent, RoundedCornerShape(FluentTokens.CornerLarge))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    BasicText(
+                        text = "松开以移动到 ${tab.path}",
+                        style = typography.bodyStrong.copy(color = colors.accent),
                     )
                 }
             }
-            FluentHorizontalDivider()
         }
-
-        FluentFileViewport(
-            paneId = paneId,
-            tab = tab,
-            viewMode = viewMode,
-            isDesktopInteraction = isDesktopInteraction,
-            columnWidths = columnWidths,
-            onPointerTypeDetected = onPointerTypeDetected,
-            onFocusPane = onFocusPane,
-            onSelectSingle = onSelectSingle,
-            onToggleSelect = onToggleSelect,
-            onSelectRange = onSelectRange,
-            onMarqueeSelection = onMarqueeSelection,
-            onClearSelection = onClearSelection,
-            onOpenEntry = onOpenEntry,
-            onRequestContextMenu = onRequestContextMenu,
-            onClickSortColumn = onClickSortColumn,
-            onResizeColumn = onResizeColumn,
-            onRequestAllFilesPermission = onRequestAllFilesPermission,
-            loadThumbnail = loadThumbnail,
-            modifier = Modifier.weight(1f),
-        )
     }
 }

@@ -1,0 +1,207 @@
+package io.github.eltancex.ftsfilemanager.jobs
+
+import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+class FileJobManager(
+    private val executor: LocalFileJobExecutor = LocalFileJobExecutor(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val onForegroundNeeded: ((Boolean) -> Unit)? = null,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val serialMutex = Mutex()
+    private val seq = AtomicLong(1L)
+    private val controls = ConcurrentHashMap<String, JobControlHandle>()
+    private var pendingConflictDeferred: CompletableDeferred<ConflictDecision>? = null
+    private val mutationListeners = ConcurrentHashMap.newKeySet<(FileJobSnapshot) -> Unit>()
+
+    private val _uiState = MutableStateFlow(JobManagerUiState())
+    val uiState: StateFlow<JobManagerUiState> = _uiState.asStateFlow()
+
+    fun addMutationListener(listener: (FileJobSnapshot) -> Unit) {
+        mutationListeners += listener
+    }
+
+    fun removeMutationListener(listener: (FileJobSnapshot) -> Unit) {
+        mutationListeners -= listener
+    }
+
+    fun enqueueCopy(sourcePaths: List<String>, targetDirPath: String): String = enqueue(
+        kind = FileJobKind.COPY,
+        title = "复制 ${sourcePaths.size} 项 → ${PathFormat.fileName(targetDirPath)}",
+        request = FileJobRequest.Copy(sourcePaths, targetDirPath),
+    )
+
+    fun enqueueMove(sourcePaths: List<String>, targetDirPath: String): String = enqueue(
+        kind = FileJobKind.MOVE,
+        title = "移动 ${sourcePaths.size} 项 → ${PathFormat.fileName(targetDirPath)}",
+        request = FileJobRequest.Move(sourcePaths, targetDirPath),
+    )
+
+    fun enqueueDelete(targetPaths: List<String>, parentDirPath: String?): String = enqueue(
+        kind = FileJobKind.DELETE,
+        title = "删除 ${targetPaths.size} 个项目",
+        request = FileJobRequest.Delete(targetPaths, parentDirPath),
+    )
+
+    fun enqueueCreateDirectory(parentDirPath: String, name: String): String = enqueue(
+        kind = FileJobKind.CREATE_DIR,
+        title = "新建文件夹: $name",
+        request = FileJobRequest.CreateDirectory(parentDirPath, name),
+    )
+
+    fun enqueueCreateFile(parentDirPath: String, name: String): String = enqueue(
+        kind = FileJobKind.CREATE_FILE,
+        title = "新建文件: $name",
+        request = FileJobRequest.CreateFile(parentDirPath, name),
+    )
+
+    fun enqueueRename(sourcePath: String, newName: String): String = enqueue(
+        kind = FileJobKind.RENAME,
+        title = "重命名 → $newName",
+        request = FileJobRequest.Rename(sourcePath, newName, PathFormat.parentPath(sourcePath)),
+    )
+
+    private fun enqueue(
+        kind: FileJobKind,
+        title: String,
+        request: FileJobRequest,
+    ): String {
+        val jobId = "job-${seq.getAndIncrement()}"
+        val control = JobControlHandle()
+        controls[jobId] = control
+        val initial = FileJobSnapshot(
+            id = jobId,
+            kind = kind,
+            title = title,
+            targetDirPath = request.targetDirPath,
+            status = FileJobStatus.QUEUED,
+        )
+
+        _uiState.update { state ->
+            state.copy(
+                jobs = (listOf(initial) + state.jobs).take(12),
+                isPanelExpanded = true,
+            )
+        }
+
+        val promoteToForeground = kind == FileJobKind.COPY || kind == FileJobKind.MOVE || kind == FileJobKind.DELETE
+        val foregroundPromotionJob = if (promoteToForeground && onForegroundNeeded != null) {
+            scope.launch {
+                delay(250L)
+                if (_uiState.value.hasActiveJobs) {
+                    onForegroundNeeded.invoke(true)
+                }
+            }
+        } else {
+            null
+        }
+
+        scope.launch {
+            serialMutex.withLock {
+                try {
+                    val finalSnapshot = executor.execute(
+                        jobId = jobId,
+                        initialSnapshot = initial,
+                        request = request,
+                        control = control,
+                        onUpdate = { snap -> updateJobSnapshot(snap) },
+                        onConflict = { prompt -> awaitConflictDecision(prompt) },
+                    )
+                    controls.remove(jobId)
+                    updateJobSnapshot(finalSnapshot)
+                    mutationListeners.forEach { it(finalSnapshot) }
+                } finally {
+                    foregroundPromotionJob?.cancel()
+                }
+            }
+        }
+        return jobId
+    }
+
+    private suspend fun awaitConflictDecision(prompt: ConflictPrompt): ConflictDecision {
+        val deferred = CompletableDeferred<ConflictDecision>()
+        pendingConflictDeferred = deferred
+        _uiState.update { it.copy(activeConflict = prompt) }
+        return try {
+            deferred.await()
+        } finally {
+            pendingConflictDeferred = null
+            _uiState.update { it.copy(activeConflict = null) }
+        }
+    }
+
+    fun resolveConflict(decision: ConflictDecision) {
+        pendingConflictDeferred?.complete(decision)
+    }
+
+    fun togglePause(jobId: String) {
+        val handle = controls[jobId] ?: return
+        val next = !handle.paused.get()
+        handle.paused.set(next)
+    }
+
+    fun cancelJob(jobId: String) {
+        val handle = controls[jobId] ?: return
+        handle.cancelled.set(true)
+        handle.paused.set(false)
+        if (_uiState.value.activeConflict?.jobId == jobId) {
+            pendingConflictDeferred?.complete(ConflictDecision(ConflictAction.SKIP, applyToAll = true))
+        }
+    }
+
+    fun cancelAllActive() {
+        _uiState.value.activeJobs.forEach { cancelJob(it.id) }
+    }
+
+    fun dismissJob(jobId: String) {
+        _uiState.update { state ->
+            state.copy(jobs = state.jobs.filterNot { it.id == jobId && !it.isActive })
+        }
+    }
+
+    fun clearFinishedJobs() {
+        _uiState.update { state ->
+            state.copy(jobs = state.jobs.filter { it.isActive })
+        }
+    }
+
+    fun togglePanelExpanded() {
+        _uiState.update { it.copy(isPanelExpanded = !it.isPanelExpanded) }
+    }
+
+    private fun updateJobSnapshot(snapshot: FileJobSnapshot) {
+        _uiState.update { state ->
+            state.copy(
+                jobs = state.jobs.map { if (it.id == snapshot.id) snapshot else it },
+            )
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var sharedInstance: FileJobManager? = null
+
+        fun getShared(onForegroundNeeded: ((Boolean) -> Unit)? = null): FileJobManager {
+            return sharedInstance ?: synchronized(this) {
+                sharedInstance ?: FileJobManager(onForegroundNeeded = onForegroundNeeded).also {
+                    sharedInstance = it
+                }
+            }
+        }
+    }
+}
