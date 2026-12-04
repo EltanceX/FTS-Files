@@ -11,10 +11,11 @@
 
 ## 当前状态
 
-已完成 **Phase 0～Phase 5（Fluent 2 平板优先 UI + C++20 POSIX VFS + 文件任务引擎 + Root/Shizuku 后端 + 开发者搜索/归档/工具链）**：
-- 原生 Android + Jetpack Compose + C++20 NDK（`arm64-v8a` / `x86_64`）提供 `FTS1` 目录列表、`FTS2` 递归搜索、`inotify` 实时监听、POSIX 写原语与 `chmod`/`lchown`/`lsetxattr` 权限原语；
-- 自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 图标与 Win11 24H2 核心控件（多标签、地址栏/编辑态、命令栏、可折叠导航树、可调列宽详情表/紧凑/大图标网格、右侧详情预览、状态栏、任务进度浮窗、冲突弹窗、属性/权限矩阵与全套开发者工具弹窗）；
-- 支持 0ms 即时选中、双栏 Split View 与跨栏拖放、流式复制/移动/删除与 `dataSync` 前台服务、显式 `libsu 6.0.0 RootService` + `Shizuku` 后端与动态挂载视图、C++ 原生全子树搜索与活跃目录 `inotify` 自动刷新、ZIP/TAR/TAR.GZ/GZ 浏览解压打包（含 Zip-Slip 防护）、单遍多算法校验和比对、50 MiB+ OOM 安全分页文本/JSON/Hex/APK 查看器及正则批量重命名（详见 [Phase 1](docs/phase1-fluent2-ui.md) · [Phase 2](docs/phase2-ordinary-vfs.md) · [Phase 3](docs/phase3-file-jobs.md) · [Phase 4](docs/phase4-privileged-backends.md) · [Phase 5](docs/phase5-devtools-search-archive.md)）。
+已完成 **v1.0.0 全阶段交付（Phase 0～Phase 6）并完成真机 Release 验收**：
+- 原生 Android + Jetpack Compose + C++20 NDK（`arm64-v8a` / `x86_64`）提供 `FTS1` 目录列表（10,000 项 `342 ms`）、`FTS2` 递归搜索（10,000 项通配符 `6 ms`）、`inotify` 实时监听、POSIX 写原语与 `chmod`/`lchown`/`lsetxattr` 权限原语；
+- 自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 图标与 Win11 24H2 核心控件（多标签、地址栏/编辑态、命令栏、可折叠导航树、可调列宽详情表/紧凑/大图标网格、右侧详情预览、状态栏、任务进度浮窗、冲突弹窗、属性/权限矩阵、全套开发者工具弹窗及多窗口/自由窗自适应）；
+- 支持 0ms 即时选中、双栏 Split View 与跨栏拖放、流式复制/移动/删除（64 MiB 实测 `313.7 MiB/s`）与 `dataSync` 前台服务、显式 `libsu 6.0.0 RootService` + `Shizuku` 后端与动态挂载视图、C++ 原生全子树搜索与活跃目录 `inotify` 自动刷新、ZIP/TAR/TAR.GZ/GZ 浏览解压打包（含 Zip-Slip 防护）、单遍多算法校验和比对、50 MiB+ OOM 安全分页文本（支持自动换行）/JSON/Hex/APK 查看器及正则批量重命名；
+- R8 混淆版 `arm64-v8a` Release APK 体积仅 **`3.37 MB`**，平板冷启动中位数 **`208 ms`**（详见 [Phase 1](docs/phase1-fluent2-ui.md) · [Phase 2](docs/phase2-ordinary-vfs.md) · [Phase 3](docs/phase3-file-jobs.md) · [Phase 4](docs/phase4-privileged-backends.md) · [Phase 5](docs/phase5-devtools-search-archive.md) · [Phase 6 v1.0.0 验收报告](docs/phase6-v1-release-acceptance.md)）。
 
 ## 本机开发环境
 
@@ -26,7 +27,7 @@
 | Android NDK / CMake | 28.2.13676358 / 3.22.1 |
 | ABI | `arm64-v8a`、`x86_64` |
 
-### 在 Windows PowerShell 中构建与安装
+### 在 Windows PowerShell 中构建、测试与发布
 
 ```powershell
 # 1. 配置当前终端的 Android SDK 与 JDK 环境
@@ -34,13 +35,17 @@
   -AndroidSdk 'I:\Software\Android\SDK' `
   -Jdk 'D:\Software Environment\java21'
 
-# 2. 构建 Debug APK 并运行单元测试
-./gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+# 2. 构建 Debug APK、运行单元测试与 Lint
+./gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
-# 3. 安装到已连接设备并启动
+# 3. 构建 v1.0.0 R8 Release 分 ABI + Universal APK 并生成 SHA256SUMS.txt
+#    （可选配置环境变量 FTS_KEYSTORE_PATH / FTS_KEYSTORE_PASSWORD / FTS_KEY_ALIAS / FTS_KEY_PASSWORD 使用正式签名）
+./tools/build-release-apks.ps1
+
+# 4. 原地覆盖安装到已连接设备并启动（保留 KSU 授权）
 adb devices
 ./tools/install-android-apk.ps1 -Serial '<device-id>' `
-  -Apk 'app/build/outputs/apk/debug/app-debug.apk'
+  -Apk 'app/build/outputs/apk/release/app-arm64-v8a-release.apk'
 adb -s '<device-id>' shell am start -W -n io.github.eltancex.ftsfilemanager/.MainActivity
 ```
 

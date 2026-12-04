@@ -12,18 +12,45 @@ android {
         applicationId = "io.github.eltancex.ftsfilemanager"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-alpha.0"
+        versionCode = 100
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+        val splitApks = providers.gradleProperty("ftsSplitApks").orNull?.toBoolean() == true
+        if (!splitApks) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
         }
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_static"
                 abiFilters += listOf("arm64-v8a", "x86_64")
+            }
+        }
+    }
+
+    val splitApks = providers.gradleProperty("ftsSplitApks").orNull?.toBoolean() == true
+    if (splitApks) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "x86_64")
+                isUniversalApk = true
+            }
+        }
+    }
+
+    signingConfigs {
+        val ksPath = System.getenv("FTS_KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("FTS_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("FTS_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("FTS_KEY_PASSWORD") ?: ""
             }
         }
     }
@@ -48,7 +75,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

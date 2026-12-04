@@ -58,6 +58,7 @@ fun FluentCommandBar(
     onSelectAll: () -> Unit,
     onInvertSelection: () -> Unit,
     onCopyCurrentPath: () -> Unit,
+    onOpenNewWindow: () -> Unit = {},
     onToggleDetailsPane: () -> Unit,
     onConnectRoot: () -> Unit,
     onDisconnectRoot: () -> Unit,
@@ -392,6 +393,12 @@ fun FluentCommandBar(
                             label = "复制当前目录路径",
                             icon = FluentIcon.Copy,
                             onClick = onCopyCurrentPath,
+                        ),
+                        FluentMenuEntry(
+                            id = "open_new_window",
+                            label = "打开新窗口 (多窗口/自由窗)",
+                            icon = FluentIcon.SplitPane,
+                            onClick = onOpenNewWindow,
                         ),
                     ),
                 )

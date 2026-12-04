@@ -82,6 +82,7 @@ fun FluentFileViewerDialog(
     }
 
     var mode by remember(entry.path) { mutableStateOf(initialMode) }
+    var wordWrap by remember(entry.path) { mutableStateOf(true) }
     var offsetBytes by remember(entry.path, mode) { mutableLongStateOf(0L) }
     var jumpInput by remember(entry.path, mode) { mutableStateOf("0x0") }
     var slice by remember(entry.path, mode) { mutableStateOf<FileWindowSlice?>(null) }
@@ -152,7 +153,9 @@ fun FluentFileViewerDialog(
     ) {
         // Mode switcher tabs
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -173,7 +176,14 @@ fun FluentFileViewerDialog(
                     modifier = Modifier.testTag("viewer_tab_${m.name.lowercase()}"),
                 )
             }
-            Box(modifier = Modifier.weight(1f))
+            if (mode == ViewerTabMode.TEXT || mode == ViewerTabMode.JSON) {
+                FluentButton(
+                    label = "自动换行",
+                    active = wordWrap,
+                    onClick = { wordWrap = !wordWrap },
+                    modifier = Modifier.testTag("viewer_word_wrap"),
+                )
+            }
             if (mode != ViewerTabMode.APK && renderedBody.isNotEmpty()) {
                 FluentButton(
                     label = "复制本页",
@@ -187,7 +197,9 @@ fun FluentFileViewerDialog(
         if (mode != ViewerTabMode.APK) {
             val s = slice
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -222,7 +234,6 @@ fun FluentFileViewerDialog(
                         style = typography.monoCaption.copy(color = colors.textSecondary),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -305,16 +316,25 @@ fun FluentFileViewerDialog(
                     }
                 }
                 else -> {
-                    Box(
-                        modifier = Modifier
+                    val useSoftWrap = wordWrap && (mode == ViewerTabMode.TEXT || mode == ViewerTabMode.JSON)
+                    val viewportModifier = if (useSoftWrap) {
+                        Modifier
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .horizontalScroll(rememberScrollState()),
-                    ) {
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                    }
+                    Box(modifier = viewportModifier) {
                         BasicText(
                             text = renderedBody,
                             style = typography.monoCaption.copy(color = colors.textPrimary),
-                            modifier = Modifier.testTag("viewer_body_text"),
+                            softWrap = useSoftWrap,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("viewer_body_text"),
                         )
                     }
                 }

@@ -34,6 +34,7 @@ import io.github.eltancex.ftsfilemanager.vfs.OrdinaryPosixVfsRepository
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_USE_MOCK_VFS = "fts_use_mock_vfs"
+        const val EXTRA_INITIAL_PATH = "fts_initial_path"
     }
 
     private lateinit var controller: ExplorerController
@@ -77,6 +78,10 @@ class MainActivity : ComponentActivity() {
             asyncScope = if (useMock) null else lifecycleScope,
             jobManager = jobs,
         )
+        val initialPath = intent?.getStringExtra(EXTRA_INITIAL_PATH)
+        if (!initialPath.isNullOrBlank()) {
+            controller.navigateTo(initialPath)
+        }
         previewLoader = MediaPreviewLoader(applicationContext)
 
         setContent {
@@ -102,6 +107,7 @@ class MainActivity : ComponentActivity() {
                     jobManager = sharedJobManager,
                     privilegedManager = privilegedManager,
                     onRequestAllFilesPermission = ::openAllFilesAccessSettings,
+                    onOpenNewWindow = ::openNewExplorerWindow,
                     onOpenExternal = { entry ->
                         ExternalOpener.openEntry(this@MainActivity, entry).onFailure { err ->
                             controller.showInfo(err.message ?: "无法外部打开: ${entry.name}")
@@ -131,6 +137,20 @@ class MainActivity : ComponentActivity() {
             controller.dispose()
         }
         super.onDestroy()
+    }
+
+    private fun openNewExplorerWindow(initialPath: String) {
+        val next = Intent(this, MainActivity::class.java).apply {
+            putExtra(EXTRA_INITIAL_PATH, initialPath)
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                    Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT,
+            )
+        }
+        runCatching { startActivity(next) }.onFailure {
+            controller.showInfo("当前系统模式不支持并行打开新窗口")
+        }
     }
 
     private fun openAllFilesAccessSettings() {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -21,11 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -511,71 +514,82 @@ fun FluentDialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(min = minWidth, max = maxWidth)
-                .shadow(20.dp, shape)
-                .clip(shape)
-                .background(colors.layerElevated)
-                .border(FluentTokens.StrokeWidth, colors.strokeControl, shape),
+        BoxWithConstraints(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+            contentAlignment = Alignment.Center,
         ) {
+            val cappedMaxW = maxWidth.coerceAtMost(this.maxWidth)
+            val cappedMinW = minWidth.coerceAtMost(cappedMaxW)
+            val cappedMaxH = this.maxHeight
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .widthIn(min = cappedMinW, max = cappedMaxW)
+                    .heightIn(max = cappedMaxH)
+                    .shadow(20.dp, shape)
+                    .clip(shape)
+                    .background(colors.layerElevated)
+                    .border(FluentTokens.StrokeWidth, colors.strokeControl, shape),
             ) {
-                BasicText(
-                    text = title,
-                    style = typography.title.copy(color = colors.textPrimary),
-                )
-                if (warningBanner != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(FluentTokens.CornerMedium))
-                            .background(colors.dangerBg)
-                            .border(
-                                FluentTokens.StrokeWidth,
-                                colors.dangerFg.copy(alpha = 0.35f),
-                                RoundedCornerShape(FluentTokens.CornerMedium),
-                            )
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        FluentGlyph(FluentIcon.Shield, colors.dangerFg, size = 16.dp)
-                        BasicText(
-                            text = warningBanner,
-                            style = typography.caption.copy(color = colors.dangerFg),
-                        )
-                    }
-                }
-                content()
-            }
-            FluentHorizontalDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.layerChrome)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (dismissLabel != null) {
-                    FluentButton(
-                        label = dismissLabel,
-                        variant = FluentButtonVariant.STANDARD,
-                        onClick = onDismissRequest,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    BasicText(
+                        text = title,
+                        style = typography.title.copy(color = colors.textPrimary),
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    if (warningBanner != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                                .background(colors.dangerBg)
+                                .border(
+                                    FluentTokens.StrokeWidth,
+                                    colors.dangerFg.copy(alpha = 0.35f),
+                                    RoundedCornerShape(FluentTokens.CornerMedium),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FluentGlyph(FluentIcon.Shield, colors.dangerFg, size = 16.dp)
+                            BasicText(
+                                text = warningBanner,
+                                style = typography.caption.copy(color = colors.dangerFg),
+                            )
+                        }
+                    }
+                    content()
                 }
-                FluentButton(
-                    label = confirmLabel,
-                    variant = confirmVariant,
-                    enabled = confirmEnabled,
-                    onClick = onConfirm,
-                )
+                FluentHorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(colors.layerChrome)
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (dismissLabel != null) {
+                        FluentButton(
+                            label = dismissLabel,
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = onDismissRequest,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    FluentButton(
+                        label = confirmLabel,
+                        variant = confirmVariant,
+                        enabled = confirmEnabled,
+                        onClick = onConfirm,
+                    )
+                }
             }
         }
     }

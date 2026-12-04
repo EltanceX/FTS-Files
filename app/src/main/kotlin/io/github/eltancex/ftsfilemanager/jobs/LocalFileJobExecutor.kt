@@ -12,6 +12,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -63,7 +64,7 @@ class DefaultPosixOpsAdapter : PosixOpsAdapter {
         return posixPath
     }
 
-    private fun toHostPath(posixPath: String): Path = Path.of(toHostFilePath(posixPath))
+    private fun toHostPath(posixPath: String): Path = Paths.get(toHostFilePath(posixPath))
 
     override fun existsNoFollow(path: String): Boolean =
         Files.exists(toHostPath(path), LinkOption.NOFOLLOW_LINKS)

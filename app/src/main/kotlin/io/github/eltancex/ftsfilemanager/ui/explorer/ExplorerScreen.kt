@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.view.View
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -122,6 +123,7 @@ fun ExplorerScreen(
     jobManager: FileJobManager? = controller.jobManager,
     privilegedManager: PrivilegedBackendManager? = null,
     onRequestAllFilesPermission: () -> Unit = {},
+    onOpenNewWindow: (String) -> Unit = {},
     onOpenExternal: (FsEntry) -> Unit = {},
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
 ) {
@@ -167,6 +169,22 @@ fun ExplorerScreen(
 
     var contextMenu by remember { mutableStateOf<ContextMenuRequest?>(null) }
     var compactDrawerOpen by remember { mutableStateOf(false) }
+
+    BackHandler(
+        enabled = contextMenu != null ||
+            compactDrawerOpen ||
+            uiState.isEditingAddress ||
+            focusedTab.selectedPaths.isNotEmpty() ||
+            focusedTab.canGoBack,
+    ) {
+        when {
+            contextMenu != null -> contextMenu = null
+            compactDrawerOpen -> compactDrawerOpen = false
+            uiState.isEditingAddress -> controller.setEditingAddress(false)
+            focusedTab.selectedPaths.isNotEmpty() -> controller.clearSelection()
+            focusedTab.canGoBack -> controller.goBack()
+        }
+    }
 
     LaunchedEffect(privilegedState.root.phase, privilegedState.shizuku.phase) {
         if (privilegedState.root.isConnected || privilegedState.shizuku.isConnected) {
@@ -305,7 +323,7 @@ fun ExplorerScreen(
                         controller.refresh()
                         true
                     }
-                    event.key == Key.F1 -> {
+                    event.key == Key.F1 || (event.isCtrlPressed && event.key == Key.Slash) -> {
                         controller.openShortcutsDialog()
                         true
                     }
@@ -413,6 +431,7 @@ fun ExplorerScreen(
                 onSelectAll = controller::selectAll,
                 onInvertSelection = controller::invertSelection,
                 onCopyCurrentPath = { copyPathToSystemClipboard(focusedTab.path) },
+                onOpenNewWindow = { onOpenNewWindow(focusedTab.path) },
                 onToggleDetailsPane = controller::toggleDetailsPane,
                 onConnectRoot = { requestPrivilegedBackend(AccessBackend.ROOT) },
                 onDisconnectRoot = {
@@ -1000,7 +1019,7 @@ fun ExplorerScreen(
                         "Ctrl+C / X / V / A" to "复制 / 剪切 / 粘贴 / 全选",
                         "Ctrl+Shift+N / F2 / Ctrl+R / Del" to "新建 / 重命名 / 批量重命名 / 删除",
                         "Alt+Enter" to "属性与权限 (chmod / chown / SELinux)",
-                        "Ctrl+H / Space / F5" to "隐藏项 / 详情栏 / 刷新",
+                        "Ctrl+H / Space / F5 / F1 (Ctrl+/)" to "隐藏项 / 详情栏 / 刷新 / 快捷键说明",
                         "鼠标拖拽空白处 / 双栏拖放" to "矩形框选 / 跨栏拖拽移动",
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

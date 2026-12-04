@@ -56,7 +56,7 @@ data class PrivilegedConnectionsState(
 )
 
 class PrivilegedBackendManager(
-    private val context: Context,
+    context: Context,
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
