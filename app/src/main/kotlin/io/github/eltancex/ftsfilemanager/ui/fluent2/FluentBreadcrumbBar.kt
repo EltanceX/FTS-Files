@@ -62,6 +62,7 @@ fun FluentBreadcrumbBar(
     onEditingPathChange: (Boolean) -> Unit,
     filterQuery: String,
     onFilterQueryChange: (String) -> Unit,
+    onOpenRecursiveSearch: () -> Unit = {},
     showSearchBox: Boolean,
     filterFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
@@ -264,15 +265,22 @@ fun FluentBreadcrumbBar(
             FluentTextBox(
                 value = filterQuery,
                 onValueChange = onFilterQueryChange,
-                placeholder = "过滤当前目录 (Ctrl+F)",
+                placeholder = "过滤 (*.kt, ext:, >10m)",
                 leadingIcon = FluentIcon.Search,
                 trailingClear = true,
                 modifier = Modifier
-                    .width(230.dp)
+                    .width(210.dp)
                     .height(34.dp),
                 inputModifier = Modifier
                     .testTag("filter_input")
                     .focusRequester(filterFocusRequester),
+            )
+            FluentButton(
+                label = "全局搜",
+                leadingIcon = FluentIcon.Search,
+                variant = FluentButtonVariant.STANDARD,
+                onClick = onOpenRecursiveSearch,
+                modifier = Modifier.testTag("nav_recursive_search"),
             )
         }
     }

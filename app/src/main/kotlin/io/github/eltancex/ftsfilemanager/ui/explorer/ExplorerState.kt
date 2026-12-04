@@ -1,8 +1,10 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
+import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.FileJobSnapshot
 import io.github.eltancex.ftsfilemanager.jobs.FileJobStatus
+import io.github.eltancex.ftsfilemanager.search.CompiledQueryFilter
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardMode
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardState
@@ -85,6 +87,40 @@ sealed interface ExplorerDialogState {
         val isRootContext: Boolean,
     ) : ExplorerDialogState
 
+    data class RecursiveSearch(
+        val rootPath: String,
+        val backend: AccessBackend,
+        val includeHidden: Boolean,
+    ) : ExplorerDialogState
+
+    data class ArchiveBrowser(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+        val isReadOnlyMount: Boolean,
+    ) : ExplorerDialogState
+
+    data class CreateArchive(
+        val targets: List<FsEntry>,
+        val parentDir: String,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
+
+    data class Checksum(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
+
+    data class FileViewer(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
+
+    data class BatchRename(
+        val targets: List<FsEntry>,
+        val siblingNames: Set<String>,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
+
     data object ShortcutsHelp : ExplorerDialogState
 }
 
@@ -127,6 +163,7 @@ class ExplorerController(
 ) {
     private var nextTabSeq = 1
     private val loadGeneration = HashMap<String, Long>()
+    private val pendingSelectPath = HashMap<String, String>()
 
     private val _uiState = MutableStateFlow(createInitialState())
     val uiState: StateFlow<ExplorerUiState> = _uiState.asStateFlow()
@@ -241,6 +278,7 @@ class ExplorerController(
             tab.showHidden,
         )
         val validPaths = visible.mapTo(HashSet()) { it.path }
+        val pendingTarget = pendingSelectPath.remove(tab.id)?.takeIf { it in validPaths }
         return tab.copy(
             rawEntries = listed.entries,
             entries = visible,
@@ -251,15 +289,15 @@ class ExplorerController(
             errorMessage = listed.errorMessage,
             requiresAllFilesPermission = listed.requiresAllFilesPermission,
             requiresPrivilegedBackend = listed.requiresPrivilegedBackend,
-            selectedPaths = if (keepSelection) {
-                tab.selectedPaths.filterTo(LinkedHashSet()) { it in validPaths }
-            } else {
-                emptySet()
+            selectedPaths = when {
+                pendingTarget != null -> setOf(pendingTarget)
+                keepSelection -> tab.selectedPaths.filterTo(LinkedHashSet()) { it in validPaths }
+                else -> emptySet()
             },
-            selectionAnchorPath = if (keepSelection) {
-                tab.selectionAnchorPath?.takeIf { it in validPaths }
-            } else {
-                null
+            selectionAnchorPath = when {
+                pendingTarget != null -> pendingTarget
+                keepSelection -> tab.selectionAnchorPath?.takeIf { it in validPaths }
+                else -> null
             },
         )
     }
@@ -300,10 +338,9 @@ class ExplorerController(
         sortDirection: SortDirection,
         showHidden: Boolean,
     ): List<FsEntry> {
-        val q = filterQuery.trim().lowercase()
+        val compiled = CompiledQueryFilter.compile(filterQuery)
         val filtered = entries.filter { entry ->
-            (showHidden || !entry.isHidden) &&
-                (q.isEmpty() || entry.name.lowercase().contains(q) || entry.typeLabel.lowercase().contains(q))
+            (showHidden || !entry.isHidden) && compiled.matches(entry)
         }
         val comparator = Comparator<FsEntry> { a, b ->
             if (a.isDirectory != b.isDirectory) {
@@ -510,7 +547,11 @@ class ExplorerController(
             }
         } else {
             selectSingle(entry.path, pane)
-            if (repository.isRealFileSystem && onExternalOpen != null) {
+            val format = ArchiveFormat.detect(entry.name)
+            val isDirectArchive = format != null && !entry.name.endsWith(".apk", ignoreCase = true)
+            if (isDirectArchive && repository.isRealFileSystem) {
+                openArchiveBrowserDialog(entry)
+            } else if (repository.isRealFileSystem && onExternalOpen != null) {
                 onExternalOpen(entry)
             } else {
                 setState(state.copy(showDetailsPane = true))
@@ -1051,6 +1092,153 @@ class ExplorerController(
 
     fun openShortcutsDialog() {
         setState(state.copy(activeDialog = ExplorerDialogState.ShortcutsHelp))
+    }
+
+    fun openRecursiveSearchDialog() {
+        val tab = state.focusedTab
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.RecursiveSearch(
+                    rootPath = tab.path,
+                    backend = tab.backend,
+                    includeHidden = tab.showHidden,
+                ),
+            ),
+        )
+    }
+
+    fun navigateToSearchResult(entry: FsEntry) {
+        val tab = state.focusedTab
+        setState(state.copy(activeDialog = null))
+        val targetDir = if (entry.isDirectory) entry.path else PathFormat.parentPath(entry.path)
+        if (!entry.isDirectory) {
+            pendingSelectPath[tab.id] = entry.path
+        }
+        // Auto-enable hidden files if target is hidden
+        if (entry.isHidden && !tab.showHidden) {
+            toggleHidden(state.activePane)
+        }
+        navigateTo(targetDir, pane = state.activePane, explicitBackend = tab.backend)
+        if (!repository.isRealFileSystem && !entry.isDirectory) {
+            selectSingle(entry.path, state.activePane)
+        }
+        showInfo("已定位: ${entry.path}")
+    }
+
+    fun openArchiveBrowserDialog(entry: FsEntry? = null) {
+        val tab = state.focusedTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory || !ArchiveFormat.isSupportedArchive(target.name)) {
+            showInfo("当前项目不是支持的归档格式 (.zip/.apk/.tar/.tar.gz/.gz)")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.ArchiveBrowser(
+                    targetEntry = target,
+                    backend = tab.backend,
+                    isReadOnlyMount = tab.isReadOnlyMount,
+                ),
+            ),
+        )
+    }
+
+    fun openCreateArchiveDialog(entries: List<FsEntry>? = null) {
+        val tab = state.focusedTab
+        if (!repository.supportsWriteMutations || tab.isReadOnlyMount) {
+            showInfo("当前目录只读或不支持写入，无法打包压缩")
+            return
+        }
+        val targets = entries ?: tab.selectedEntries
+        if (targets.isEmpty()) {
+            showInfo("请先选择要打包的文件或文件夹")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.CreateArchive(
+                    targets = targets,
+                    parentDir = tab.path,
+                    backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openChecksumDialog(entry: FsEntry? = null) {
+        val tab = state.focusedTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory) {
+            showInfo("校验和仅支持单个文件")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.Checksum(
+                    targetEntry = target,
+                    backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openFileViewerDialog(entry: FsEntry? = null) {
+        val tab = state.focusedTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory) {
+            showInfo("内置查看器仅支持文件")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.FileViewer(
+                    targetEntry = target,
+                    backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openBatchRenameDialog(entries: List<FsEntry>? = null) {
+        val tab = state.focusedTab
+        if (!repository.supportsWriteMutations || tab.isReadOnlyMount) {
+            showInfo("当前目录只读或不支持重命名")
+            return
+        }
+        val targets = entries ?: tab.selectedEntries
+        if (targets.isEmpty()) {
+            showInfo("请先选择要批量重命名的项目")
+            return
+        }
+        val siblingNames = tab.rawEntries.mapTo(HashSet()) { it.name }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.BatchRename(
+                    targets = targets,
+                    siblingNames = siblingNames,
+                    backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun confirmBatchRename(pairs: List<Pair<String, String>>) {
+        val tab = state.focusedTab
+        setState(state.copy(activeDialog = null))
+        if (pairs.isEmpty()) return
+        if (repository.isRealFileSystem && jobManager != null) {
+            pairs.forEach { (oldPath, newName) ->
+                jobManager.enqueueRename(oldPath, newName, tab.backend)
+            }
+            showInfo("已提交 ${pairs.size} 项批量重命名任务")
+            return
+        }
+        var ok = 0
+        pairs.forEach { (oldPath, newName) ->
+            if (repository.rename(oldPath, newName).isSuccess) ok++
+        }
+        refreshAllTabsKeepingSelection()
+        showInfo("已完成批量重命名 ($ok / ${pairs.size} 项)")
     }
 
     fun dismissDialog() {

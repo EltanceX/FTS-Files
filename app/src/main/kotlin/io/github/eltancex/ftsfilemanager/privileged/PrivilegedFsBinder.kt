@@ -161,6 +161,53 @@ open class PrivilegedFsBinder(
         return NativePosixFs.setSelinuxContext(path, context)
     }
 
+    override fun searchDirectoryToPipe(
+        rootPath: String,
+        query: String,
+        matchMode: Int,
+        caseSensitive: Boolean,
+        includeHidden: Boolean,
+        kindFilter: Int,
+        minSizeBytes: Long,
+        maxSizeBytes: Long,
+        maxDepth: Int,
+        maxResults: Int,
+        searchId: Long,
+        writePipe: ParcelFileDescriptor,
+    ) {
+        authorize()
+        pipeExecutor.execute {
+            runCatching {
+                ParcelFileDescriptor.AutoCloseOutputStream(writePipe).use { out ->
+                    val packed = NativePosixFs.searchDirectoryPackedRaw(
+                        rootPath = rootPath,
+                        query = query,
+                        matchMode = matchMode,
+                        caseSensitive = caseSensitive,
+                        includeHidden = includeHidden,
+                        kindFilter = kindFilter,
+                        minSizeBytes = minSizeBytes,
+                        maxSizeBytes = maxSizeBytes,
+                        maxDepth = maxDepth,
+                        maxResults = maxResults,
+                        searchId = searchId,
+                    )
+                    if (packed != null && packed.isNotEmpty()) {
+                        out.write(packed)
+                    }
+                    out.flush()
+                }
+            }.onFailure {
+                runCatching { writePipe.close() }
+            }
+        }
+    }
+
+    override fun cancelNativeSearch(searchId: Long) {
+        authorize()
+        NativePosixFs.cancelNativeSearch(searchId)
+    }
+
     override fun destroy() {
         authorize()
         pipeExecutor.shutdown()

@@ -7,6 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_library(fts_native_core SHARED
     native_probe.cpp
     posix_fs.cpp
+    search_engine.cpp
+    dir_watcher.cpp
 )
 
 target_compile_options(fts_native_core PRIVATE

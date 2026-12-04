@@ -22,5 +22,20 @@ interface IPrivilegedFsService {
     int chmodEntry(String path, int mode) = 16;
     int chownEntry(String path, int uid, int gid) = 17;
     int setSelinuxContext(String path, String context) = 18;
+    void searchDirectoryToPipe(
+        String rootPath,
+        String query,
+        int matchMode,
+        boolean caseSensitive,
+        boolean includeHidden,
+        int kindFilter,
+        long minSizeBytes,
+        long maxSizeBytes,
+        int maxDepth,
+        int maxResults,
+        long searchId,
+        in ParcelFileDescriptor writePipe
+    ) = 19;
+    void cancelNativeSearch(long searchId) = 20;
     void destroy() = 16777114;
 }

@@ -31,6 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
@@ -60,6 +61,9 @@ fun FluentDetailsPane(
     onRenameEntry: (FsEntry) -> Unit,
     onOpenExternal: (FsEntry) -> Unit,
     onOpenProperties: (FsEntry) -> Unit = {},
+    onOpenViewer: (FsEntry) -> Unit = {},
+    onOpenArchive: (FsEntry) -> Unit = {},
+    onOpenChecksum: (FsEntry) -> Unit = {},
     loadEntryDetails: suspend (FsEntry, AccessBackend) -> EntryPreviewDetails,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
@@ -151,6 +155,30 @@ fun FluentDetailsPane(
                         variant = FluentButtonVariant.STANDARD,
                         onClick = { onCopyPath(entry.path) },
                     )
+                }
+                if (!entry.isDirectory) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FluentButton(
+                            label = "内置查看",
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = { onOpenViewer(entry) },
+                            modifier = Modifier.testTag("details_open_viewer"),
+                        )
+                        if (ArchiveFormat.isSupportedArchive(entry.name)) {
+                            FluentButton(
+                                label = "浏览归档",
+                                variant = FluentButtonVariant.STANDARD,
+                                onClick = { onOpenArchive(entry) },
+                                modifier = Modifier.testTag("details_open_archive"),
+                            )
+                        }
+                        FluentButton(
+                            label = "校验和",
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = { onOpenChecksum(entry) },
+                            modifier = Modifier.testTag("details_open_checksum"),
+                        )
+                    }
                 }
                 if (supportsWriteMutations && !tab.isReadOnlyMount) {
                     FluentButton(

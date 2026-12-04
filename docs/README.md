@@ -14,3 +14,4 @@
 - [Phase 2：0ms 选中优化与 C++ POSIX 普通存储只读 VFS](phase2-ordinary-vfs.md)：`FTS1` 原生目录协议、真实存储卷、异步缩略图/文本预览、外部打开与 10,000 条真机实测。
 - [Phase 3：文件操作引擎、前台任务管理器与双栏拖放](phase3-file-jobs.md)：C++ POSIX 写原语、可暂停/取消流式引擎、冲突弹窗、`dataSync` 前台服务、Win11 进度浮窗与跨栏拖放实测。
 - [Phase 4：超级用户后端（RootService + Shizuku）、挂载视图与权限编辑](phase4-privileged-backends.md)：统一 AIDL 特权 IPC、`libsu 6.0.0` `uid=0` 管道目录流与零拷贝 FD、动态 `/proc/self/mountinfo` 视图与 POSIX/SELinux 属性弹窗实测。
+- [Phase 5：C++20 递归搜索与实时监听、归档浏览解压、校验和与开发者工具](phase5-devtools-search-archive.md)：`FTS2` 原生递归搜索、`inotify` 活跃目录监听、ZIP/TAR/TAR.GZ/GZ 归档引擎、单遍多算法哈希比对、50 MiB 分页文本/JSON/Hex/APK 查看器与正则批量重命名实测。

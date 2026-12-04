@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,11 +61,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
+import io.github.eltancex.ftsfilemanager.jobs.DefaultPosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.JobManagerUiState
+import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
+import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
+import io.github.eltancex.ftsfilemanager.search.ActiveDirectoryWatcher
+import io.github.eltancex.ftsfilemanager.search.FileSearchEngine
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentArchiveBrowserDialog
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentBatchRenameDialog
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentChecksumDialog
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentCreateArchiveDialog
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentFileViewerDialog
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentSearchDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
@@ -87,7 +101,9 @@ import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val FTS_DND_MIME = "application/x-fts-file-paths"
 
@@ -116,7 +132,35 @@ fun ExplorerScreen(
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
     val context = LocalContext.current
+    val uiScope = rememberCoroutineScope()
     val filterFocusRequester = remember { FocusRequester() }
+    val searchEngine = remember(controller.repository, privilegedManager) {
+        FileSearchEngine(controller.repository, privilegedManager)
+    }
+    val opsProvider = remember(privilegedManager) {
+        privilegedManager?.let { BackendAwareOpsProvider(it) }
+    }
+    fun resolveOps(backend: AccessBackend): PosixOpsAdapter =
+        opsProvider?.resolveAdapter(backend, backend) ?: DefaultPosixOpsAdapter()
+
+    val dirWatcher = remember(controller) {
+        ActiveDirectoryWatcher {
+            uiScope.launch(Dispatchers.Main.immediate) {
+                controller.refreshAllSilent()
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { dirWatcher.stop() }
+    }
+    LaunchedEffect(focusedTab.path, focusedTab.backend, controller.repository.isRealFileSystem) {
+        if (controller.repository.isRealFileSystem && focusedTab.backend == AccessBackend.ORDINARY) {
+            dirWatcher.watch(focusedTab.path)
+        } else {
+            dirWatcher.stop()
+        }
+    }
+
     val navSections = remember(controller, privilegedState.root.phase, privilegedState.root.mounts.size) {
         controller.repository.navigationSections()
     }
@@ -152,6 +196,12 @@ fun ExplorerScreen(
         }
     }
 
+    fun copyTextToSystemClipboard(label: String, text: String) {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        manager?.setPrimaryClip(ClipData.newPlainText(label, text))
+        controller.showInfo("已复制 $label")
+    }
+
     fun copyPathToSystemClipboard(path: String) {
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         manager?.setPrimaryClip(ClipData.newPlainText("path", path))
@@ -181,6 +231,14 @@ fun ExplorerScreen(
                     }
                     event.isCtrlPressed && event.isShiftPressed && event.key == Key.S -> {
                         controller.toggleSplitView()
+                        true
+                    }
+                    event.isCtrlPressed && event.isShiftPressed && event.key == Key.F -> {
+                        controller.openRecursiveSearchDialog()
+                        true
+                    }
+                    event.isCtrlPressed && event.key == Key.R -> {
+                        controller.openBatchRenameDialog()
                         true
                     }
                     event.isCtrlPressed && event.key == Key.L -> {
@@ -313,6 +371,7 @@ fun ExplorerScreen(
                 onEditingPathChange = controller::setEditingAddress,
                 filterQuery = focusedTab.filterQuery,
                 onFilterQueryChange = { q -> controller.setFilterQuery(q) },
+                onOpenRecursiveSearch = controller::openRecursiveSearchDialog,
                 showSearchBox = isMedium,
                 filterFocusRequester = filterFocusRequester,
             )
@@ -323,6 +382,7 @@ fun ExplorerScreen(
             FluentCommandBar(
                 hasSelection = focusedTab.selectedPaths.isNotEmpty(),
                 singleSelection = focusedTab.selectedPaths.size == 1,
+                singleFileSelection = focusedTab.selectedEntries.singleOrNull()?.isDirectory == false,
                 clipboardCount = uiState.clipboard?.sourcePaths?.size ?: 0,
                 isReadOnlyMount = focusedTab.isReadOnlyMount,
                 sortField = focusedTab.sortField,
@@ -341,6 +401,11 @@ fun ExplorerScreen(
                 onRename = { controller.openRenameDialog() },
                 onDelete = { controller.openDeleteDialog() },
                 onOpenProperties = { controller.openPropertiesDialog() },
+                onOpenRecursiveSearch = controller::openRecursiveSearchDialog,
+                onOpenBatchRename = { controller.openBatchRenameDialog() },
+                onOpenCreateArchive = { controller.openCreateArchiveDialog() },
+                onOpenChecksum = { controller.openChecksumDialog() },
+                onOpenFileViewer = { controller.openFileViewerDialog() },
                 onSelectSortField = { field -> controller.setSortField(field) },
                 onToggleSortDirection = controller::toggleSortDirection,
                 onSelectViewMode = controller::setViewMode,
@@ -521,12 +586,28 @@ fun ExplorerScreen(
                                     if (!menuReq.entry.isDirectory) {
                                         add(
                                             FluentMenuEntry(
-                                                id = "ctx_preview",
-                                                label = "在右侧详情栏预览",
-                                                onClick = {
-                                                    controller.selectSingle(menuReq.entry.path, menuReq.pane)
-                                                    if (!uiState.showDetailsPane) controller.toggleDetailsPane()
-                                                },
+                                                id = "ctx_viewer",
+                                                label = "内置查看器 (文本/JSON/Hex)",
+                                                icon = FluentIcon.Terminal,
+                                                onClick = { controller.openFileViewerDialog(menuReq.entry) },
+                                            ),
+                                        )
+                                        if (ArchiveFormat.isSupportedArchive(menuReq.entry.name)) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_archive_browse",
+                                                    label = "浏览与解压归档",
+                                                    icon = FluentIcon.FolderAdd,
+                                                    onClick = { controller.openArchiveBrowserDialog(menuReq.entry) },
+                                                ),
+                                            )
+                                        }
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_checksum",
+                                                label = "计算校验和 (MD5/SHA-256)",
+                                                icon = FluentIcon.Shield,
+                                                onClick = { controller.openChecksumDialog(menuReq.entry) },
                                             ),
                                         )
                                     } else {
@@ -586,6 +667,33 @@ fun ExplorerScreen(
                                             onClick = { copyPathToSystemClipboard(menuReq.entry.path) },
                                         ),
                                     )
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "ctx_pack_archive",
+                                            label = "打包压缩 (${transferPaths.size} 项)",
+                                            icon = FluentIcon.FolderAdd,
+                                            enabled = !menuTab.isReadOnlyMount,
+                                            onClick = {
+                                                val targets = menuTab.entries.filter { it.path in transferPaths }.ifEmpty { listOf(menuReq.entry) }
+                                                controller.openCreateArchiveDialog(targets)
+                                            },
+                                        ),
+                                    )
+                                    if (transferPaths.size > 1) {
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_batch_rename",
+                                                label = "正则批量重命名 (${transferPaths.size} 项)",
+                                                icon = FluentIcon.Rename,
+                                                shortcut = "Ctrl+R",
+                                                enabled = !menuTab.isReadOnlyMount,
+                                                onClick = {
+                                                    val targets = menuTab.entries.filter { it.path in transferPaths }
+                                                    controller.openBatchRenameDialog(targets)
+                                                },
+                                            ),
+                                        )
+                                    }
                                     add(FluentMenuEntry.divider("ctx_d2"))
                                     add(
                                         FluentMenuEntry(
@@ -662,6 +770,9 @@ fun ExplorerScreen(
                             onRenameEntry = { entry -> controller.openRenameDialog(entry) },
                             onOpenExternal = onOpenExternal,
                             onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
+                            onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
+                            onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
+                            onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
                             loadEntryDetails = controller.repository::loadEntryDetails,
                             loadThumbnail = loadThumbnail,
                             modifier = Modifier.width(292.dp),
@@ -808,6 +919,70 @@ fun ExplorerScreen(
                     )
                 }
             }
+            is ExplorerDialogState.RecursiveSearch -> {
+                FluentSearchDialog(
+                    initialRootPath = dialog.rootPath,
+                    backend = dialog.backend,
+                    initialIncludeHidden = dialog.includeHidden,
+                    searchEngine = searchEngine,
+                    onDismiss = controller::dismissDialog,
+                    onNavigateToResult = controller::navigateToSearchResult,
+                )
+            }
+            is ExplorerDialogState.ArchiveBrowser -> {
+                FluentArchiveBrowserDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    isReadOnlyMount = dialog.isReadOnlyMount,
+                    resolveOps = ::resolveOps,
+                    onDismiss = controller::dismissDialog,
+                    onExtracted = { outDir, count ->
+                        controller.dismissDialog()
+                        controller.refreshAllSilent()
+                        controller.showInfo("已解压 $count 项到: $outDir")
+                    },
+                )
+            }
+            is ExplorerDialogState.CreateArchive -> {
+                FluentCreateArchiveDialog(
+                    targets = dialog.targets,
+                    parentDir = dialog.parentDir,
+                    backend = dialog.backend,
+                    resolveOps = ::resolveOps,
+                    onDismiss = controller::dismissDialog,
+                    onCreated = { outPath, count ->
+                        controller.dismissDialog()
+                        controller.refreshAllSilent()
+                        controller.showInfo("已打包 $count 项到: $outPath")
+                    },
+                )
+            }
+            is ExplorerDialogState.Checksum -> {
+                FluentChecksumDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    resolveOps = ::resolveOps,
+                    onCopyText = ::copyTextToSystemClipboard,
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.FileViewer -> {
+                FluentFileViewerDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    resolveOps = ::resolveOps,
+                    onCopyText = ::copyTextToSystemClipboard,
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.BatchRename -> {
+                FluentBatchRenameDialog(
+                    targets = dialog.targets,
+                    siblingNamesInDir = dialog.siblingNames,
+                    onDismiss = controller::dismissDialog,
+                    onApply = controller::confirmBatchRename,
+                )
+            }
             ExplorerDialogState.ShortcutsHelp -> {
                 FluentDialog(
                     title = "键鼠操作与快捷键",
@@ -818,12 +993,12 @@ fun ExplorerScreen(
                 ) {
                     val shortcuts = listOf(
                         "Ctrl+L" to "编辑地址栏路径",
-                        "Ctrl+F" to "聚焦当前目录过滤框",
+                        "Ctrl+F / Ctrl+Shift+F" to "目录实时过滤 / C++ 原生递归搜索",
                         "Ctrl+T / Ctrl+W / Ctrl+Tab" to "新建 / 关闭 / 切换标签页",
                         "Ctrl+Shift+S" to "开启或关闭双栏 Split View",
                         "Alt+← / Alt+→ / Backspace" to "后退 / 前进 / 上一级目录",
                         "Ctrl+C / X / V / A" to "复制 / 剪切 / 粘贴 / 全选",
-                        "Ctrl+Shift+N / F2 / Del" to "新建文件夹 / 重命名 / 删除",
+                        "Ctrl+Shift+N / F2 / Ctrl+R / Del" to "新建 / 重命名 / 批量重命名 / 删除",
                         "Alt+Enter" to "属性与权限 (chmod / chown / SELinux)",
                         "Ctrl+H / Space / F5" to "隐藏项 / 详情栏 / 刷新",
                         "鼠标拖拽空白处 / 双栏拖放" to "矩形框选 / 跨栏拖拽移动",

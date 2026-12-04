@@ -22,8 +22,18 @@ data class NativeMountSpace(
     val availableBytes: Long,
 )
 
+data class NativeSearchResult(
+    val errnoCode: Int,
+    val entries: List<FsEntry>,
+    val scannedCount: Int,
+    val elapsedMs: Long,
+    val truncated: Boolean,
+    val cancelled: Boolean,
+)
+
 object NativePosixFs {
     private const val FTS1_MAGIC = 0x31535446
+    private const val FTS2_MAGIC = 0x32535446
     private val dateFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US).withZone(ZoneId.systemDefault())
 
@@ -49,6 +59,23 @@ object NativePosixFs {
     private external fun chmodEntryNative(path: String, mode: Int): Int
     private external fun chownEntryNative(path: String, uid: Int, gid: Int): Int
     private external fun setSelinuxContextNative(path: String, context: String): Int
+    private external fun searchDirectoryPackedNative(
+        rootPath: String,
+        query: String,
+        matchMode: Int,
+        caseSensitive: Boolean,
+        includeHidden: Boolean,
+        kindFilter: Int,
+        minSizeBytes: Long,
+        maxSizeBytes: Long,
+        maxDepth: Int,
+        maxResults: Int,
+        searchId: Long,
+    ): ByteArray?
+    private external fun cancelNativeSearchNative(searchId: Long)
+    private external fun createDirWatcherNative(dirPath: String): Long
+    private external fun pollDirWatcherNative(handleId: Long, timeoutMs: Int): Int
+    private external fun closeDirWatcherNative(handleId: Long)
 
     val isNativeLoaded: Boolean get() = loaded
 
@@ -93,6 +120,161 @@ object NativePosixFs {
 
     fun setSelinuxContext(path: String, context: String): Int =
         if (loaded) setSelinuxContextNative(path, context) else -1
+
+    fun searchDirectoryPackedRaw(
+        rootPath: String,
+        query: String,
+        matchMode: Int = 0,
+        caseSensitive: Boolean = false,
+        includeHidden: Boolean = false,
+        kindFilter: Int = 0,
+        minSizeBytes: Long = -1L,
+        maxSizeBytes: Long = -1L,
+        maxDepth: Int = 24,
+        maxResults: Int = 2000,
+        searchId: Long = 0L,
+    ): ByteArray? = if (loaded) {
+        searchDirectoryPackedNative(
+            rootPath = rootPath,
+            query = query,
+            matchMode = matchMode,
+            caseSensitive = caseSensitive,
+            includeHidden = includeHidden,
+            kindFilter = kindFilter,
+            minSizeBytes = minSizeBytes,
+            maxSizeBytes = maxSizeBytes,
+            maxDepth = maxDepth,
+            maxResults = maxResults,
+            searchId = searchId,
+        )
+    } else {
+        null
+    }
+
+    fun searchDirectory(
+        rootPath: String,
+        query: String,
+        matchMode: Int = 0,
+        caseSensitive: Boolean = false,
+        includeHidden: Boolean = false,
+        kindFilter: Int = 0,
+        minSizeBytes: Long = -1L,
+        maxSizeBytes: Long = -1L,
+        maxDepth: Int = 24,
+        maxResults: Int = 2000,
+        searchId: Long = 0L,
+        isReadOnlyMount: Boolean = false,
+    ): NativeSearchResult {
+        val raw = searchDirectoryPackedRaw(
+            rootPath = rootPath,
+            query = query,
+            matchMode = matchMode,
+            caseSensitive = caseSensitive,
+            includeHidden = includeHidden,
+            kindFilter = kindFilter,
+            minSizeBytes = minSizeBytes,
+            maxSizeBytes = maxSizeBytes,
+            maxDepth = maxDepth,
+            maxResults = maxResults,
+            searchId = searchId,
+        ) ?: return NativeSearchResult(-1, emptyList(), 0, 0L, truncated = false, cancelled = false)
+        return decodeFts2SearchPacket(raw, isReadOnlyMount)
+    }
+
+    fun cancelNativeSearch(searchId: Long) {
+        if (loaded && searchId != 0L) {
+            cancelNativeSearchNative(searchId)
+        }
+    }
+
+    fun createDirWatcher(dirPath: String): Long =
+        if (loaded) createDirWatcherNative(dirPath) else 0L
+
+    fun pollDirWatcher(handleId: Long, timeoutMs: Int): Int =
+        if (loaded && handleId > 0L) pollDirWatcherNative(handleId, timeoutMs) else -1
+
+    fun closeDirWatcher(handleId: Long) {
+        if (loaded && handleId > 0L) closeDirWatcherNative(handleId)
+    }
+
+    internal fun decodeFts2SearchPacket(
+        packet: ByteArray,
+        isReadOnlyMount: Boolean = false,
+    ): NativeSearchResult {
+        if (packet.size < 24) {
+            return NativeSearchResult(-1, emptyList(), 0, 0L, truncated = false, cancelled = false)
+        }
+        val buf = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN)
+        val magic = buf.int
+        if (magic != FTS2_MAGIC) {
+            return NativeSearchResult(-1, emptyList(), 0, 0L, truncated = false, cancelled = false)
+        }
+        val err = buf.int
+        val count = buf.int
+        val scanned = buf.int
+        val elapsedMs = buf.int.toLong() and 0xFFFFFFFFL
+        val flags = buf.int
+        val truncated = (flags and 1) != 0
+        val cancelled = (flags and 2) != 0
+        if (count <= 0) {
+            return NativeSearchResult(err, emptyList(), scanned, elapsedMs, truncated, cancelled)
+        }
+
+        val entries = ArrayList<FsEntry>(count)
+        repeat(count) {
+            if (buf.remaining() < 31) return@repeat
+            val kindByte = buf.get().toInt() and 0xFF
+            val mode = buf.int
+            val uid = buf.int
+            val gid = buf.int
+            val sizeRaw = buf.long
+            val mtimeMs = buf.long
+            val pathLen = buf.short.toInt() and 0xFFFF
+            if (buf.remaining() < pathLen + 2) return@repeat
+            val pathBytes = ByteArray(pathLen)
+            buf.get(pathBytes)
+            val fullPath = String(pathBytes, Charsets.UTF_8)
+
+            val linkLen = buf.short.toInt() and 0xFFFF
+            val symlinkTarget = if (linkLen > 0 && buf.remaining() >= linkLen) {
+                val linkBytes = ByteArray(linkLen)
+                buf.get(linkBytes)
+                String(linkBytes, Charsets.UTF_8)
+            } else {
+                null
+            }
+
+            val kind = when (kindByte) {
+                0 -> FsEntryKind.DIRECTORY
+                1 -> FsEntryKind.FILE
+                2 -> FsEntryKind.SYMLINK
+                else -> FsEntryKind.OTHER
+            }
+            val name = PathFormat.fileName(fullPath)
+            val modifiedLabel = if (mtimeMs > 0L) {
+                dateFormatter.format(Instant.ofEpochMilli(mtimeMs))
+            } else {
+                "—"
+            }
+
+            entries += FsEntry(
+                path = fullPath,
+                name = name,
+                kind = kind,
+                sizeBytes = if (sizeRaw >= 0L) sizeRaw else null,
+                modifiedLabel = modifiedLabel,
+                modifiedEpochMs = mtimeMs,
+                typeLabel = inferTypeLabel(kind, name),
+                posixMode = formatPosixMode(mode, kind),
+                owner = "${formatAndroidUid(uid)}:${formatAndroidUid(gid)}",
+                selinuxContext = "按需读取",
+                symlinkTarget = symlinkTarget,
+                isReadOnlyMount = isReadOnlyMount,
+                previewSnippet = null,
+            )
+        }
+        return NativeSearchResult(err, entries, scanned, elapsedMs, truncated, cancelled)
+    }
 
     fun listDirectory(dirPath: String, isReadOnlyMount: Boolean, maxEntries: Int = 200_000): NativeDirListResult {
         if (!loaded) return NativeDirListResult(errnoCode = -1, entries = emptyList())

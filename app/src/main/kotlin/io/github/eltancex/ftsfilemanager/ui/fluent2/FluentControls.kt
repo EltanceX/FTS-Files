@@ -499,6 +499,8 @@ fun FluentDialog(
     confirmEnabled: Boolean = true,
     onConfirm: () -> Unit,
     dismissLabel: String? = "取消",
+    minWidth: Dp = 340.dp,
+    maxWidth: Dp = 480.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -511,7 +513,7 @@ fun FluentDialog(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(min = 340.dp, max = 480.dp)
+                .widthIn(min = minWidth, max = maxWidth)
                 .shadow(20.dp, shape)
                 .clip(shape)
                 .background(colors.layerElevated)

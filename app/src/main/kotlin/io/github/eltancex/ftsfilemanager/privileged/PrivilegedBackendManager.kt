@@ -17,6 +17,7 @@ import io.github.eltancex.ftsfilemanager.ipc.IPrivilegedFsService
 import io.github.eltancex.ftsfilemanager.nativebridge.NativeDirListResult
 import io.github.eltancex.ftsfilemanager.nativebridge.NativeMountSpace
 import io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs
+import io.github.eltancex.ftsfilemanager.nativebridge.NativeSearchResult
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -390,6 +391,59 @@ class PrivilegedBackendManager(
             totalBytes = raw[2],
             availableBytes = raw[3],
         )
+    }
+
+    fun searchDirectoryViaService(
+        service: IPrivilegedFsService,
+        rootPath: String,
+        query: String,
+        matchMode: Int,
+        caseSensitive: Boolean,
+        includeHidden: Boolean,
+        kindFilter: Int,
+        minSizeBytes: Long,
+        maxSizeBytes: Long,
+        maxDepth: Int,
+        maxResults: Int,
+        searchId: Long,
+    ): NativeSearchResult {
+        val pipe = ParcelFileDescriptor.createPipe()
+        val readEnd = pipe[0]
+        val writeEnd = pipe[1]
+        return try {
+            writeEnd.use { w ->
+                service.searchDirectoryToPipe(
+                    rootPath,
+                    query,
+                    matchMode,
+                    caseSensitive,
+                    includeHidden,
+                    kindFilter,
+                    minSizeBytes,
+                    maxSizeBytes,
+                    maxDepth,
+                    maxResults,
+                    searchId,
+                    w,
+                )
+            }
+            val bytes = ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { input ->
+                val baos = ByteArrayOutputStream(8192)
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    baos.write(buf, 0, n)
+                }
+                baos.toByteArray()
+            }
+            NativePosixFs.decodeFts2SearchPacket(bytes)
+        } catch (err: Exception) {
+            Log.w(TAG, "Pipe directory search failed for $rootPath", err)
+            runCatching { readEnd.close() }
+            runCatching { writeEnd.close() }
+            NativeSearchResult(-2, emptyList(), 0, 0L, truncated = false, cancelled = false)
+        }
     }
 
     private fun onConnectionLost(conn: ManagedConnection, reason: String) {
