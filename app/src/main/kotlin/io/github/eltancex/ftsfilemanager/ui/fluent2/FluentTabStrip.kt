@@ -1,7 +1,11 @@
 package io.github.eltancex.ftsfilemanager.ui.fluent2
 
+import android.view.DragEvent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,10 +22,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -32,7 +42,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
+import kotlinx.coroutines.delay
 
 data class FluentTabItem(
     val id: String,
@@ -40,6 +52,7 @@ data class FluentTabItem(
     val backend: AccessBackend,
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FluentTabStrip(
     tabs: List<FluentTabItem>,
@@ -55,6 +68,7 @@ fun FluentTabStrip(
     onToggleTheme: () -> Unit,
     onShowShortcuts: () -> Unit,
     onOpenSettings: () -> Unit = {},
+    onDropOnTab: ((tabId: String, DragEvent) -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -93,6 +107,40 @@ fun FluentTabStrip(
                 val nextActive = tabs.getOrNull(index + 1)?.id == activeTabId
                 val interaction = remember(tab.id) { MutableInteractionSource() }
                 val hovered by interaction.collectIsHoveredAsState()
+                var dropHovered by remember(tab.id) { mutableStateOf(false) }
+
+                // Hovering a drag over an inactive tab for 600ms switches to it (Win11 / Chrome UX)
+                LaunchedEffect(dropHovered, active, tab.id) {
+                    if (dropHovered && !active) {
+                        delay(600L)
+                        onSelectTab(tab.id)
+                    }
+                }
+
+                val tabDropTarget = remember(tab.id, onDropOnTab) {
+                    if (onDropOnTab == null) {
+                        null
+                    } else {
+                        object : DragAndDropTarget {
+                            override fun onEntered(event: DragAndDropEvent) {
+                                dropHovered = true
+                            }
+
+                            override fun onExited(event: DragAndDropEvent) {
+                                dropHovered = false
+                            }
+
+                            override fun onEnded(event: DragAndDropEvent) {
+                                dropHovered = false
+                            }
+
+                            override fun onDrop(event: DragAndDropEvent): Boolean {
+                                dropHovered = false
+                                return onDropOnTab(tab.id, event.toAndroidDragEvent())
+                            }
+                        }
+                    }
+                }
 
                 val tabShape = RoundedCornerShape(
                     topStart = FluentTokens.CornerTab,
@@ -101,6 +149,7 @@ fun FluentTabStrip(
                     bottomEnd = 0.dp,
                 )
                 val bg = when {
+                    dropHovered -> colors.accentSubtle
                     active -> colors.layerChrome
                     hovered -> colors.subtleHover
                     else -> Color.Transparent
@@ -111,11 +160,22 @@ fun FluentTabStrip(
                         .testTag("tab_${tab.id}")
                         .fillMaxHeight()
                         .widthIn(min = 128.dp, max = 230.dp)
+                        .then(
+                            if (tabDropTarget != null) {
+                                Modifier.dragAndDropTarget(
+                                    shouldStartDragAndDrop = SystemDragAndDrop::acceptsDragEvent,
+                                    target = tabDropTarget,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
                         .clip(tabShape)
                         .background(bg)
                         .then(
-                            if (active) {
-                                Modifier.drawBehind {
+                            when {
+                                dropHovered -> Modifier.border(1.5.dp, colors.accent, tabShape)
+                                active -> Modifier.drawBehind {
                                     val strokePx = FluentTokens.StrokeWidth.toPx()
                                     val r = FluentTokens.CornerTab.toPx()
                                     val c = colors.strokeDefault
@@ -126,8 +186,7 @@ fun FluentTabStrip(
                                     // Right edge
                                     drawLine(c, Offset(size.width - strokePx / 2f, r), Offset(size.width - strokePx / 2f, size.height), strokePx)
                                 }
-                            } else {
-                                Modifier
+                                else -> Modifier
                             },
                         )
                         .hoverable(interaction)

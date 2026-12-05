@@ -1,7 +1,11 @@
 package io.github.eltancex.ftsfilemanager.ui.fluent2
 
+import android.view.DragEvent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -27,6 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -36,11 +43,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.NavTreeLocation
 import io.github.eltancex.ftsfilemanager.vfs.NavTreeSection
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FluentTreeView(
     sections: List<NavTreeSection>,
@@ -53,6 +62,8 @@ fun FluentTreeView(
     onUnpinQuickAccess: ((NavTreeLocation) -> Unit)? = null,
     onMoveQuickAccess: ((index: Int, delta: Int) -> Unit)? = null,
     onResetQuickAccess: (() -> Unit)? = null,
+    onDropOnLocation: ((NavTreeLocation, DragEvent) -> Boolean)? = null,
+    onDropPinFolder: ((DragEvent) -> Boolean)? = null,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -78,12 +89,57 @@ fun FluentTreeView(
             val expanded = expandedState[section.id] ?: true
             val headerInteraction = remember(section.id) { MutableInteractionSource() }
             val headerHovered by headerInteraction.collectIsHoveredAsState()
+            var quickHeaderDropHovered by remember(section.id) { mutableStateOf(false) }
+            val quickHeaderDropTarget = remember(section.id, onDropPinFolder) {
+                if (section.id != QuickAccessManager.QUICK_SECTION_ID || onDropPinFolder == null) {
+                    null
+                } else {
+                    object : DragAndDropTarget {
+                        override fun onEntered(event: DragAndDropEvent) {
+                            quickHeaderDropHovered = SystemDragAndDrop.peekInternalDragPayload(event) != null
+                        }
+
+                        override fun onExited(event: DragAndDropEvent) {
+                            quickHeaderDropHovered = false
+                        }
+
+                        override fun onEnded(event: DragAndDropEvent) {
+                            quickHeaderDropHovered = false
+                        }
+
+                        override fun onDrop(event: DragAndDropEvent): Boolean {
+                            quickHeaderDropHovered = false
+                            return onDropPinFolder(event.toAndroidDragEvent())
+                        }
+                    }
+                }
+            }
+            val headerShape = RoundedCornerShape(FluentTokens.CornerSmall)
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(FluentTokens.CornerSmall))
-                    .background(if (headerHovered) colors.subtleHover else Color.Transparent)
+                    .then(
+                        if (quickHeaderDropTarget != null) {
+                            Modifier.dragAndDropTarget(
+                                shouldStartDragAndDrop = { SystemDragAndDrop.peekInternalDragPayload(it) != null },
+                                target = quickHeaderDropTarget,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clip(headerShape)
+                    .background(
+                        when {
+                            quickHeaderDropHovered -> colors.accentSubtle
+                            headerHovered -> colors.subtleHover
+                            else -> Color.Transparent
+                        },
+                    )
+                    .then(
+                        if (quickHeaderDropHovered) Modifier.border(1.dp, colors.accent, headerShape) else Modifier,
+                    )
                     .hoverable(headerInteraction)
                     .clickable(
                         interactionSource = headerInteraction,
@@ -100,8 +156,10 @@ fun FluentTreeView(
                     size = 11.dp,
                 )
                 BasicText(
-                    text = section.title,
-                    style = typography.captionStrong.copy(color = colors.textSecondary),
+                    text = if (quickHeaderDropHovered) "松开以固定到快速访问" else section.title,
+                    style = typography.captionStrong.copy(
+                        color = if (quickHeaderDropHovered) colors.accent else colors.textSecondary,
+                    ),
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
@@ -135,12 +193,39 @@ fun FluentTreeView(
                     val rowKey = "${section.id}:${loc.id}:$itemIdx"
                     val itemInteraction = remember(rowKey) { MutableInteractionSource() }
                     val itemHovered by itemInteraction.collectIsHoveredAsState()
+                    var itemDropHovered by remember(rowKey) { mutableStateOf(false) }
+                    val itemDropTarget = remember(rowKey, loc.isReadOnly, onDropOnLocation) {
+                        if (loc.isReadOnly || onDropOnLocation == null) {
+                            null
+                        } else {
+                            object : DragAndDropTarget {
+                                override fun onEntered(event: DragAndDropEvent) {
+                                    itemDropHovered = true
+                                }
+
+                                override fun onExited(event: DragAndDropEvent) {
+                                    itemDropHovered = false
+                                }
+
+                                override fun onEnded(event: DragAndDropEvent) {
+                                    itemDropHovered = false
+                                }
+
+                                override fun onDrop(event: DragAndDropEvent): Boolean {
+                                    itemDropHovered = false
+                                    return onDropOnLocation(loc, event.toAndroidDragEvent())
+                                }
+                            }
+                        }
+                    }
                     val rowBg = when {
+                        itemDropHovered -> colors.accentSubtle
                         active && itemHovered -> colors.subtleSelectedHover
                         active -> colors.subtleSelected
                         itemHovered -> colors.subtleHover
                         else -> Color.Transparent
                     }
+                    val itemShape = RoundedCornerShape(FluentTokens.CornerMedium)
                     val hasQuickActions = isQuickSection &&
                         (onUnpinQuickAccess != null || onMoveQuickAccess != null)
                     val hasContextActions = hasQuickActions ||
@@ -152,8 +237,21 @@ fun FluentTreeView(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("nav_tree_${loc.id}")
-                                .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                                .then(
+                                    if (itemDropTarget != null) {
+                                        Modifier.dragAndDropTarget(
+                                            shouldStartDragAndDrop = SystemDragAndDrop::acceptsDragEvent,
+                                            target = itemDropTarget,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clip(itemShape)
                                 .background(rowBg)
+                                .then(
+                                    if (itemDropHovered) Modifier.border(1.5.dp, colors.accent, itemShape) else Modifier,
+                                )
                                 .hoverable(itemInteraction)
                                 .pointerInput(rowKey, hasContextActions) {
                                     if (!hasContextActions) return@pointerInput

@@ -1,6 +1,7 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
+import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.FileJobSnapshot
 import io.github.eltancex.ftsfilemanager.jobs.FileJobStatus
@@ -941,23 +942,59 @@ class ExplorerController(
         val sourcePane = if (targetPane == PaneId.PRIMARY) PaneId.SECONDARY else PaneId.PRIMARY
         val sourceTab = if (sourcePane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         val tab = if (targetPane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        dropPathsIntoDirectory(
+            sourcePaths = sourcePaths,
+            sourceBackend = sourceTab.backend,
+            targetDirPath = tab.path,
+            targetBackend = tab.backend,
+            targetLabel = tab.title,
+            forceCopy = copyMode,
+        )
+    }
+
+    fun dropPathsIntoDirectory(
+        sourcePaths: List<String>,
+        sourceBackend: AccessBackend,
+        targetDirPath: String,
+        targetBackend: AccessBackend,
+        targetLabel: String? = null,
+        forceCopy: Boolean = false,
+    ) {
+        if (sourcePaths.isEmpty()) return
         if (!repository.supportsWriteMutations) {
             showInfo("当前后端不支持拖放写入")
             return
         }
-        if (tab.isReadOnlyMount) {
-            showInfo("目标目录为只读挂载: ${tab.path}")
+        val normTarget = PathFormat.normalizePosixPath(targetDirPath)
+        if (repository.isReadOnlyPath(normTarget, targetBackend)) {
+            showInfo("目标目录为只读挂载: $normTarget")
             return
         }
+        val copyMode = forceCopy || (sourceBackend != targetBackend)
+        val validSources = SystemDragAndDrop.filterValidDropSources(
+            sourcePaths = sourcePaths,
+            targetDirPath = normTarget,
+            copyMode = copyMode,
+        )
+        if (validSources.isEmpty()) {
+            showInfo("拖放目标与源目录相同或为源目录子目录，已忽略")
+            return
+        }
+        val displayTarget = targetLabel ?: PathFormat.fileName(normTarget).ifBlank { normTarget }
         if (repository.isRealFileSystem && jobManager != null) {
-            if (copyMode) jobManager.enqueueCopy(sourcePaths, tab.path, sourceTab.backend, tab.backend)
-            else jobManager.enqueueMove(sourcePaths, tab.path, sourceTab.backend, tab.backend)
+            if (copyMode) {
+                jobManager.enqueueCopy(validSources, normTarget, sourceBackend, targetBackend)
+            } else {
+                jobManager.enqueueMove(validSources, normTarget, sourceBackend, targetBackend)
+            }
+            val verb = if (copyMode) "复制" else "移动"
+            showInfo("已提交拖放$verb (${validSources.size} 项) → $displayTarget")
         } else {
-            repository.paste(sourcePaths, tab.path, move = !copyMode).fold(
+            repository.paste(validSources, normTarget, move = !copyMode).fold(
                 onSuccess = { created ->
                     refreshAllTabsKeepingSelection()
                     val verb = if (copyMode) "复制" else "移动"
-                    showInfo("已拖放$verb ${created.size} 个项目到 ${tab.title}")
+                    showInfo("已拖放$verb ${created.size} 个项目到 $displayTarget")
                 },
                 onFailure = { err -> showInfo(err.message ?: "拖放失败") },
             )

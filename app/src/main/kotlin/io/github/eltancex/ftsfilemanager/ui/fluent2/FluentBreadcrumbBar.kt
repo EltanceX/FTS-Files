@@ -1,8 +1,11 @@
 package io.github.eltancex.ftsfilemanager.ui.fluent2
 
+import android.view.DragEvent
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,6 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -42,9 +48,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FluentBreadcrumbBar(
     path: String,
@@ -63,6 +71,7 @@ fun FluentBreadcrumbBar(
     filterQuery: String,
     onFilterQueryChange: (String) -> Unit,
     onOpenRecursiveSearch: () -> Unit = {},
+    onDropOnSegment: ((targetPath: String, DragEvent) -> Boolean)? = null,
     showSearchBox: Boolean,
     filterFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
@@ -220,11 +229,56 @@ fun FluentBreadcrumbBar(
                         val interaction = remember(targetPath) { MutableInteractionSource() }
                         val hovered by interaction.collectIsHoveredAsState()
                         val isLast = idx == segments.lastIndex
+                        var dropHovered by remember(targetPath) { mutableStateOf(false) }
+                        val segmentDropTarget = remember(targetPath, onDropOnSegment) {
+                            if (onDropOnSegment == null) {
+                                null
+                            } else {
+                                object : DragAndDropTarget {
+                                    override fun onEntered(event: DragAndDropEvent) {
+                                        dropHovered = true
+                                    }
+
+                                    override fun onExited(event: DragAndDropEvent) {
+                                        dropHovered = false
+                                    }
+
+                                    override fun onEnded(event: DragAndDropEvent) {
+                                        dropHovered = false
+                                    }
+
+                                    override fun onDrop(event: DragAndDropEvent): Boolean {
+                                        dropHovered = false
+                                        return onDropOnSegment(targetPath, event.toAndroidDragEvent())
+                                    }
+                                }
+                            }
+                        }
+                        val segShape = RoundedCornerShape(FluentTokens.CornerSmall)
                         Box(
                             modifier = Modifier
                                 .testTag("crumb_$targetPath")
-                                .clip(RoundedCornerShape(FluentTokens.CornerSmall))
-                                .background(if (hovered) colors.subtleHover else Color.Transparent)
+                                .then(
+                                    if (segmentDropTarget != null) {
+                                        Modifier.dragAndDropTarget(
+                                            shouldStartDragAndDrop = SystemDragAndDrop::acceptsDragEvent,
+                                            target = segmentDropTarget,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clip(segShape)
+                                .background(
+                                    when {
+                                        dropHovered -> colors.accentSubtle
+                                        hovered -> colors.subtleHover
+                                        else -> Color.Transparent
+                                    },
+                                )
+                                .then(
+                                    if (dropHovered) Modifier.border(1.dp, colors.accent, segShape) else Modifier,
+                                )
                                 .hoverable(interaction)
                                 .clickable(
                                     interactionSource = interaction,
@@ -235,8 +289,14 @@ fun FluentBreadcrumbBar(
                         ) {
                             BasicText(
                                 text = label,
-                                style = (if (isLast) typography.captionStrong else typography.caption)
-                                    .copy(color = if (isLast) colors.textPrimary else colors.textSecondary),
+                                style = (if (isLast || dropHovered) typography.captionStrong else typography.caption)
+                                    .copy(
+                                        color = when {
+                                            dropHovered -> colors.accent
+                                            isLast -> colors.textPrimary
+                                            else -> colors.textSecondary
+                                        },
+                                    ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

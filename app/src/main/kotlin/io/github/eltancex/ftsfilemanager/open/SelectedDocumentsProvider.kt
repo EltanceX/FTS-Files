@@ -221,7 +221,7 @@ class SelectedDocumentsProvider : DocumentsProvider() {
             }
             val token = UUID.randomUUID().toString()
             selections()
-            if (active.size >= 16) active.remove(active.keys.first())
+            if (active.size >= 64) active.remove(active.keys.first())
             active[token] = Scope(path, expected.st_dev, expected.st_ino, SystemClock.elapsedRealtime() + LIFETIME_MS)
             val authority = "${context.packageName}.selected-documents"
             context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(authority), null)
@@ -234,6 +234,18 @@ class SelectedDocumentsProvider : DocumentsProvider() {
                 DocumentsContract.buildDocumentUri(authority, token)
             }
         }
+
+        @Synchronized
+        internal fun issueForDrag(context: Context, file: File): Pair<Uri, String>? = runCatching {
+            val st = Os.lstat(file.path)
+            val isDir = OsConstants.S_ISDIR(st.st_mode)
+            val isReg = OsConstants.S_ISREG(st.st_mode)
+            if (!isDir && !isReg) return@runCatching null
+            if (!file.canRead() || (isDir && !file.canExecute())) return@runCatching null
+            val uri = issue(context, file, st)
+            val mimeType = if (isDir) Document.MIME_TYPE_DIR else mime(file.name)
+            uri to mimeType
+        }.getOrNull()
 
         private fun fdPath(file: ParcelFileDescriptor) = "/proc/self/fd/${file.fd}"
         private fun stat(file: ParcelFileDescriptor) = checked { Os.fstat(file.fileDescriptor) }

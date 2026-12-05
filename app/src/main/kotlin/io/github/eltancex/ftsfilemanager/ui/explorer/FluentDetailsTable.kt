@@ -1,6 +1,7 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
 import android.os.SystemClock
+import android.view.DragEvent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -8,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -45,6 +47,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -52,6 +57,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isCtrlPressed
@@ -63,12 +69,15 @@ import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentCheckbox
@@ -112,6 +121,8 @@ fun FluentFileViewport(
     onResizeColumn: (String, Float) -> Unit,
     onRequestAllFilesPermission: () -> Unit,
     onConnectPrivileged: (AccessBackend) -> Unit = {},
+    onStartEntryDrag: ((FsEntry) -> Boolean)? = null,
+    onDropOnFolder: ((FsEntry, DragEvent) -> Boolean)? = null,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -369,7 +380,16 @@ fun FluentFileViewport(
                                     loadThumbnail = loadThumbnail,
                                     onBoundsChanged = { itemBounds[entry.path] = it },
                                     onClick = { handlePrimaryClick(entry) },
-                                    onLongClick = { offset ->
+                                    onStartDrag = {
+                                        onFocusPane()
+                                        onStartEntryDrag?.invoke(entry) ?: false
+                                    },
+                                    onDropOnFolder = if (entry.isDirectory && onDropOnFolder != null) {
+                                        { dragEvent -> onDropOnFolder(entry, dragEvent) }
+                                    } else {
+                                        null
+                                    },
+                                    onLongClickFallback = { offset ->
                                         onFocusPane()
                                         if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
                                         onRequestContextMenu(entry, offset)
@@ -411,7 +431,16 @@ fun FluentFileViewport(
                                     loadThumbnail = loadThumbnail,
                                     onBoundsChanged = { itemBounds[entry.path] = it },
                                     onClick = { handlePrimaryClick(entry) },
-                                    onLongClick = { offset ->
+                                    onStartDrag = {
+                                        onFocusPane()
+                                        onStartEntryDrag?.invoke(entry) ?: false
+                                    },
+                                    onDropOnFolder = if (entry.isDirectory && onDropOnFolder != null) {
+                                        { dragEvent -> onDropOnFolder(entry, dragEvent) }
+                                    } else {
+                                        null
+                                    },
+                                    onLongClickFallback = { offset ->
                                         onFocusPane()
                                         if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
                                         onRequestContextMenu(entry, offset)
@@ -666,17 +695,48 @@ private fun FileDetailsRow(
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     onBoundsChanged: (Rect) -> Unit,
     onClick: () -> Unit,
-    onLongClick: (IntOffset) -> Unit,
+    onStartDrag: () -> Boolean,
+    onDropOnFolder: ((DragEvent) -> Boolean)?,
+    onLongClickFallback: (IntOffset) -> Unit,
     onRightClick: (IntOffset) -> Unit,
     onToggleCheckbox: () -> Unit,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
+    val haptic = LocalHapticFeedback.current
     val interaction = remember(entry.path) { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     var rowOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var menuAnchorInRoot by remember { mutableStateOf(Offset.Zero) }
+    var isDropHovered by remember(entry.path) { mutableStateOf(false) }
     val density = LocalDensity.current
+    val mouseDragSlopPx = with(density) { 10.dp.toPx() }
+
+    val folderDropTarget = remember(entry.path, onDropOnFolder) {
+        if (onDropOnFolder == null) {
+            null
+        } else {
+            object : DragAndDropTarget {
+                override fun onEntered(event: DragAndDropEvent) {
+                    val internal = SystemDragAndDrop.peekInternalDragPayload(event)
+                    isDropHovered = internal == null || entry.path !in internal.paths
+                }
+
+                override fun onExited(event: DragAndDropEvent) {
+                    isDropHovered = false
+                }
+
+                override fun onEnded(event: DragAndDropEvent) {
+                    isDropHovered = false
+                }
+
+                override fun onDrop(event: DragAndDropEvent): Boolean {
+                    isDropHovered = false
+                    return onDropOnFolder(event.toAndroidDragEvent())
+                }
+            }
+        }
+    }
 
     var thumbnail by remember(entry.path, entry.modifiedEpochMs) { mutableStateOf<ImageBitmap?>(null) }
     if (loadThumbnail != null && entry.supportsThumbnail) {
@@ -686,6 +746,7 @@ private fun FileDetailsRow(
     }
 
     val rowBg = when {
+        isDropHovered -> colors.accentSubtle
         selected && hovered -> colors.subtleSelectedHover
         selected -> colors.subtleSelected
         hovered -> colors.subtleHover
@@ -703,36 +764,65 @@ private fun FileDetailsRow(
                 onBoundsChanged(coords.boundsInParent())
                 rowOriginInRoot = coords.positionInRoot()
             }
-            .clip(shape)
-            .background(rowBg)
             .then(
-                if (selected) {
-                    Modifier.border(FluentTokens.StrokeWidth, colors.accent.copy(alpha = 0.35f), shape)
+                if (folderDropTarget != null) {
+                    Modifier.dragAndDropTarget(
+                        shouldStartDragAndDrop = SystemDragAndDrop::acceptsDragEvent,
+                        target = folderDropTarget,
+                    )
                 } else {
                     Modifier
                 },
             )
+            .clip(shape)
+            .background(rowBg)
+            .then(
+                when {
+                    isDropHovered -> Modifier.border(1.5.dp, colors.accent, shape)
+                    selected -> Modifier.border(FluentTokens.StrokeWidth, colors.accent.copy(alpha = 0.35f), shape)
+                    else -> Modifier
+                },
+            )
             .hoverable(interaction)
-            .pointerInput(entry.path) {
-                awaitPointerEventScope {
+            .pointerInput(entry.path, selected, mouseDragSlopPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (currentEvent.buttons.isSecondaryPressed) {
+                        val global = rowOriginInRoot + down.position - viewportOriginInRoot
+                        onRightClick(IntOffset(global.x.roundToInt(), global.y.roundToInt()))
+                        return@awaitEachGesture
+                    }
+                    // Direct desktop Mouse/Stylus drag immediately starts system Drag & Drop (>10dp)
+                    if (down.type != PointerType.Mouse && down.type != PointerType.Stylus) {
+                        return@awaitEachGesture
+                    }
+                    val start = down.position
                     while (true) {
                         val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                            val localPos = event.changes.firstOrNull()?.position ?: Offset.Zero
-                            val global = rowOriginInRoot + localPos - viewportOriginInRoot
-                            onRightClick(IntOffset(global.x.roundToInt(), global.y.roundToInt()))
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val dx = change.position.x - start.x
+                        val dy = change.position.y - start.y
+                        if (dx * dx + dy * dy >= mouseDragSlopPx * mouseDragSlopPx) {
+                            change.consume()
+                            onStartDrag()
+                            break
                         }
                     }
                 }
             }
             // onDoubleClick MUST stay null so single-click selection/open has 0ms latency!
+            // Touch long-press initiates native Android system Drag & Drop (use ⋮ button for context menu).
             .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
                 onLongClick = {
-                    val rel = rowOriginInRoot - viewportOriginInRoot
-                    onLongClick(IntOffset(rel.x.roundToInt() + 140, rel.y.roundToInt() + 36))
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (!onStartDrag()) {
+                        val rel = rowOriginInRoot - viewportOriginInRoot
+                        onLongClickFallback(IntOffset(rel.x.roundToInt() + 140, rel.y.roundToInt() + 36))
+                    }
                 },
             )
             .padding(horizontal = 4.dp),
@@ -787,7 +877,15 @@ private fun FileDetailsRow(
                 ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            if (isDropHovered) {
+                FluentBadge(
+                    text = "放入此文件夹",
+                    background = colors.accent,
+                    foreground = colors.onAccent,
+                )
+            }
         }
 
         if (showModified) {
@@ -886,16 +984,48 @@ private fun FileGridTile(
     viewportOriginInRoot: Offset,
     onBoundsChanged: (Rect) -> Unit,
     onClick: () -> Unit,
-    onLongClick: (IntOffset) -> Unit,
+    onStartDrag: () -> Boolean,
+    onDropOnFolder: ((DragEvent) -> Boolean)?,
+    onLongClickFallback: (IntOffset) -> Unit,
     onRightClick: (IntOffset) -> Unit,
     onToggleCheckbox: () -> Unit,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val mouseDragSlopPx = with(density) { 10.dp.toPx() }
     val interaction = remember(entry.path) { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     var tileOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var isDropHovered by remember(entry.path) { mutableStateOf(false) }
     val shape = RoundedCornerShape(FluentTokens.CornerMedium)
+
+    val folderDropTarget = remember(entry.path, onDropOnFolder) {
+        if (onDropOnFolder == null) {
+            null
+        } else {
+            object : DragAndDropTarget {
+                override fun onEntered(event: DragAndDropEvent) {
+                    val internal = SystemDragAndDrop.peekInternalDragPayload(event)
+                    isDropHovered = internal == null || entry.path !in internal.paths
+                }
+
+                override fun onExited(event: DragAndDropEvent) {
+                    isDropHovered = false
+                }
+
+                override fun onEnded(event: DragAndDropEvent) {
+                    isDropHovered = false
+                }
+
+                override fun onDrop(event: DragAndDropEvent): Boolean {
+                    isDropHovered = false
+                    return onDropOnFolder(event.toAndroidDragEvent())
+                }
+            }
+        }
+    }
 
     var thumbnail by remember(entry.path, entry.modifiedEpochMs) { mutableStateOf<ImageBitmap?>(null) }
     if (loadThumbnail != null && entry.supportsThumbnail) {
@@ -905,6 +1035,7 @@ private fun FileGridTile(
     }
 
     val bg = when {
+        isDropHovered -> colors.accentSubtle
         selected && hovered -> colors.subtleSelectedHover
         selected -> colors.subtleSelected
         hovered -> colors.subtleHover
@@ -918,24 +1049,48 @@ private fun FileGridTile(
                 onBoundsChanged(coords.boundsInParent())
                 tileOriginInRoot = coords.positionInRoot()
             }
-            .clip(shape)
-            .background(bg)
             .then(
-                if (selected) {
-                    Modifier.border(FluentTokens.StrokeWidth, colors.accent.copy(alpha = 0.45f), shape)
+                if (folderDropTarget != null) {
+                    Modifier.dragAndDropTarget(
+                        shouldStartDragAndDrop = SystemDragAndDrop::acceptsDragEvent,
+                        target = folderDropTarget,
+                    )
                 } else {
                     Modifier
                 },
             )
+            .clip(shape)
+            .background(bg)
+            .then(
+                when {
+                    isDropHovered -> Modifier.border(1.5.dp, colors.accent, shape)
+                    selected -> Modifier.border(FluentTokens.StrokeWidth, colors.accent.copy(alpha = 0.45f), shape)
+                    else -> Modifier
+                },
+            )
             .hoverable(interaction)
-            .pointerInput(entry.path) {
-                awaitPointerEventScope {
+            .pointerInput(entry.path, selected, mouseDragSlopPx) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (currentEvent.buttons.isSecondaryPressed) {
+                        val global = tileOriginInRoot + down.position - viewportOriginInRoot
+                        onRightClick(IntOffset(global.x.roundToInt(), global.y.roundToInt()))
+                        return@awaitEachGesture
+                    }
+                    if (down.type != PointerType.Mouse && down.type != PointerType.Stylus) {
+                        return@awaitEachGesture
+                    }
+                    val start = down.position
                     while (true) {
                         val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                            val localPos = event.changes.firstOrNull()?.position ?: Offset.Zero
-                            val global = tileOriginInRoot + localPos - viewportOriginInRoot
-                            onRightClick(IntOffset(global.x.roundToInt(), global.y.roundToInt()))
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val dx = change.position.x - start.x
+                        val dy = change.position.y - start.y
+                        if (dx * dx + dy * dy >= mouseDragSlopPx * mouseDragSlopPx) {
+                            change.consume()
+                            onStartDrag()
+                            break
                         }
                     }
                 }
@@ -946,8 +1101,11 @@ private fun FileGridTile(
                 indication = null,
                 onClick = onClick,
                 onLongClick = {
-                    val rel = tileOriginInRoot - viewportOriginInRoot
-                    onLongClick(IntOffset(rel.x.roundToInt() + 40, rel.y.roundToInt() + 40))
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (!onStartDrag()) {
+                        val rel = tileOriginInRoot - viewportOriginInRoot
+                        onLongClickFallback(IntOffset(rel.x.roundToInt() + 40, rel.y.roundToInt() + 40))
+                    }
                 },
             )
             .padding(10.dp),
@@ -958,6 +1116,18 @@ private fun FileGridTile(
                     checked = selected,
                     onToggle = onToggleCheckbox,
                     contentDescription = "勾选 ${entry.name}",
+                )
+            }
+            Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                FluentIconButton(
+                    icon = FluentIcon.MoreVertical,
+                    contentDescription = "菜单 ${entry.name}",
+                    onClick = {
+                        val rel = tileOriginInRoot - viewportOriginInRoot
+                        onRightClick(IntOffset(rel.x.roundToInt() + 24, rel.y.roundToInt() + 36))
+                    },
+                    iconSize = 13.dp,
+                    buttonSize = 22.dp,
                 )
             }
         }

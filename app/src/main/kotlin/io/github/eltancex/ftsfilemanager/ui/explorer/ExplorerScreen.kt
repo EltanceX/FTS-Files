@@ -1,16 +1,16 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
+import android.app.Activity
 import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
-import android.view.View
+import android.content.ContextWrapper
+import android.view.DragEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -40,8 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
-import androidx.compose.ui.draganddrop.DragAndDropTransferData
-import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -58,11 +56,15 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
+import io.github.eltancex.ftsfilemanager.dnd.ExternalDropImporter
+import io.github.eltancex.ftsfilemanager.dnd.ParsedDropPayload
+import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.jobs.DefaultPosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.JobManagerUiState
@@ -104,13 +106,22 @@ import io.github.eltancex.ftsfilemanager.ui.jobs.FluentJobProgressCard
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FolderSizeEngine
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
+import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-private const val FTS_DND_MIME = "application/x-fts-file-paths"
+private fun Context.findHostActivity(): Activity? {
+    var cur: Context? = this
+    while (cur is ContextWrapper) {
+        if (cur is Activity) return cur
+        cur = cur.baseContext
+    }
+    return cur as? Activity
+}
 
 private data class ContextMenuRequest(
     val pane: PaneId,
@@ -143,6 +154,8 @@ fun ExplorerScreen(
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
     val context = LocalContext.current
+    val hostView = LocalView.current
+    val hostActivity = remember(context) { context.findHostActivity() }
     val uiScope = rememberCoroutineScope()
     val filterFocusRequester = remember { FocusRequester() }
     val searchEngine = remember(controller.repository, privilegedManager) {
@@ -204,6 +217,141 @@ fun ExplorerScreen(
     fun resetQuickAccess() {
         onUpdateSettings { it.copy(pinnedQuickAccess = null) }
         controller.showInfo("已恢复默认快速访问")
+    }
+
+    fun startEntryDrag(entry: FsEntry, tab: TabState): Boolean {
+        val targets = if (entry.path in tab.selectedPaths) {
+            tab.selectedEntries.ifEmpty { listOf(entry) }
+        } else {
+            listOf(entry)
+        }
+        return SystemDragAndDrop.startSystemFileDrag(
+            view = hostView,
+            context = context,
+            entries = targets,
+            sourceBackend = tab.backend,
+            isRealFileSystem = controller.repository.isRealFileSystem,
+            darkTheme = isDarkTheme,
+        )
+    }
+
+    fun startSelectedDrag(tab: TabState): Boolean {
+        val targets = tab.selectedEntries
+        if (targets.isEmpty()) return false
+        return SystemDragAndDrop.startSystemFileDrag(
+            view = hostView,
+            context = context,
+            entries = targets,
+            sourceBackend = tab.backend,
+            isRealFileSystem = controller.repository.isRealFileSystem,
+            darkTheme = isDarkTheme,
+        )
+    }
+
+    fun handleSystemDrop(
+        dragEvent: DragEvent,
+        targetDirPath: String,
+        targetBackend: AccessBackend,
+        targetLabel: String? = null,
+    ): Boolean {
+        val parsed = SystemDragAndDrop.parseDropEvent(dragEvent) ?: return false
+        val displayTarget = targetLabel ?: PathFormat.fileName(targetDirPath).ifBlank { targetDirPath }
+        return when (parsed) {
+            is ParsedDropPayload.InternalPaths -> {
+                controller.dropPathsIntoDirectory(
+                    sourcePaths = parsed.paths,
+                    sourceBackend = parsed.sourceBackend,
+                    targetDirPath = targetDirPath,
+                    targetBackend = targetBackend,
+                    targetLabel = displayTarget,
+                )
+                true
+            }
+            is ParsedDropPayload.ExternalUris -> {
+                if (!controller.repository.isRealFileSystem || !controller.repository.supportsWriteMutations) {
+                    controller.showInfo("当前后端不支持外部文件拖入")
+                    return false
+                }
+                if (controller.repository.isReadOnlyPath(targetDirPath, targetBackend)) {
+                    controller.showInfo("目标目录为只读挂载: $targetDirPath")
+                    return false
+                }
+                // MUST acquire DragAndDropPermissions synchronously inside onDrop() before returning!
+                val permissions = ExternalDropImporter.acquirePermissionsSync(hostActivity, dragEvent)
+                controller.showInfo("正在导入 ${parsed.uris.size} 个外部项目到 $displayTarget…")
+                uiScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        ExternalDropImporter.importExternalUris(
+                            context = context,
+                            permissions = permissions,
+                            uris = parsed.uris,
+                            targetDirPath = targetDirPath,
+                            ops = resolveOps(targetBackend),
+                        )
+                    }
+                    controller.refreshAllSilent()
+                    val msg = when {
+                        result.importedPaths.isNotEmpty() && result.failedCount == 0 ->
+                            "已从外部拖放导入 ${result.importedPaths.size} 个文件到 $displayTarget"
+                        result.importedPaths.isNotEmpty() ->
+                            "已导入 ${result.importedPaths.size} 个文件，${result.failedCount} 个失败 (${result.firstError.orEmpty()})"
+                        else ->
+                            "外部拖放导入失败: ${result.firstError ?: "无法读取来源 URI"}"
+                    }
+                    controller.showInfo(msg)
+                }
+                true
+            }
+            is ParsedDropPayload.ExternalPlainText -> {
+                if (!controller.repository.isRealFileSystem || !controller.repository.supportsWriteMutations) {
+                    return false
+                }
+                if (controller.repository.isReadOnlyPath(targetDirPath, targetBackend)) {
+                    controller.showInfo("目标目录为只读挂载: $targetDirPath")
+                    return false
+                }
+                uiScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        ExternalDropImporter.importPlainText(
+                            text = parsed.text,
+                            targetDirPath = targetDirPath,
+                            ops = resolveOps(targetBackend),
+                        )
+                    }
+                    controller.refreshAllSilent()
+                    res.fold(
+                        onSuccess = { path -> controller.showInfo("已保存拖放文本: ${PathFormat.fileName(path)}") },
+                        onFailure = { err -> controller.showInfo("保存拖放文本失败: ${err.message}") },
+                    )
+                }
+                true
+            }
+        }
+    }
+
+    fun handleDropPinToQuickAccess(dragEvent: DragEvent): Boolean {
+        val parsed = SystemDragAndDrop.parseDropEvent(dragEvent) as? ParsedDropPayload.InternalPaths ?: return false
+        val dirPaths = parsed.paths.filter { p -> controller.repository.isDirectory(p, parsed.sourceBackend) }
+        if (dirPaths.isEmpty()) {
+            controller.showInfo("仅支持将文件夹拖拽到“快速访问”进行固定")
+            return false
+        }
+        var currentPins = settings.pinnedQuickAccess
+        var pinnedCount = 0
+        dirPaths.forEach { dirPath ->
+            if (!QuickAccessManager.isPinned(dirPath, parsed.sourceBackend, baseNavSections, currentPins)) {
+                val label = PathFormat.fileName(dirPath).ifBlank { dirPath }
+                currentPins = QuickAccessManager.pinFolder(dirPath, label, parsed.sourceBackend, baseNavSections, currentPins)
+                pinnedCount++
+            }
+        }
+        if (pinnedCount > 0) {
+            onUpdateSettings { it.copy(pinnedQuickAccess = currentPins) }
+            controller.showInfo("已固定 $pinnedCount 个文件夹到快速访问")
+        } else {
+            controller.showInfo("所拖文件夹已在快速访问中")
+        }
+        return true
     }
 
     var contextMenu by remember { mutableStateOf<ContextMenuRequest?>(null) }
@@ -414,6 +562,10 @@ fun ExplorerScreen(
                 onToggleTheme = onToggleTheme,
                 onShowShortcuts = controller::openShortcutsDialog,
                 onOpenSettings = controller::openSettingsDialog,
+                onDropOnTab = { tabId, dragEvent ->
+                    val targetTab = uiState.primaryTabs.firstOrNull { it.id == tabId } ?: return@FluentTabStrip false
+                    handleSystemDrop(dragEvent, targetTab.path, targetTab.backend, targetTab.title)
+                },
             )
 
             // 2. Navigation + Breadcrumb Address Bar + Filter Box
@@ -434,6 +586,9 @@ fun ExplorerScreen(
                 filterQuery = focusedTab.filterQuery,
                 onFilterQueryChange = { q -> controller.setFilterQuery(q) },
                 onOpenRecursiveSearch = controller::openRecursiveSearchDialog,
+                onDropOnSegment = { targetPath, dragEvent ->
+                    handleSystemDrop(dragEvent, targetPath, focusedTab.backend)
+                },
                 showSearchBox = isMedium,
                 filterFocusRequester = filterFocusRequester,
             )
@@ -509,6 +664,10 @@ fun ExplorerScreen(
                             onUnpinQuickAccess = { loc -> toggleQuickAccessPin(loc.path, loc.title, loc.backend) },
                             onMoveQuickAccess = ::moveQuickAccessItem,
                             onResetQuickAccess = ::resetQuickAccess,
+                            onDropOnLocation = { loc, dragEvent ->
+                                handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
+                            },
+                            onDropPinFolder = ::handleDropPinToQuickAccess,
                             modifier = Modifier.width(if (isExpanded) 216.dp else 188.dp),
                         )
                         FluentVerticalDivider()
@@ -545,7 +704,19 @@ fun ExplorerScreen(
                                     onResizeColumn = controller::resizeColumn,
                                     onRequestAllFilesPermission = onRequestAllFilesPermission,
                                     onConnectPrivileged = ::requestPrivilegedBackend,
-                                    onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.PRIMARY, copy) },
+                                    onStartEntryDrag = { entry -> startEntryDrag(entry, uiState.activePrimaryTab) },
+                                    onStartSelectedDrag = { startSelectedDrag(uiState.activePrimaryTab) },
+                                    onDropOnFolder = { folder, dragEvent ->
+                                        handleSystemDrop(dragEvent, folder.path, uiState.activePrimaryTab.backend, folder.name)
+                                    },
+                                    onDropOnPane = { dragEvent ->
+                                        handleSystemDrop(
+                                            dragEvent,
+                                            uiState.activePrimaryTab.path,
+                                            uiState.activePrimaryTab.backend,
+                                            uiState.activePrimaryTab.title,
+                                        )
+                                    },
                                     loadThumbnail = loadThumbnail,
                                     modifier = Modifier.weight(uiState.splitRatio),
                                 )
@@ -595,7 +766,19 @@ fun ExplorerScreen(
                                     onResizeColumn = controller::resizeColumn,
                                     onRequestAllFilesPermission = onRequestAllFilesPermission,
                                     onConnectPrivileged = ::requestPrivilegedBackend,
-                                    onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.SECONDARY, copy) },
+                                    onStartEntryDrag = { entry -> startEntryDrag(entry, uiState.secondaryTab) },
+                                    onStartSelectedDrag = { startSelectedDrag(uiState.secondaryTab) },
+                                    onDropOnFolder = { folder, dragEvent ->
+                                        handleSystemDrop(dragEvent, folder.path, uiState.secondaryTab.backend, folder.name)
+                                    },
+                                    onDropOnPane = { dragEvent ->
+                                        handleSystemDrop(
+                                            dragEvent,
+                                            uiState.secondaryTab.path,
+                                            uiState.secondaryTab.backend,
+                                            uiState.secondaryTab.title,
+                                        )
+                                    },
                                     loadThumbnail = loadThumbnail,
                                     modifier = Modifier.weight(1f - uiState.splitRatio),
                                 )
@@ -624,7 +807,19 @@ fun ExplorerScreen(
                                 onResizeColumn = controller::resizeColumn,
                                 onRequestAllFilesPermission = onRequestAllFilesPermission,
                                 onConnectPrivileged = ::requestPrivilegedBackend,
-                                onDropPaths = { paths, copy -> controller.dropPathsIntoPane(paths, PaneId.PRIMARY, copy) },
+                                onStartEntryDrag = { entry -> startEntryDrag(entry, uiState.activePrimaryTab) },
+                                onStartSelectedDrag = { startSelectedDrag(uiState.activePrimaryTab) },
+                                onDropOnFolder = { folder, dragEvent ->
+                                    handleSystemDrop(dragEvent, folder.path, uiState.activePrimaryTab.backend, folder.name)
+                                },
+                                onDropOnPane = { dragEvent ->
+                                    handleSystemDrop(
+                                        dragEvent,
+                                        uiState.activePrimaryTab.path,
+                                        uiState.activePrimaryTab.backend,
+                                        uiState.activePrimaryTab.title,
+                                    )
+                                },
                                 loadThumbnail = loadThumbnail,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -890,6 +1085,11 @@ fun ExplorerScreen(
                             onUnpinQuickAccess = { loc -> toggleQuickAccessPin(loc.path, loc.title, loc.backend) },
                             onMoveQuickAccess = ::moveQuickAccessItem,
                             onResetQuickAccess = ::resetQuickAccess,
+                            onDropOnLocation = { loc, dragEvent ->
+                                compactDrawerOpen = false
+                                handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
+                            },
+                            onDropPinFolder = ::handleDropPinToQuickAccess,
                             modifier = Modifier
                                 .width(248.dp)
                                 .clickable(enabled = false, onClick = {}),
@@ -1099,7 +1299,8 @@ fun ExplorerScreen(
                         "Alt+Enter" to "属性与权限 (chmod / chown / SELinux)",
                         "Ctrl+H / Space / F5 / F1 (Ctrl+/)" to "隐藏项 / 详情栏 / 刷新 / 快捷键说明",
                         "Ctrl+," to "打开设置",
-                        "鼠标拖拽空白处 / 双栏拖放" to "矩形框选 / 跨栏拖拽移动",
+                        "长按 / 鼠标拖拽条目" to "系统级拖放（文件夹 / 侧栏 / 面包屑 / 标签 / 跨应用）",
+                        "鼠标拖拽空白处" to "矩形框选多个文件",
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         shortcuts.forEach { (keys, desc) ->
@@ -1164,7 +1365,10 @@ private fun ExplorerPaneContainer(
     onResizeColumn: (String, Float) -> Unit,
     onRequestAllFilesPermission: () -> Unit,
     onConnectPrivileged: (AccessBackend) -> Unit,
-    onDropPaths: (List<String>, Boolean) -> Unit,
+    onStartEntryDrag: (FsEntry) -> Boolean,
+    onStartSelectedDrag: () -> Boolean,
+    onDropOnFolder: (FsEntry, DragEvent) -> Boolean,
+    onDropOnPane: (DragEvent) -> Boolean,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     modifier: Modifier = Modifier,
 ) {
@@ -1172,10 +1376,15 @@ private fun ExplorerPaneContainer(
     val typography = FluentThemeAccessor.typography
     var isDropTargetHovered by remember { mutableStateOf(false) }
 
-    val dndTarget = remember(tab.path) {
+    val dndTarget = remember(tab.path, tab.backend, onDropOnPane) {
         object : DragAndDropTarget {
             override fun onEntered(event: DragAndDropEvent) {
-                isDropTargetHovered = true
+                val internal = SystemDragAndDrop.peekInternalDragPayload(event)
+                // Don't obscure folder rows when dragging items that already live in this exact pane
+                val sameFolderDrag = internal != null &&
+                    internal.sourceBackend == tab.backend &&
+                    SystemDragAndDrop.filterValidDropSources(internal.paths, tab.path, copyMode = false).isEmpty()
+                isDropTargetHovered = !sameFolderDrag
             }
 
             override fun onExited(event: DragAndDropEvent) {
@@ -1188,13 +1397,7 @@ private fun ExplorerPaneContainer(
 
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 isDropTargetHovered = false
-                val clip = event.toAndroidDragEvent().clipData ?: return false
-                if (clip.itemCount <= 0) return false
-                val payload = clip.getItemAt(0)?.text?.toString() ?: return false
-                val paths = payload.lineSequence().map { it.trim() }.filter { it.startsWith("/") }.toList()
-                if (paths.isEmpty()) return false
-                onDropPaths(paths, false)
-                return true
+                return onDropOnPane(event.toAndroidDragEvent())
             }
         }
     }
@@ -1204,9 +1407,7 @@ private fun ExplorerPaneContainer(
             .fillMaxHeight()
             .testTag("pane_${paneId.name.lowercase()}")
             .dragAndDropTarget(
-                shouldStartDragAndDrop = { event ->
-                    event.mimeTypes().any { it == FTS_DND_MIME || it == ClipDescription.MIMETYPE_TEXT_PLAIN }
-                },
+                shouldStartDragAndDrop = SystemDragAndDrop::acceptsDragEvent,
                 target = dndTarget,
             ),
     ) {
@@ -1241,7 +1442,7 @@ private fun ExplorerPaneContainer(
                         modifier = Modifier.weight(1f),
                     )
                     if (tab.selectedPaths.isNotEmpty() && !tab.isReadOnlyMount) {
-                        val selectedList = tab.selectedPaths.toList()
+                        val selectedCount = tab.selectedPaths.size
                         Box(
                             modifier = Modifier
                                 .testTag("pane_drag_chip_${paneId.name.lowercase()}")
@@ -1252,23 +1453,11 @@ private fun ExplorerPaneContainer(
                                     colors.accent.copy(alpha = 0.45f),
                                     RoundedCornerShape(FluentTokens.CornerSmall),
                                 )
-                                .dragAndDropSource(
-                                    transferData = {
-                                        val desc = ClipDescription(
-                                            "FTS Files (${selectedList.size})",
-                                            arrayOf(FTS_DND_MIME, ClipDescription.MIMETYPE_TEXT_PLAIN),
-                                        )
-                                        val clip = ClipData(desc, ClipData.Item(selectedList.joinToString("\n")))
-                                        DragAndDropTransferData(
-                                            clipData = clip,
-                                            flags = View.DRAG_FLAG_GLOBAL,
-                                        )
-                                    },
-                                )
+                                .clickable { onStartSelectedDrag() }
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         ) {
                             BasicText(
-                                text = "长按拖放 ${selectedList.size} 项",
+                                text = "拖放 $selectedCount 项",
                                 style = typography.micro.copy(color = colors.accent),
                             )
                         }
@@ -1303,6 +1492,8 @@ private fun ExplorerPaneContainer(
                 onResizeColumn = onResizeColumn,
                 onRequestAllFilesPermission = onRequestAllFilesPermission,
                 onConnectPrivileged = onConnectPrivileged,
+                onStartEntryDrag = onStartEntryDrag,
+                onDropOnFolder = onDropOnFolder,
                 loadThumbnail = loadThumbnail,
                 modifier = Modifier.weight(1f),
             )
@@ -1312,20 +1503,20 @@ private fun ExplorerPaneContainer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(colors.accentSubtle)
-                    .border(2.dp, colors.accent, RoundedCornerShape(FluentTokens.CornerSmall)),
-                contentAlignment = Alignment.Center,
+                    .border(2.dp, colors.accent, RoundedCornerShape(FluentTokens.CornerSmall))
+                    .padding(bottom = 14.dp),
+                contentAlignment = Alignment.BottomCenter,
             ) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(FluentTokens.CornerLarge))
                         .background(colors.flyoutSurface)
                         .border(FluentTokens.StrokeWidth, colors.accent, RoundedCornerShape(FluentTokens.CornerLarge))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     BasicText(
-                        text = "松开以移动到 ${tab.path}",
-                        style = typography.bodyStrong.copy(color = colors.accent),
+                        text = "松开以拖放到 ${tab.title}",
+                        style = typography.captionStrong.copy(color = colors.accent),
                     )
                 }
             }
