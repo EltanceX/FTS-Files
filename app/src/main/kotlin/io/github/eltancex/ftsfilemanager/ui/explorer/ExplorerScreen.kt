@@ -73,12 +73,14 @@ import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.search.ActiveDirectoryWatcher
 import io.github.eltancex.ftsfilemanager.search.FileSearchEngine
+import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentArchiveBrowserDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentBatchRenameDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentChecksumDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentCreateArchiveDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentFileViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentSearchDialog
+import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
@@ -126,6 +128,11 @@ fun ExplorerScreen(
     onOpenNewWindow: (String) -> Unit = {},
     onOpenExternal: (FsEntry) -> Unit = {},
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
+    settings: AppSettings = AppSettings(),
+    hasSavedSession: Boolean = false,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit = {},
+    onClearSavedSession: () -> Unit = {},
+    onResetSettings: () -> Unit = {},
 ) {
     val uiState by controller.uiState.collectAsState()
     val jobState = jobManager?.uiState?.collectAsState()?.value ?: JobManagerUiState()
@@ -299,6 +306,10 @@ fun ExplorerScreen(
                         controller.toggleHidden()
                         true
                     }
+                    event.isCtrlPressed && event.key == Key.Comma -> {
+                        controller.openSettingsDialog()
+                        true
+                    }
                     event.isAltPressed && event.key == Key.DirectionLeft -> {
                         controller.goBack()
                         true
@@ -370,6 +381,7 @@ fun ExplorerScreen(
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = onToggleTheme,
                 onShowShortcuts = controller::openShortcutsDialog,
+                onOpenSettings = controller::openSettingsDialog,
             )
 
             // 2. Navigation + Breadcrumb Address Bar + Filter Box
@@ -1020,6 +1032,7 @@ fun ExplorerScreen(
                         "Ctrl+Shift+N / F2 / Ctrl+R / Del" to "新建 / 重命名 / 批量重命名 / 删除",
                         "Alt+Enter" to "属性与权限 (chmod / chown / SELinux)",
                         "Ctrl+H / Space / F5 / F1 (Ctrl+/)" to "隐藏项 / 详情栏 / 刷新 / 快捷键说明",
+                        "Ctrl+," to "打开设置",
                         "鼠标拖拽空白处 / 双栏拖放" to "矩形框选 / 跨栏拖拽移动",
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1040,6 +1053,22 @@ fun ExplorerScreen(
                         }
                     }
                 }
+            }
+            ExplorerDialogState.Settings -> {
+                FluentSettingsDialog(
+                    settings = settings,
+                    hasSavedSession = hasSavedSession,
+                    onUpdateSettings = onUpdateSettings,
+                    onClearSavedSession = {
+                        onClearSavedSession()
+                        controller.showInfo("已清除保存的历史标签页会话")
+                    },
+                    onResetDefaults = {
+                        onResetSettings()
+                        controller.showInfo("已恢复默认设置")
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
             }
             null -> Unit
         }

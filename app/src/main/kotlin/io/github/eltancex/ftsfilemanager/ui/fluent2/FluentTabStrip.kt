@@ -54,6 +54,7 @@ fun FluentTabStrip(
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
     onShowShortcuts: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -227,6 +228,12 @@ fun FluentTabStrip(
                 contentDescription = if (isDarkTheme) "切换浅色主题" else "切换深色主题",
                 onClick = onToggleTheme,
                 modifier = Modifier.testTag("toggle_theme"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.Settings,
+                contentDescription = "设置",
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("open_settings"),
             )
         }
     }

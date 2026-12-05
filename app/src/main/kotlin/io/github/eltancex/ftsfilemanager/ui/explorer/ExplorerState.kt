@@ -5,6 +5,8 @@ import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.FileJobSnapshot
 import io.github.eltancex.ftsfilemanager.jobs.FileJobStatus
 import io.github.eltancex.ftsfilemanager.search.CompiledQueryFilter
+import io.github.eltancex.ftsfilemanager.settings.ExplorerSessionSnapshot
+import io.github.eltancex.ftsfilemanager.settings.SavedTabSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardMode
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardState
@@ -122,6 +124,7 @@ sealed interface ExplorerDialogState {
     ) : ExplorerDialogState
 
     data object ShortcutsHelp : ExplorerDialogState
+    data object Settings : ExplorerDialogState
 }
 
 data class ExplorerUiState(
@@ -160,12 +163,13 @@ class ExplorerController(
     private val asyncScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     val jobManager: FileJobManager? = null,
+    initialSession: ExplorerSessionSnapshot? = null,
 ) {
     private var nextTabSeq = 1
     private val loadGeneration = HashMap<String, Long>()
     private val pendingSelectPath = HashMap<String, String>()
 
-    private val _uiState = MutableStateFlow(createInitialState())
+    private val _uiState = MutableStateFlow(createInitialState(initialSession))
     val uiState: StateFlow<ExplorerUiState> = _uiState.asStateFlow()
 
     val state: ExplorerUiState
@@ -198,7 +202,43 @@ class ExplorerController(
         _uiState.value = newState
     }
 
-    private fun createInitialState(): ExplorerUiState {
+    private fun createInitialState(initialSession: ExplorerSessionSnapshot?): ExplorerUiState {
+        if (initialSession != null && initialSession.primaryTabs.isNotEmpty()) {
+            val restoredPrimary = initialSession.primaryTabs.map { saved ->
+                val id = "tab-${nextTabSeq++}"
+                buildTab(
+                    id = id,
+                    path = saved.path,
+                    backend = saved.backend,
+                    sortField = saved.sortField,
+                    sortDirection = saved.sortDirection,
+                    showHidden = saved.showHidden,
+                    titleOverride = saved.title.takeIf { it.isNotBlank() },
+                )
+            }
+            val activeIdx = initialSession.activePrimaryIndex.coerceIn(0, restoredPrimary.lastIndex)
+            val secondary = initialSession.secondaryTab?.let { savedSec ->
+                buildTab(
+                    id = "pane-sec",
+                    path = savedSec.path,
+                    backend = savedSec.backend,
+                    sortField = savedSec.sortField,
+                    sortDirection = savedSec.sortDirection,
+                    showHidden = savedSec.showHidden,
+                    titleOverride = savedSec.title.takeIf { it.isNotBlank() },
+                )
+            } ?: run {
+                val secSpec = repository.initialSecondaryTab()
+                buildTab("pane-sec", secSpec.path, secSpec.backend, titleOverride = secSpec.title)
+            }
+            return ExplorerUiState(
+                primaryTabs = restoredPrimary,
+                activePrimaryTabId = restoredPrimary[activeIdx].id,
+                secondaryTab = secondary,
+                isSplitView = initialSession.isSplitView,
+                viewMode = initialSession.viewMode,
+            )
+        }
         val specs = repository.initialPrimaryTabs()
         val tabs = specs.map { spec ->
             val id = "tab-${nextTabSeq++}"
@@ -211,6 +251,40 @@ class ExplorerController(
             activePrimaryTabId = tabs.first().id,
             secondaryTab = secondary,
         )
+    }
+
+    fun exportSessionSnapshot(): ExplorerSessionSnapshot {
+        val current = state
+        val activeIndex = current.primaryTabs
+            .indexOfFirst { it.id == current.activePrimaryTabId }
+            .coerceAtLeast(0)
+        return ExplorerSessionSnapshot(
+            primaryTabs = current.primaryTabs.map { tab ->
+                SavedTabSnapshot(
+                    path = tab.path,
+                    title = tab.title,
+                    backend = tab.backend,
+                    showHidden = tab.showHidden,
+                    sortField = tab.sortField,
+                    sortDirection = tab.sortDirection,
+                )
+            },
+            activePrimaryIndex = activeIndex,
+            secondaryTab = SavedTabSnapshot(
+                path = current.secondaryTab.path,
+                title = current.secondaryTab.title,
+                backend = current.secondaryTab.backend,
+                showHidden = current.secondaryTab.showHidden,
+                sortField = current.secondaryTab.sortField,
+                sortDirection = current.secondaryTab.sortDirection,
+            ),
+            isSplitView = current.isSplitView,
+            viewMode = current.viewMode,
+        )
+    }
+
+    fun openSettingsDialog() {
+        setState(state.copy(activeDialog = ExplorerDialogState.Settings))
     }
 
     private fun buildTab(

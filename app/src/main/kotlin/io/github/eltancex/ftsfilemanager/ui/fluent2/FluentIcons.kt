@@ -57,6 +57,7 @@ enum class FluentIcon {
     FolderAdd,
     FileAdd,
     Menu,
+    Settings,
 }
 
 @Composable
@@ -521,6 +522,27 @@ fun FluentGlyph(
             FluentIcon.Menu -> {
                 for (y in listOf(0.28f, 0.5f, 0.72f)) {
                     drawLine(tint, Offset(w * 0.18f, h * y), Offset(w * 0.82f, h * y), stroke.width, StrokeCap.Round)
+                }
+            }
+            FluentIcon.Settings -> {
+                val cx = w * 0.5f
+                val cy = h * 0.5f
+                val outerR = w * 0.36f
+                val toothOuter = w * 0.43f
+                val toothInner = w * 0.31f
+                drawCircle(tint, radius = w * 0.145f, center = Offset(cx, cy), style = stroke)
+                drawCircle(tint, radius = outerR * 0.88f, center = Offset(cx, cy), style = stroke)
+                for (i in 0 until 8) {
+                    val rad = Math.toRadians(i * 45.0)
+                    val dx = kotlin.math.cos(rad).toFloat()
+                    val dy = kotlin.math.sin(rad).toFloat()
+                    drawLine(
+                        color = tint,
+                        start = Offset(cx + dx * toothInner, cy + dy * toothInner),
+                        end = Offset(cx + dx * toothOuter, cy + dy * toothOuter),
+                        strokeWidth = stroke.width * 1.15f,
+                        cap = StrokeCap.Round,
+                    )
                 }
             }
         }

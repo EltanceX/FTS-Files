@@ -12,10 +12,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import io.github.eltancex.ftsfilemanager.jobs.FileJobForegroundService
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
@@ -25,11 +29,18 @@ import io.github.eltancex.ftsfilemanager.open.ExternalOpener
 import io.github.eltancex.ftsfilemanager.preview.MediaPreviewLoader
 import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
+import io.github.eltancex.ftsfilemanager.settings.AppSettings
+import io.github.eltancex.ftsfilemanager.settings.AppSettingsRepository
+import io.github.eltancex.ftsfilemanager.settings.StartupTabPolicy
+import io.github.eltancex.ftsfilemanager.settings.ThemePreference
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerController
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerScreen
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTheme
 import io.github.eltancex.ftsfilemanager.vfs.MockVfsRepository
 import io.github.eltancex.ftsfilemanager.vfs.OrdinaryPosixVfsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -41,6 +52,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewLoader: MediaPreviewLoader
     private var sharedJobManager: FileJobManager? = null
     private var privilegedManager: PrivilegedBackendManager? = null
+    private var settingsRepository: AppSettingsRepository? = null
+    private var sessionExplicitlyCleared = false
     private var capabilitiesState by mutableStateOf<CapabilitySnapshot?>(null)
     private var lastAllFilesGranted: Boolean? = null
 
@@ -53,6 +66,8 @@ class MainActivity : ComponentActivity() {
         capabilitiesState = initialCaps
         lastAllFilesGranted = initialCaps.allFilesAccessGranted
 
+        val settingsRepo = if (useMock) null else AppSettingsRepository.getShared(applicationContext)
+        settingsRepository = settingsRepo
         val privMgr = if (useMock) null else PrivilegedBackendManager.getShared(applicationContext)
         privilegedManager = privMgr
 
@@ -73,12 +88,23 @@ class MainActivity : ComponentActivity() {
             )
         }
         sharedJobManager = jobs
+        val initialPath = intent?.getStringExtra(EXTRA_INITIAL_PATH)
+        val restoredSession = if (
+            !useMock &&
+            initialPath.isNullOrBlank() &&
+            settingsRepo != null &&
+            settingsRepo.current.startupTabPolicy == StartupTabPolicy.RESTORE_HISTORY
+        ) {
+            settingsRepo.loadSession()
+        } else {
+            null
+        }
         controller = ExplorerController(
             repository = repository,
             asyncScope = if (useMock) null else lifecycleScope,
             jobManager = jobs,
+            initialSession = restoredSession,
         )
-        val initialPath = intent?.getStringExtra(EXTRA_INITIAL_PATH)
         if (!initialPath.isNullOrBlank()) {
             controller.navigateTo(initialPath)
         }
@@ -86,23 +112,76 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val systemDark = isSystemInDarkTheme()
-            var isDarkTheme by remember(systemDark) { mutableStateOf(systemDark) }
+            var mockSettings by remember { mutableStateOf(AppSettings()) }
+            val currentSettings = if (settingsRepo != null) {
+                settingsRepo.settings.collectAsState().value
+            } else {
+                mockSettings
+            }
+            val hasSavedSession = if (settingsRepo != null) {
+                settingsRepo.sessionExists.collectAsState().value
+            } else {
+                false
+            }
+            val uiState by controller.uiState.collectAsState()
+            val liveSessionSnapshot = remember(
+                uiState.primaryTabs,
+                uiState.activePrimaryTabId,
+                uiState.secondaryTab,
+                uiState.isSplitView,
+                uiState.viewMode,
+            ) {
+                controller.exportSessionSnapshot()
+            }
+            LaunchedEffect(liveSessionSnapshot, currentSettings.startupTabPolicy) {
+                if (settingsRepo != null && currentSettings.startupTabPolicy == StartupTabPolicy.RESTORE_HISTORY) {
+                    sessionExplicitlyCleared = false
+                    delay(250L)
+                    withContext(Dispatchers.IO) {
+                        settingsRepo.saveSession(liveSessionSnapshot)
+                    }
+                }
+            }
+            val isDarkTheme = when (currentSettings.themePreference) {
+                ThemePreference.SYSTEM -> systemDark
+                ThemePreference.LIGHT -> false
+                ThemePreference.DARK -> true
+            }
             val currentCaps = capabilitiesState ?: initialCaps
 
-            LaunchedEffect(isDarkTheme) {
+            fun updateSettings(transform: (AppSettings) -> AppSettings) {
+                if (settingsRepo != null) {
+                    settingsRepo.update(transform)
+                } else {
+                    mockSettings = transform(mockSettings)
+                }
+            }
+
+            LaunchedEffect(isDarkTheme, currentSettings.immersiveStatusBar) {
                 val barStyle = if (isDarkTheme) {
                     SystemBarStyle.dark(Color.TRANSPARENT)
                 } else {
                     SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                 }
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                insetsController.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (currentSettings.immersiveStatusBar) {
+                    insetsController.hide(WindowInsetsCompat.Type.statusBars())
+                } else {
+                    insetsController.show(WindowInsetsCompat.Type.statusBars())
+                }
             }
 
             FluentTheme(darkTheme = isDarkTheme) {
                 ExplorerScreen(
                     capabilities = currentCaps,
                     isDarkTheme = isDarkTheme,
-                    onToggleTheme = { isDarkTheme = !isDarkTheme },
+                    onToggleTheme = {
+                        val nextPref = if (isDarkTheme) ThemePreference.LIGHT else ThemePreference.DARK
+                        updateSettings { it.copy(themePreference = nextPref) }
+                    },
                     controller = controller,
                     jobManager = sharedJobManager,
                     privilegedManager = privilegedManager,
@@ -114,6 +193,20 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     loadThumbnail = if (useMock) null else previewLoader::loadThumbnail,
+                    settings = currentSettings,
+                    hasSavedSession = hasSavedSession,
+                    onUpdateSettings = ::updateSettings,
+                    onClearSavedSession = {
+                        sessionExplicitlyCleared = true
+                        settingsRepo?.clearSession()
+                    },
+                    onResetSettings = {
+                        if (settingsRepo != null) {
+                            settingsRepo.resetDefaults()
+                        } else {
+                            mockSettings = AppSettings()
+                        }
+                    },
                 )
             }
         }
@@ -129,6 +222,24 @@ class MainActivity : ComponentActivity() {
             if (::controller.isInitialized) {
                 controller.refreshAllSilent()
             }
+        }
+    }
+
+    override fun onPause() {
+        persistSessionIfEnabled()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        persistSessionIfEnabled()
+        super.onStop()
+    }
+
+    private fun persistSessionIfEnabled() {
+        val repo = settingsRepository ?: return
+        if (sessionExplicitlyCleared || !::controller.isInitialized) return
+        if (repo.current.startupTabPolicy == StartupTabPolicy.RESTORE_HISTORY) {
+            repo.saveSession(controller.exportSessionSnapshot())
         }
     }
 

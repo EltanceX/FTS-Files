@@ -8,6 +8,11 @@
 - [首版实现步骤与验收标准](v1-implementation-steps.md)：从 Phase 0 基线到 Phase 6 开发者增强的分阶段交付计划、本机工具链及调试平板基线。
 - [开源项目与本地参考基线](open-source-references.md)：Android VFS/Root/Shizuku、Win11 Fluent 2 交互标杆、Compose Fluent 组件库以及 `disksize-android` / `rtpath` 可复用资产对照。
 
+## v1.1 演进规划
+
+- [v1.1 详细实现方案与分步路线图](v1.1-plan.md)：配置与设置页、沉浸式状态栏与会话标签页持久化、快速访问固定、C++20 文件夹大小递归统计、系统级拖拽（Issue #1）、内置文本编辑器与内置图片查看器。
+- [v1.1 Step 1：设置中心、沉浸式状态栏与历史标签页持久化](v1.1-step1-settings-session.md)：零依赖 JSON 持久化、`FluentSwitch` 与设置弹窗、沉浸式状态栏、防抖实时保存/冷启动恢复与重置验证。
+
 ## 阶段验证记录
 
 - [Phase 1：Fluent 2 设计系统与平板双模交互](phase1-fluent2-ui.md)：控件体系、键鼠/触控双模交互、双栏与平板实机验证记录。

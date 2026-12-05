@@ -1,5 +1,6 @@
 package io.github.eltancex.ftsfilemanager.ui.fluent2
 
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,11 +19,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -41,6 +44,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -275,6 +280,80 @@ fun FluentCheckbox(
         if (checked) {
             FluentGlyph(icon = FluentIcon.Check, tint = colors.onAccent, size = 12.dp)
         }
+    }
+}
+
+@Composable
+fun FluentSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentDescription: String = "切换开关",
+) {
+    val colors = FluentThemeAccessor.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val trackShape = RoundedCornerShape(10.dp)
+    val trackBg = when {
+        !enabled -> colors.subtleHover.copy(alpha = 0.08f)
+        checked -> when {
+            pressed -> colors.accentPressed
+            hovered -> colors.accentHover
+            else -> colors.accent
+        }
+        else -> when {
+            pressed -> colors.subtlePressed
+            hovered -> colors.subtleHover
+            else -> colors.layerContent
+        }
+    }
+    val trackBorder = when {
+        !enabled -> colors.strokeDivider
+        checked -> trackBg
+        else -> colors.textSecondary.copy(alpha = 0.72f)
+    }
+    val thumbColor = when {
+        !enabled -> colors.textDisabled
+        checked -> colors.onAccent
+        else -> colors.textSecondary
+    }
+    val thumbOffsetX by animateDpAsState(
+        targetValue = if (checked) 20.dp else 0.dp,
+        label = "fluent_switch_thumb",
+    )
+
+    Box(
+        modifier = modifier
+            .width(40.dp)
+            .height(20.dp)
+            .semantics {
+                this.contentDescription = contentDescription
+                this.toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
+            }
+            .clip(trackShape)
+            .background(trackBg)
+            .border(FluentTokens.StrokeWidth, trackBorder, trackShape)
+            .hoverable(interactionSource, enabled = enabled)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Switch,
+                onClick = { onCheckedChange(!checked) },
+            )
+            .padding(horizontal = 3.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffsetX)
+                .size(if (pressed) 14.dp else 12.dp)
+                .clip(CircleShape)
+                .background(thumbColor),
+        )
     }
 }
 
