@@ -37,5 +37,7 @@ interface IPrivilegedFsService {
         in ParcelFileDescriptor writePipe
     ) = 19;
     void cancelNativeSearch(long searchId) = 20;
+    void measureDirectoryToPipe(String path, long measureId, in ParcelFileDescriptor writePipe) = 21;
+    void cancelMeasureDirectory(long measureId) = 22;
     void destroy() = 16777114;
 }

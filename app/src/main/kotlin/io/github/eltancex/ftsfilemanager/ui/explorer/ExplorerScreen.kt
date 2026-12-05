@@ -74,6 +74,7 @@ import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.search.ActiveDirectoryWatcher
 import io.github.eltancex.ftsfilemanager.search.FileSearchEngine
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
+import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentArchiveBrowserDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentBatchRenameDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentChecksumDialog
@@ -101,6 +102,7 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentVerticalDivider
 import io.github.eltancex.ftsfilemanager.ui.jobs.FluentConflictDialog
 import io.github.eltancex.ftsfilemanager.ui.jobs.FluentJobProgressCard
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
+import io.github.eltancex.ftsfilemanager.vfs.FolderSizeEngine
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
@@ -146,6 +148,9 @@ fun ExplorerScreen(
     val searchEngine = remember(controller.repository, privilegedManager) {
         FileSearchEngine(controller.repository, privilegedManager)
     }
+    val folderSizeEngine = remember(controller.repository, privilegedManager) {
+        FolderSizeEngine(controller.repository, privilegedManager)
+    }
     val opsProvider = remember(privilegedManager) {
         privilegedManager?.let { BackendAwareOpsProvider(it) }
     }
@@ -170,8 +175,35 @@ fun ExplorerScreen(
         }
     }
 
-    val navSections = remember(controller, privilegedState.root.phase, privilegedState.root.mounts.size) {
+    val baseNavSections = remember(controller, privilegedState.root.phase, privilegedState.root.mounts.size) {
         controller.repository.navigationSections()
+    }
+    val navSections = remember(baseNavSections, settings.pinnedQuickAccess) {
+        QuickAccessManager.applyQuickAccess(baseNavSections, settings.pinnedQuickAccess)
+    }
+    fun isQuickPinned(path: String, backend: AccessBackend): Boolean =
+        QuickAccessManager.isPinned(path, backend, baseNavSections, settings.pinnedQuickAccess)
+
+    fun toggleQuickAccessPin(path: String, label: String, backend: AccessBackend) {
+        if (isQuickPinned(path, backend)) {
+            val updated = QuickAccessManager.unpinFolder(path, backend, baseNavSections, settings.pinnedQuickAccess)
+            onUpdateSettings { it.copy(pinnedQuickAccess = updated) }
+            controller.showInfo("已从快速访问取消固定: $label")
+        } else {
+            val updated = QuickAccessManager.pinFolder(path, label, backend, baseNavSections, settings.pinnedQuickAccess)
+            onUpdateSettings { it.copy(pinnedQuickAccess = updated) }
+            controller.showInfo("已固定到快速访问: $label")
+        }
+    }
+
+    fun moveQuickAccessItem(index: Int, delta: Int) {
+        val updated = QuickAccessManager.movePinned(index, delta, baseNavSections, settings.pinnedQuickAccess)
+        onUpdateSettings { it.copy(pinnedQuickAccess = updated) }
+    }
+
+    fun resetQuickAccess() {
+        onUpdateSettings { it.copy(pinnedQuickAccess = null) }
+        controller.showInfo("已恢复默认快速访问")
     }
 
     var contextMenu by remember { mutableStateOf<ContextMenuRequest?>(null) }
@@ -471,6 +503,12 @@ fun ExplorerScreen(
                             sections = navSections,
                             currentPath = focusedTab.path,
                             onSelectLocation = controller::navigateToLocation,
+                            isQuickAccessCustomized = settings.pinnedQuickAccess != null,
+                            onOpenLocationInNewTab = { loc -> controller.addTab(loc.path, loc.backend) },
+                            onPinQuickAccess = { loc -> toggleQuickAccessPin(loc.path, loc.title, loc.backend) },
+                            onUnpinQuickAccess = { loc -> toggleQuickAccessPin(loc.path, loc.title, loc.backend) },
+                            onMoveQuickAccess = ::moveQuickAccessItem,
+                            onResetQuickAccess = ::resetQuickAccess,
                             modifier = Modifier.width(if (isExpanded) 216.dp else 188.dp),
                         )
                         FluentVerticalDivider()
@@ -649,6 +687,21 @@ fun ExplorerScreen(
                                                 onClick = { controller.addTab(menuReq.entry.path, menuTab.backend) },
                                             ),
                                         )
+                                        val pinned = isQuickPinned(menuReq.entry.path, menuTab.backend)
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_toggle_pin",
+                                                label = if (pinned) "从快速访问取消固定" else "固定到快速访问",
+                                                icon = FluentIcon.Pin,
+                                                onClick = {
+                                                    toggleQuickAccessPin(
+                                                        menuReq.entry.path,
+                                                        menuReq.entry.name,
+                                                        menuTab.backend,
+                                                    )
+                                                },
+                                            ),
+                                        )
                                     }
                                     if (uiState.isSplitView) {
                                         add(FluentMenuEntry.divider("ctx_split_div"))
@@ -804,6 +857,9 @@ fun ExplorerScreen(
                             onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
                             onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
                             onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
+                            isPathPinned = ::isQuickPinned,
+                            onTogglePinPath = ::toggleQuickAccessPin,
+                            measureFolderSize = folderSizeEngine::measureDirectory,
                             loadEntryDetails = controller.repository::loadEntryDetails,
                             loadThumbnail = loadThumbnail,
                             modifier = Modifier.width(292.dp),
@@ -825,6 +881,15 @@ fun ExplorerScreen(
                                 compactDrawerOpen = false
                                 controller.navigateToLocation(loc)
                             },
+                            isQuickAccessCustomized = settings.pinnedQuickAccess != null,
+                            onOpenLocationInNewTab = { loc ->
+                                compactDrawerOpen = false
+                                controller.addTab(loc.path, loc.backend)
+                            },
+                            onPinQuickAccess = { loc -> toggleQuickAccessPin(loc.path, loc.title, loc.backend) },
+                            onUnpinQuickAccess = { loc -> toggleQuickAccessPin(loc.path, loc.title, loc.backend) },
+                            onMoveQuickAccess = ::moveQuickAccessItem,
+                            onResetQuickAccess = ::resetQuickAccess,
                             modifier = Modifier
                                 .width(248.dp)
                                 .clickable(enabled = false, onClick = {}),
@@ -894,6 +959,7 @@ fun ExplorerScreen(
                     backend = dialog.backend,
                     isReadOnlyMount = dialog.isReadOnlyMount,
                     loadDetails = controller.repository::loadEntryDetails,
+                    measureFolderSize = folderSizeEngine::measureDirectory,
                     onDismiss = controller::dismissDialog,
                     onApply = { mode, uid, gid, selinux ->
                         controller.confirmApplyAttributes(

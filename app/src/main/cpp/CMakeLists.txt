@@ -9,6 +9,7 @@ add_library(fts_native_core SHARED
     posix_fs.cpp
     search_engine.cpp
     dir_watcher.cpp
+    folder_stats.cpp
 )
 
 target_compile_options(fts_native_core PRIVATE

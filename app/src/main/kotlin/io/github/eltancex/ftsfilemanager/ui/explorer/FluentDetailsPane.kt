@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,10 +46,14 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.EntryPreviewDetails
+import io.github.eltancex.ftsfilemanager.vfs.FolderSizeSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import java.text.NumberFormat
+import java.util.Locale
 
 @Composable
 fun FluentDetailsPane(
@@ -64,6 +69,9 @@ fun FluentDetailsPane(
     onOpenViewer: (FsEntry) -> Unit = {},
     onOpenArchive: (FsEntry) -> Unit = {},
     onOpenChecksum: (FsEntry) -> Unit = {},
+    isPathPinned: (String, AccessBackend) -> Boolean = { _, _ -> false },
+    onTogglePinPath: ((path: String, label: String, backend: AccessBackend) -> Unit)? = null,
+    measureFolderSize: ((String, AccessBackend) -> Flow<FolderSizeSnapshot>)? = null,
     loadEntryDetails: suspend (FsEntry, AccessBackend) -> EntryPreviewDetails,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
@@ -99,12 +107,32 @@ fun FluentDetailsPane(
                         monospace = true,
                     )
                 }
-                FluentButton(
-                    label = "复制目录路径",
-                    leadingIcon = FluentIcon.Copy,
-                    variant = FluentButtonVariant.STANDARD,
-                    onClick = { onCopyPath(tab.path) },
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FluentButton(
+                        label = "复制目录路径",
+                        leadingIcon = FluentIcon.Copy,
+                        variant = FluentButtonVariant.STANDARD,
+                        onClick = { onCopyPath(tab.path) },
+                    )
+                    if (onTogglePinPath != null) {
+                        val pinned = isPathPinned(tab.path, tab.backend)
+                        FluentButton(
+                            label = if (pinned) "取消固定" else "固定到快速访问",
+                            leadingIcon = FluentIcon.Pin,
+                            variant = FluentButtonVariant.STANDARD,
+                            active = pinned,
+                            onClick = { onTogglePinPath(tab.path, tab.title, tab.backend) },
+                            modifier = Modifier.testTag("details_pin_current_dir"),
+                        )
+                    }
+                }
+                if (measureFolderSize != null) {
+                    DetailsFolderSizeSection(
+                        path = tab.path,
+                        backend = tab.backend,
+                        measureFolderSize = measureFolderSize,
+                    )
+                }
             }
             1 -> {
                 val entry = selected.first()
@@ -181,11 +209,41 @@ fun FluentDetailsPane(
                     }
                 }
                 if (supportsWriteMutations && !tab.isReadOnlyMount) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FluentButton(
+                            label = "重命名",
+                            leadingIcon = FluentIcon.Rename,
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = { onRenameEntry(entry) },
+                        )
+                        if (entry.isDirectory && onTogglePinPath != null) {
+                            val pinned = isPathPinned(entry.path, tab.backend)
+                            FluentButton(
+                                label = if (pinned) "取消固定" else "固定到快速访问",
+                                leadingIcon = FluentIcon.Pin,
+                                variant = FluentButtonVariant.STANDARD,
+                                active = pinned,
+                                onClick = { onTogglePinPath(entry.path, entry.name, tab.backend) },
+                                modifier = Modifier.testTag("details_pin_selected_dir"),
+                            )
+                        }
+                    }
+                } else if (entry.isDirectory && onTogglePinPath != null) {
+                    val pinned = isPathPinned(entry.path, tab.backend)
                     FluentButton(
-                        label = "重命名",
-                        leadingIcon = FluentIcon.Rename,
+                        label = if (pinned) "取消固定" else "固定到快速访问",
+                        leadingIcon = FluentIcon.Pin,
                         variant = FluentButtonVariant.STANDARD,
-                        onClick = { onRenameEntry(entry) },
+                        active = pinned,
+                        onClick = { onTogglePinPath(entry.path, entry.name, tab.backend) },
+                        modifier = Modifier.testTag("details_pin_selected_dir"),
+                    )
+                }
+                if (entry.isDirectory && measureFolderSize != null) {
+                    DetailsFolderSizeSection(
+                        path = entry.path,
+                        backend = tab.backend,
+                        measureFolderSize = measureFolderSize,
                     )
                 }
 
@@ -287,6 +345,103 @@ fun FluentDetailsPane(
             DetailMetaBlock("窗口尺寸", "${windowWidthDp}×${windowHeightDp} dp", monospace = true)
             DetailMetaBlock("全部文件访问", if (capabilities.allFilesAccessGranted) "已授权" else "未授权")
             DetailMetaBlock("C++ JNI 探针", capabilities.nativeProbeSummary, monospace = true)
+        }
+    }
+}
+
+@Composable
+private fun DetailsFolderSizeSection(
+    path: String,
+    backend: AccessBackend,
+    measureFolderSize: (String, AccessBackend) -> Flow<FolderSizeSnapshot>,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val shape = RoundedCornerShape(FluentTokens.CornerMedium)
+    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+
+    var running by remember(path, backend) { mutableStateOf(false) }
+    var runSeq by remember(path, backend) { mutableIntStateOf(0) }
+    var stats by remember(path, backend) { mutableStateOf<FolderSizeSnapshot?>(null) }
+
+    LaunchedEffect(path, backend, runSeq, running) {
+        if (!running) return@LaunchedEffect
+        measureFolderSize(path, backend).collect { snap ->
+            stats = snap
+            if (snap.isCompleted) {
+                running = false
+            }
+        }
+        running = false
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("details_folder_size_card")
+            .clip(shape)
+            .background(colors.layerCard)
+            .border(FluentTokens.StrokeWidth, colors.strokeDefault, shape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                text = "文件夹大小",
+                style = typography.captionStrong.copy(color = colors.textPrimary),
+            )
+            when {
+                running -> FluentButton(
+                    label = "取消",
+                    variant = FluentButtonVariant.STANDARD,
+                    onClick = {
+                        running = false
+                        stats = (stats ?: FolderSizeSnapshot()).copy(isCancelled = true, isCompleted = true)
+                    },
+                    modifier = Modifier.testTag("details_stats_cancel"),
+                )
+                else -> FluentButton(
+                    label = if (stats == null) "统计大小" else "重新统计",
+                    variant = FluentButtonVariant.STANDARD,
+                    onClick = {
+                        stats = null
+                        runSeq++
+                        running = true
+                    },
+                    modifier = Modifier.testTag("details_stats_start"),
+                )
+            }
+        }
+        val s = stats
+        when {
+            s?.errorMessage != null -> BasicText(
+                text = s.errorMessage,
+                style = typography.micro.copy(color = colors.dangerFg),
+            )
+            s != null -> {
+                val prefix = if (running) "计算中… " else if (s.isCancelled) "已取消 · " else ""
+                BasicText(
+                    text = "$prefix${PathFormat.formatBytes(s.logicalBytes)} (占用 ${PathFormat.formatBytes(s.allocatedBytes)})",
+                    style = typography.monoCaption.copy(color = colors.textPrimary),
+                )
+                BasicText(
+                    text = "${numFmt.format(s.fileCount)} 个文件 · ${numFmt.format(s.dirCount)} 个文件夹" +
+                        if (s.symlinkCount > 0L) " · ${numFmt.format(s.symlinkCount)} 个链接" else "",
+                    style = typography.micro.copy(color = colors.textSecondary),
+                )
+            }
+            running -> BasicText(
+                text = "正在扫描子目录…",
+                style = typography.micro.copy(color = colors.accent),
+            )
+            else -> BasicText(
+                text = "点击“统计大小”按需递归统计，不阻塞日常浏览",
+                style = typography.micro.copy(color = colors.textSecondary),
+            )
         }
     }
 }

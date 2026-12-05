@@ -22,14 +22,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.NavTreeLocation
 import io.github.eltancex.ftsfilemanager.vfs.NavTreeSection
@@ -40,6 +47,12 @@ fun FluentTreeView(
     currentPath: String,
     onSelectLocation: (NavTreeLocation) -> Unit,
     modifier: Modifier = Modifier,
+    isQuickAccessCustomized: Boolean = false,
+    onOpenLocationInNewTab: ((NavTreeLocation) -> Unit)? = null,
+    onPinQuickAccess: ((NavTreeLocation) -> Unit)? = null,
+    onUnpinQuickAccess: ((NavTreeLocation) -> Unit)? = null,
+    onMoveQuickAccess: ((index: Int, delta: Int) -> Unit)? = null,
+    onResetQuickAccess: (() -> Unit)? = null,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -48,6 +61,7 @@ fun FluentTreeView(
             sections.forEach { put(it.id, true) }
         }
     }
+    var menuTargetKey by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
@@ -89,13 +103,37 @@ fun FluentTreeView(
                     text = section.title,
                     style = typography.captionStrong.copy(color = colors.textSecondary),
                     maxLines = 1,
+                    modifier = Modifier.weight(1f),
                 )
+                if (section.id == QuickAccessManager.QUICK_SECTION_ID &&
+                    isQuickAccessCustomized &&
+                    onResetQuickAccess != null
+                ) {
+                    BasicText(
+                        text = "恢复默认",
+                        style = typography.micro.copy(color = colors.accent),
+                        modifier = Modifier
+                            .testTag("quick_access_reset")
+                            .clip(RoundedCornerShape(FluentTokens.CornerSmall))
+                            .clickable(onClick = onResetQuickAccess)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
             }
 
             if (expanded) {
-                section.items.forEach { loc ->
+                val isQuickSection = section.id == QuickAccessManager.QUICK_SECTION_ID
+                if (isQuickSection && section.items.isEmpty()) {
+                    BasicText(
+                        text = "暂无固定目录，右键或点击详情栏可固定",
+                        style = typography.micro.copy(color = colors.textSecondary),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                section.items.forEachIndexed { itemIdx, loc ->
                     val active = currentPath == loc.path
-                    val itemInteraction = remember(loc.id) { MutableInteractionSource() }
+                    val rowKey = "${section.id}:${loc.id}:$itemIdx"
+                    val itemInteraction = remember(rowKey) { MutableInteractionSource() }
                     val itemHovered by itemInteraction.collectIsHoveredAsState()
                     val rowBg = when {
                         active && itemHovered -> colors.subtleSelectedHover
@@ -103,56 +141,158 @@ fun FluentTreeView(
                         itemHovered -> colors.subtleHover
                         else -> Color.Transparent
                     }
+                    val hasQuickActions = isQuickSection &&
+                        (onUnpinQuickAccess != null || onMoveQuickAccess != null)
+                    val hasContextActions = hasQuickActions ||
+                        onOpenLocationInNewTab != null ||
+                        (!isQuickSection && onPinQuickAccess != null)
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("nav_tree_${loc.id}")
-                            .clip(RoundedCornerShape(FluentTokens.CornerMedium))
-                            .background(rowBg)
-                            .hoverable(itemInteraction)
-                            .clickable(
-                                interactionSource = itemInteraction,
-                                indication = null,
-                                onClick = { onSelectLocation(loc) },
-                            )
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Row(
                             modifier = Modifier
-                                .width(3.dp)
-                                .height(16.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(if (active) colors.accent else Color.Transparent),
-                        )
-                        val icon = when {
-                            loc.backend == AccessBackend.ROOT -> FluentIcon.Shield
-                            loc.backend == AccessBackend.SHIZUKU -> FluentIcon.Terminal
-                            loc.id == "internal" -> FluentIcon.Drive
-                            else -> FluentIcon.Pin
+                                .fillMaxWidth()
+                                .testTag("nav_tree_${loc.id}")
+                                .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                                .background(rowBg)
+                                .hoverable(itemInteraction)
+                                .pointerInput(rowKey, hasContextActions) {
+                                    if (!hasContextActions) return@pointerInput
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val ev = awaitPointerEvent()
+                                            if (ev.type == PointerEventType.Press && ev.buttons.isSecondaryPressed) {
+                                                menuTargetKey = rowKey
+                                            }
+                                        }
+                                    }
+                                }
+                                .clickable(
+                                    interactionSource = itemInteraction,
+                                    indication = null,
+                                    onClick = { onSelectLocation(loc) },
+                                )
+                                .padding(start = 6.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(if (active) colors.accent else Color.Transparent),
+                            )
+                            val icon = when {
+                                loc.backend == AccessBackend.ROOT -> FluentIcon.Shield
+                                loc.backend == AccessBackend.SHIZUKU -> FluentIcon.Terminal
+                                loc.id == "internal" -> FluentIcon.Drive
+                                else -> FluentIcon.Pin
+                            }
+                            val iconTint = when {
+                                loc.backend == AccessBackend.ROOT -> colors.rootBadgeFg
+                                loc.backend == AccessBackend.SHIZUKU -> colors.shizukuBadgeFg
+                                active -> colors.accent
+                                else -> colors.textSecondary
+                            }
+                            FluentGlyph(icon = icon, tint = iconTint, size = 15.dp)
+                            BasicText(
+                                text = loc.title,
+                                style = (if (active) typography.captionStrong else typography.caption)
+                                    .copy(color = if (active) colors.textPrimary else colors.textSecondary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (loc.isReadOnly) {
+                                FluentBadge(
+                                    text = "RO",
+                                    background = colors.readOnlyBadgeBg,
+                                    foreground = colors.readOnlyBadgeFg,
+                                )
+                            }
+                            if (hasQuickActions) {
+                                FluentIconButton(
+                                    icon = FluentIcon.MoreVertical,
+                                    contentDescription = "管理快速访问 ${loc.title}",
+                                    onClick = { menuTargetKey = rowKey },
+                                    iconSize = 13.dp,
+                                    buttonSize = 22.dp,
+                                    modifier = Modifier.testTag("quick_menu_${loc.id}"),
+                                )
+                            }
                         }
-                        val iconTint = when {
-                            loc.backend == AccessBackend.ROOT -> colors.rootBadgeFg
-                            loc.backend == AccessBackend.SHIZUKU -> colors.shizukuBadgeFg
-                            active -> colors.accent
-                            else -> colors.textSecondary
-                        }
-                        FluentGlyph(icon = icon, tint = iconTint, size = 15.dp)
-                        BasicText(
-                            text = loc.title,
-                            style = (if (active) typography.captionStrong else typography.caption)
-                                .copy(color = if (active) colors.textPrimary else colors.textSecondary),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (loc.isReadOnly) {
-                            FluentBadge(
-                                text = "RO",
-                                background = colors.readOnlyBadgeBg,
-                                foreground = colors.readOnlyBadgeFg,
+
+                        if (menuTargetKey == rowKey) {
+                            FluentMenuFlyout(
+                                expanded = true,
+                                onDismissRequest = { menuTargetKey = null },
+                                offset = IntOffset(28, 34),
+                                minWidth = 188.dp,
+                                entries = buildList {
+                                    if (onOpenLocationInNewTab != null) {
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "nav_new_tab",
+                                                label = "在新标签页中打开",
+                                                icon = FluentIcon.Add,
+                                                onClick = { onOpenLocationInNewTab(loc) },
+                                            ),
+                                        )
+                                    }
+                                    if (isQuickSection) {
+                                        if (onMoveQuickAccess != null) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "nav_move_up",
+                                                    label = "上移",
+                                                    icon = FluentIcon.ArrowUp,
+                                                    enabled = itemIdx > 0,
+                                                    onClick = { onMoveQuickAccess(itemIdx, -1) },
+                                                ),
+                                            )
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "nav_move_down",
+                                                    label = "下移",
+                                                    icon = FluentIcon.ChevronDown,
+                                                    enabled = itemIdx < section.items.lastIndex,
+                                                    onClick = { onMoveQuickAccess(itemIdx, +1) },
+                                                ),
+                                            )
+                                        }
+                                        if (onUnpinQuickAccess != null) {
+                                            add(FluentMenuEntry.divider("nav_div_unpin"))
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "nav_unpin",
+                                                    label = "取消固定",
+                                                    icon = FluentIcon.Dismiss,
+                                                    danger = true,
+                                                    onClick = { onUnpinQuickAccess(loc) },
+                                                ),
+                                            )
+                                        }
+                                        if (isQuickAccessCustomized && onResetQuickAccess != null) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "nav_reset_quick",
+                                                    label = "恢复默认快速访问",
+                                                    icon = FluentIcon.Refresh,
+                                                    onClick = onResetQuickAccess,
+                                                ),
+                                            )
+                                        }
+                                    } else if (onPinQuickAccess != null) {
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "nav_pin",
+                                                label = "固定到快速访问",
+                                                icon = FluentIcon.Pin,
+                                                onClick = { onPinQuickAccess(loc) },
+                                            ),
+                                        )
+                                    }
+                                },
                             )
                         }
                     }

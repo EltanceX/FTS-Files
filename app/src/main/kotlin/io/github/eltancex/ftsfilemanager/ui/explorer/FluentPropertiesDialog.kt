@@ -36,10 +36,15 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.EntryPreviewDetails
+import io.github.eltancex.ftsfilemanager.vfs.FolderSizeSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.FsEntryKind
+import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import java.text.NumberFormat
+import java.util.Locale
 
 @Composable
 fun FluentPropertiesDialog(
@@ -47,6 +52,7 @@ fun FluentPropertiesDialog(
     backend: AccessBackend,
     isReadOnlyMount: Boolean,
     loadDetails: suspend (FsEntry, AccessBackend) -> EntryPreviewDetails,
+    measureFolderSize: ((String, AccessBackend) -> Flow<FolderSizeSnapshot>)? = null,
     onDismiss: () -> Unit,
     onApply: (chmodMode: Int?, chownUid: Int?, chownGid: Int?, selinuxContext: String?) -> Unit,
 ) {
@@ -66,6 +72,25 @@ fun FluentPropertiesDialog(
 
     var initialSelinux by remember(entry.path) { mutableStateOf("") }
     var selinuxText by remember(entry.path) { mutableStateOf(entry.selinuxContext) }
+
+    var folderStats by remember(entry.path, backend) { mutableStateOf<FolderSizeSnapshot?>(null) }
+    var statsRunning by remember(entry.path, backend) {
+        mutableStateOf(entry.isDirectory && measureFolderSize != null)
+    }
+    var statsRunSeq by remember(entry.path, backend) { mutableIntStateOf(0) }
+
+    if (entry.isDirectory && measureFolderSize != null) {
+        LaunchedEffect(entry.path, backend, statsRunSeq, statsRunning) {
+            if (!statsRunning) return@LaunchedEffect
+            measureFolderSize(entry.path, backend).collect { snap ->
+                folderStats = snap
+                if (snap.isCompleted) {
+                    statsRunning = false
+                }
+            }
+            statsRunning = false
+        }
+    }
 
     LaunchedEffect(entry.path, backend) {
         val details = withContext(Dispatchers.IO) { loadDetails(entry, backend) }
@@ -135,6 +160,22 @@ fun FluentPropertiesDialog(
             text = "${entry.path}  (${backend.displayLabel})",
             style = typography.monoCaption.copy(color = colors.textSecondary),
         )
+
+        if (entry.isDirectory && measureFolderSize != null) {
+            FolderSizeStatsCard(
+                stats = folderStats,
+                running = statsRunning,
+                onCancel = {
+                    statsRunning = false
+                    folderStats = (folderStats ?: FolderSizeSnapshot()).copy(isCancelled = true, isCompleted = true)
+                },
+                onRestart = {
+                    folderStats = null
+                    statsRunSeq++
+                    statsRunning = true
+                },
+            )
+        }
 
         // 1. POSIX Mode Octal + 3x3 Matrix
         Row(
@@ -324,6 +365,124 @@ private fun PermissionMatrixRow(
             Spacer(modifier = Modifier.width(4.dp))
             BasicText(text = specialLabel, style = typography.micro.copy(color = colors.textSecondary))
         }
+    }
+}
+
+@Composable
+private fun FolderSizeStatsCard(
+    stats: FolderSizeSnapshot?,
+    running: Boolean,
+    onCancel: () -> Unit,
+    onRestart: () -> Unit,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val shape = RoundedCornerShape(FluentTokens.CornerMedium)
+    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("props_folder_stats_card")
+            .clip(shape)
+            .background(colors.layerCard)
+            .border(FluentTokens.StrokeWidth, colors.strokeDefault, shape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                BasicText(
+                    text = "文件夹大小统计",
+                    style = typography.captionStrong.copy(color = colors.textPrimary),
+                )
+                val statusText = when {
+                    running -> "正在递归扫描中…"
+                    stats?.errorMessage != null -> "统计受限"
+                    stats?.isCancelled == true -> "已取消（显示已扫描部分）"
+                    stats != null -> "统计完成 · 耗时 ${stats.elapsedMs} ms"
+                    else -> "准备中…"
+                }
+                BasicText(
+                    text = statusText,
+                    style = typography.micro.copy(color = if (running) colors.accent else colors.textSecondary),
+                )
+            }
+            if (running) {
+                FluentButton(
+                    label = "取消",
+                    variant = FluentButtonVariant.STANDARD,
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("props_stats_cancel"),
+                )
+            } else {
+                FluentButton(
+                    label = "重新统计",
+                    variant = FluentButtonVariant.STANDARD,
+                    onClick = onRestart,
+                    modifier = Modifier.testTag("props_stats_restart"),
+                )
+            }
+        }
+
+        val s = stats
+        if (s?.errorMessage != null) {
+            BasicText(
+                text = s.errorMessage,
+                style = typography.caption.copy(color = colors.dangerFg),
+            )
+        } else if (s != null) {
+            StatsKeyValueRow(
+                label = "大小",
+                value = "${PathFormat.formatBytes(s.logicalBytes)} (${numFmt.format(s.logicalBytes)} 字节)",
+            )
+            StatsKeyValueRow(
+                label = "占用空间",
+                value = "${PathFormat.formatBytes(s.allocatedBytes)} (${numFmt.format(s.allocatedBytes)} 字节)",
+            )
+            val symlinkPart = if (s.symlinkCount > 0L) "，${numFmt.format(s.symlinkCount)} 个符号链接" else ""
+            StatsKeyValueRow(
+                label = "包含",
+                value = "${numFmt.format(s.fileCount)} 个文件，${numFmt.format(s.dirCount)} 个文件夹$symlinkPart",
+            )
+            if (s.errorCount > 0L) {
+                BasicText(
+                    text = "已跳过 ${numFmt.format(s.errorCount)} 个无访问权限项目",
+                    style = typography.micro.copy(color = colors.textSecondary),
+                )
+            }
+        } else {
+            BasicText(
+                text = "正在扫描子目录与磁盘块…",
+                style = typography.caption.copy(color = colors.textSecondary),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatsKeyValueRow(label: String, value: String) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            text = label,
+            style = typography.caption.copy(color = colors.textSecondary),
+            modifier = Modifier.width(68.dp),
+        )
+        BasicText(
+            text = value,
+            style = typography.monoCaption.copy(color = colors.textPrimary),
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

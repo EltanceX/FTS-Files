@@ -31,9 +31,27 @@ data class NativeSearchResult(
     val cancelled: Boolean,
 )
 
+data class NativeFolderSizeFrame(
+    val errnoCode: Int,
+    val isDone: Boolean,
+    val isCancelled: Boolean,
+    val hasError: Boolean,
+    val logicalBytes: Long,
+    val allocatedBytes: Long,
+    val fileCount: Long,
+    val dirCount: Long,
+    val symlinkCount: Long,
+    val errorCount: Long,
+)
+
 object NativePosixFs {
     private const val FTS1_MAGIC = 0x31535446
     private const val FTS2_MAGIC = 0x32535446
+    internal const val FTS3_MAGIC = 0x33535446
+    internal const val FTS3_FRAME_BYTES = 64
+    private const val FTS3_FLAG_DONE = 1
+    private const val FTS3_FLAG_CANCELLED = 2
+    private const val FTS3_FLAG_ERROR = 4
     private val dateFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US).withZone(ZoneId.systemDefault())
 
@@ -76,6 +94,9 @@ object NativePosixFs {
     private external fun createDirWatcherNative(dirPath: String): Long
     private external fun pollDirWatcherNative(handleId: Long, timeoutMs: Int): Int
     private external fun closeDirWatcherNative(handleId: Long)
+    private external fun measureDirectoryToFdNative(path: String, measureId: Long, outFd: Int): Int
+    private external fun measureDirectorySyncNative(path: String, measureId: Long): LongArray?
+    private external fun cancelMeasureDirectoryNative(measureId: Long)
 
     val isNativeLoaded: Boolean get() = loaded
 
@@ -195,6 +216,62 @@ object NativePosixFs {
 
     fun closeDirWatcher(handleId: Long) {
         if (loaded && handleId > 0L) closeDirWatcherNative(handleId)
+    }
+
+    fun measureDirectoryToFd(path: String, measureId: Long, outFd: Int): Int =
+        if (loaded) measureDirectoryToFdNative(path, measureId, outFd) else -1
+
+    fun measureDirectorySync(path: String, measureId: Long = 0L): NativeFolderSizeFrame? {
+        if (!loaded) return null
+        val arr = measureDirectorySyncNative(path, measureId) ?: return null
+        if (arr.size < 8) return null
+        val flags = arr[1].toInt()
+        return NativeFolderSizeFrame(
+            errnoCode = arr[0].toInt(),
+            isDone = (flags and FTS3_FLAG_DONE) != 0,
+            isCancelled = (flags and FTS3_FLAG_CANCELLED) != 0,
+            hasError = (flags and FTS3_FLAG_ERROR) != 0,
+            logicalBytes = arr[2],
+            allocatedBytes = arr[3],
+            fileCount = arr[4],
+            dirCount = arr[5],
+            symlinkCount = arr[6],
+            errorCount = arr[7],
+        )
+    }
+
+    fun cancelMeasureDirectory(measureId: Long) {
+        if (loaded && measureId != 0L) {
+            cancelMeasureDirectoryNative(measureId)
+        }
+    }
+
+    internal fun decodeFts3Frame(bytes: ByteArray, offset: Int = 0): NativeFolderSizeFrame? {
+        if (bytes.size - offset < FTS3_FRAME_BYTES) return null
+        val buf = ByteBuffer.wrap(bytes, offset, FTS3_FRAME_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        val magic = buf.int
+        if (magic != FTS3_MAGIC) return null
+        val flags = buf.int
+        val errnoCode = buf.int
+        buf.int // reserved
+        val logicalBytes = buf.long
+        val allocatedBytes = buf.long
+        val fileCount = buf.long
+        val dirCount = buf.long
+        val symlinkCount = buf.long
+        val errorCount = buf.long
+        return NativeFolderSizeFrame(
+            errnoCode = errnoCode,
+            isDone = (flags and FTS3_FLAG_DONE) != 0,
+            isCancelled = (flags and FTS3_FLAG_CANCELLED) != 0,
+            hasError = (flags and FTS3_FLAG_ERROR) != 0,
+            logicalBytes = logicalBytes,
+            allocatedBytes = allocatedBytes,
+            fileCount = fileCount,
+            dirCount = dirCount,
+            symlinkCount = symlinkCount,
+            errorCount = errorCount,
+        )
     }
 
     internal fun decodeFts2SearchPacket(

@@ -208,6 +208,24 @@ open class PrivilegedFsBinder(
         NativePosixFs.cancelNativeSearch(searchId)
     }
 
+    override fun measureDirectoryToPipe(path: String, measureId: Long, writePipe: ParcelFileDescriptor) {
+        authorize()
+        pipeExecutor.execute {
+            try {
+                writePipe.use { pfd ->
+                    NativePosixFs.measureDirectoryToFd(path, measureId, pfd.fd)
+                }
+            } catch (_: Throwable) {
+                runCatching { writePipe.close() }
+            }
+        }
+    }
+
+    override fun cancelMeasureDirectory(measureId: Long) {
+        authorize()
+        NativePosixFs.cancelMeasureDirectory(measureId)
+    }
+
     override fun destroy() {
         authorize()
         pipeExecutor.shutdown()
