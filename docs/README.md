@@ -15,6 +15,7 @@
 - [v1.1 Step 2：快速访问固定/排序与 C++20 / Root / Shizuku 文件夹大小递归统计](v1.1-step2-quickaccess-folder-stats.md)：`FTS3` 64 字节管道流式递归统计、硬链接去重/符号链接环防护、Root/Shizuku AIDL 管道扩展、快速访问固定/排序与属性/详情栏集成验证。
 - [v1.1 Step 3：系统级拖拽升级（Issue #1）](v1.1-step3-system-drag-drop.md)：行/网格零冲突直接起拖、Win11 浮卡拖拽阴影、跨应用 `content://` 双向流转与文件夹/侧栏/面包屑/标签栏全界面投放实测。
 - [v1.1 Step 4：内置文本编辑器、内置图片查看器与默认打开方式联动](v1.1-step4-editor-image-viewer.md)：默认打开路由器、原地 FD 安全保存（保留 inode/权限/SELinux）与轻量语法着色编辑器、OOM 安全/EXIF 扶正内置图片查看器与平板实机验收。
+- [v1.1 Step 5：v1.1.0 全量验收与 R8 Release 发布报告](v1.1-release-acceptance.md)：`47` 项 JVM 单测 + `22` 项真机测试、`lintDebug`/`lintVitalRelease` 0 错误、R8 Release 实机冷启动 `218 ms` / 120Hz 滑动 `9 ms`（掉帧 `0.40%`）、APK 校验清单与 Issue #1 闭环。
 
 ## 阶段验证记录
 
