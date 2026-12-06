@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.text.LineBreaker
 import android.os.Build
@@ -18,10 +19,16 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.EditText
+import android.widget.OverScroller
 import io.github.eltancex.ftsfilemanager.editor.SyntaxSpan
 import java.util.Arrays
+import kotlin.math.abs
 
 /**
  * High-performance native EditText backed by Android's incremental DynamicLayout:
@@ -29,11 +36,20 @@ import java.util.Arrays
  * - BREAK_STRATEGY_SIMPLE + HYPHENATION_FREQUENCY_NONE for ultra-fast layout even on 24K+ char single-line XML/JSON.
  * - Sticky O(visible lines) line-number gutter drawn directly in onDraw(), aligned accurately with both
  *   wrapped and unwrapped lines, without creating extra views or scroll-sync lag.
+ * - Smooth OverScroller + VelocityTracker inertial vertical/horizontal fling scrolling + mouse-wheel support.
+ * - Always-visible Win11 Fluent 2 right-edge scrollbar with direct thumb-dragging for rapid navigation.
  * - Non-blocking span application for async syntax highlighting and search match highlights.
  */
 @SuppressLint("AppCompatCustomView")
 class FastCodeEditorView(context: Context) : EditText(context) {
     private val density = context.resources.displayMetrics.density
+    private val viewConfig = ViewConfiguration.get(context)
+    private val touchSlopPx = viewConfig.scaledTouchSlop.toFloat()
+    private val minFlingVelocity = viewConfig.scaledMinimumFlingVelocity
+    private val maxFlingVelocity = viewConfig.scaledMaximumFlingVelocity
+    private val overScroller = OverScroller(context)
+    private var velocityTracker: VelocityTracker? = null
+
     private val gutterBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val gutterDividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeWidth = (1f * density).coerceAtLeast(1f)
@@ -42,16 +58,35 @@ class FastCodeEditorView(context: Context) : EditText(context) {
         typeface = Typeface.MONOSPACE
         textAlign = Paint.Align.RIGHT
     }
+    private val scrollbarTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val scrollbarThumbPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val scrollbarThumbActivePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val trackRect = RectF()
+    private val thumbRect = RectF()
 
     private var showLineNumbers: Boolean = true
     private var gutterWidthPx: Int = 0
-    private var baseRightPaddingPx: Int = (12f * density).toInt()
-    private var baseVerticalPaddingPx: Int = (12f * density).toInt()
-    private var gutterTextGapPx: Int = (10f * density).toInt()
+    private val scrollbarReservePx: Int = (18f * density).toInt()
+    private val scrollbarTouchZonePx: Float = 30f * density
+    private val scrollbarMarginPx: Float = 4f * density
+    private val scrollbarIdleWidthPx: Float = 6f * density
+    private val scrollbarActiveWidthPx: Float = 9f * density
+    private val scrollbarMinThumbPx: Float = 44f * density
+    private val baseVerticalPaddingPx: Int = (12f * density).toInt()
+    private val gutterTextGapPx: Int = (10f * density).toInt()
 
     // Cached offsets of logical line starts (index 0 -> offset 0, index k -> char after k-th '\n')
     private var lineStarts: IntArray = intArrayOf(0)
     private var currentWordWrap: Boolean = true
+
+    // Touch / fling / scrollbar-drag state
+    private var downX: Float = 0f
+    private var downY: Float = 0f
+    private var lastTouchX: Float = 0f
+    private var lastTouchY: Float = 0f
+    private var isDraggingScrollbar: Boolean = false
+    private var isTouchScrolling: Boolean = false
+    private var scrollbarGrabOffsetRatio: Float = 0.5f
 
     private var suppressCallbacks: Boolean = false
     private val activeSyntaxSpans = ArrayList<Any>(256)
@@ -71,10 +106,10 @@ class FastCodeEditorView(context: Context) : EditText(context) {
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         isSingleLine = false
         setHorizontallyScrolling(false)
-        isVerticalScrollBarEnabled = true
-        isHorizontalScrollBarEnabled = true
-        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-        scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+        // We draw our own crisp, directly-draggable Fluent 2 vertical scrollbar on the right edge
+        isVerticalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_NEVER
         movementMethod = ArrowKeyMovementMethod.getInstance()
         includeFontPadding = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -109,11 +144,15 @@ class FastCodeEditorView(context: Context) : EditText(context) {
         gutterTextArgb: Int,
         gutterDividerArgb: Int,
         selectionHighlightArgb: Int,
+        accentArgb: Int,
+        isDarkTheme: Boolean,
     ) {
         val key = (textColorArgb.toLong() * 31L) xor
             (backgroundColorArgb.toLong() * 131L) xor
             (gutterBgArgb.toLong() * 257L) xor
-            (selectionHighlightArgb.toLong() * 521L)
+            (selectionHighlightArgb.toLong() * 521L) xor
+            (accentArgb.toLong() * 997L) xor
+            (if (isDarkTheme) 1L else 0L)
         if (key == lastAppliedThemeKey) return
         lastAppliedThemeKey = key
         setTextColor(textColorArgb)
@@ -122,6 +161,9 @@ class FastCodeEditorView(context: Context) : EditText(context) {
         gutterBgPaint.color = gutterBgArgb
         gutterTextPaint.color = gutterTextArgb
         gutterDividerPaint.color = gutterDividerArgb
+        scrollbarTrackPaint.color = if (isDarkTheme) 0x26FFFFFF else 0x18000000
+        scrollbarThumbPaint.color = if (isDarkTheme) 0x78FFFFFF else 0x62000000
+        scrollbarThumbActivePaint.color = accentArgb
         invalidate()
     }
 
@@ -146,8 +188,11 @@ class FastCodeEditorView(context: Context) : EditText(context) {
     fun setWordWrapEnabled(enabled: Boolean) {
         if (currentWordWrap == enabled) return
         currentWordWrap = enabled
+        overScroller.forceFinished(true)
         setHorizontallyScrolling(!enabled)
-        isHorizontalScrollBarEnabled = !enabled
+        if (enabled && scrollX != 0) {
+            scrollTo(0, scrollY)
+        }
         requestLayout()
         invalidate()
     }
@@ -159,6 +204,7 @@ class FastCodeEditorView(context: Context) : EditText(context) {
     }
 
     fun setDocumentTextProgrammatically(newText: String, selectionStart: Int = 0, selectionEnd: Int = selectionStart) {
+        overScroller.forceFinished(true)
         suppressCallbacks = true
         try {
             clearSyntaxSpansInternal(editableText)
@@ -195,6 +241,7 @@ class FastCodeEditorView(context: Context) : EditText(context) {
     fun currentLineCount(): Int = lineStarts.size
 
     fun selectAndScrollToRange(start: Int, end: Int) {
+        overScroller.forceFinished(true)
         val len = length()
         val s = start.coerceIn(0, len)
         val e = end.coerceIn(s, len)
@@ -203,11 +250,11 @@ class FastCodeEditorView(context: Context) : EditText(context) {
             val l = layout ?: return@post
             val line = l.getLineForOffset(s)
             val lineTop = l.getLineTop(line)
-            val targetY = (lineTop - height / 3).coerceAtLeast(0)
+            val targetY = (lineTop - height / 3).coerceIn(0, maxScrollY())
             val targetX = if (currentWordWrap) {
                 0
             } else {
-                (l.getPrimaryHorizontal(s).toInt() - width / 3).coerceAtLeast(0)
+                (l.getPrimaryHorizontal(s).toInt() - width / 3).coerceIn(0, maxScrollX())
             }
             scrollTo(targetX, targetY)
         }
@@ -246,7 +293,6 @@ class FastCodeEditorView(context: Context) : EditText(context) {
     ) {
         val editable = editableText ?: return
         clearSearchSpansInternal(editable)
-        // Limit visual search highlight spans to 400 to keep rendering fast even for 1-char queries
         val maxRender = minOf(matches.size, 400)
         for (i in 0 until maxRender) {
             val r = matches[i]
@@ -258,7 +304,6 @@ class FastCodeEditorView(context: Context) : EditText(context) {
                 activeSearchSpans.add(bg)
             }
         }
-        // Always ensure active match is highlighted even if beyond 400
         if (activeIndex >= maxRender && activeIndex < matches.size) {
             val r = matches[activeIndex]
             val s = r.first.coerceIn(0, editable.length)
@@ -269,6 +314,220 @@ class FastCodeEditorView(context: Context) : EditText(context) {
                 activeSearchSpans.add(bg)
             }
         }
+    }
+
+    private fun maxScrollY(): Int {
+        val l = layout ?: return 0
+        val contentH = l.height + totalPaddingTop + totalPaddingBottom
+        return (contentH - height).coerceAtLeast(0)
+    }
+
+    private fun maxScrollX(): Int {
+        if (currentWordWrap) return 0
+        val l = layout ?: return 0
+        val contentW = l.width + totalPaddingLeft + totalPaddingRight
+        return (contentW - width).coerceAtLeast(0)
+    }
+
+    private fun computeThumbGeometry(): Pair<Float, Float>? {
+        val maxY = maxScrollY()
+        if (maxY <= 0 || height <= 0) return null
+        val trackTop = scrollbarMarginPx
+        val trackBottom = (height - scrollbarMarginPx).coerceAtLeast(trackTop + 1f)
+        val trackHeight = (trackBottom - trackTop).coerceAtLeast(1f)
+        val totalContentH = (height + maxY).toFloat()
+        val thumbHeight = ((height / totalContentH) * trackHeight)
+            .coerceIn(scrollbarMinThumbPx.coerceAtMost(trackHeight), trackHeight)
+        val travel = (trackHeight - thumbHeight).coerceAtLeast(0f)
+        val progress = (scrollY.toFloat() / maxY.toFloat()).coerceIn(0f, 1f)
+        val thumbTop = trackTop + travel * progress
+        return thumbTop to thumbHeight
+    }
+
+    private fun scrollToScrollbarTouchY(touchY: Float) {
+        val maxY = maxScrollY()
+        if (maxY <= 0) return
+        val geom = computeThumbGeometry() ?: return
+        val thumbHeight = geom.second
+        val trackTop = scrollbarMarginPx
+        val trackBottom = (height - scrollbarMarginPx).coerceAtLeast(trackTop + 1f)
+        val travel = (trackBottom - trackTop - thumbHeight).coerceAtLeast(1f)
+        val desiredThumbTop = touchY - thumbHeight * scrollbarGrabOffsetRatio
+        val fraction = ((desiredThumbTop - trackTop) / travel).coerceIn(0f, 1f)
+        val targetY = (fraction * maxY).toInt().coerceIn(0, maxY)
+        scrollTo(scrollX, targetY)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val action = event.actionMasked
+        val maxY = maxScrollY()
+        val maxX = maxScrollX()
+
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!overScroller.isFinished) {
+                    overScroller.forceFinished(true)
+                }
+                downX = event.x
+                downY = event.y
+                lastTouchX = event.x
+                lastTouchY = event.y
+                isTouchScrolling = false
+
+                // Direct drag on right-edge scrollbar track / thumb
+                if (maxY > 0 && event.x >= width - scrollbarTouchZonePx) {
+                    isDraggingScrollbar = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    val geom = computeThumbGeometry()
+                    if (geom != null && event.y in geom.first..(geom.first + geom.second)) {
+                        scrollbarGrabOffsetRatio = ((event.y - geom.first) / geom.second).coerceIn(0f, 1f)
+                    } else {
+                        scrollbarGrabOffsetRatio = 0.5f
+                        scrollToScrollbarTouchY(event.y)
+                    }
+                    invalidate()
+                    return true
+                }
+
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
+                return super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (isDraggingScrollbar) {
+                    scrollToScrollbarTouchY(event.y)
+                    invalidate()
+                    return true
+                }
+                velocityTracker?.addMovement(event)
+                val dxTotal = event.x - downX
+                val dyTotal = event.y - downY
+                val stepDx = lastTouchX - event.x
+                val stepDy = lastTouchY - event.y
+                lastTouchX = event.x
+                lastTouchY = event.y
+
+                if (!isTouchScrolling && (abs(dyTotal) > touchSlopPx || (!currentWordWrap && abs(dxTotal) > touchSlopPx))) {
+                    // Only hijack scroll when document can actually scroll in the drag direction
+                    val canScrollVert = maxY > 0 && abs(dyTotal) >= abs(dxTotal)
+                    val canScrollHoriz = !currentWordWrap && maxX > 0 && abs(dxTotal) > abs(dyTotal)
+                    if (canScrollVert || canScrollHoriz) {
+                        isTouchScrolling = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        // Cancel EditText's long-press/tap recognition so fast swiping never pops keyboard/selection
+                        val cancelEvent = MotionEvent.obtain(event).apply {
+                            this.action = MotionEvent.ACTION_CANCEL
+                        }
+                        super.onTouchEvent(cancelEvent)
+                        cancelEvent.recycle()
+                    }
+                }
+
+                if (isTouchScrolling) {
+                    val nextX = if (currentWordWrap) 0 else (scrollX + stepDx.toInt()).coerceIn(0, maxX)
+                    val nextY = (scrollY + stepDy.toInt()).coerceIn(0, maxY)
+                    if (nextX != scrollX || nextY != scrollY) {
+                        scrollTo(nextX, nextY)
+                    }
+                    return true
+                }
+                return super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_UP -> {
+                if (isDraggingScrollbar) {
+                    isDraggingScrollbar = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    invalidate()
+                    return true
+                }
+                if (isTouchScrolling) {
+                    isTouchScrolling = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    velocityTracker?.let { vt ->
+                        vt.addMovement(event)
+                        vt.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
+                        val vx = vt.xVelocity.toInt()
+                        val vy = vt.yVelocity.toInt()
+                        val flingX = if (!currentWordWrap && maxX > 0 && abs(vx) >= minFlingVelocity) -vx else 0
+                        val flingY = if (maxY > 0 && abs(vy) >= minFlingVelocity) -vy else 0
+                        if (flingX != 0 || flingY != 0) {
+                            overScroller.fling(
+                                scrollX,
+                                scrollY,
+                                flingX,
+                                flingY,
+                                0,
+                                maxX,
+                                0,
+                                maxY,
+                            )
+                            postInvalidateOnAnimation()
+                        }
+                    }
+                    velocityTracker?.recycle()
+                    velocityTracker = null
+                    return true
+                }
+                velocityTracker?.recycle()
+                velocityTracker = null
+                return super.onTouchEvent(event)
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                val handled = isDraggingScrollbar || isTouchScrolling
+                isDraggingScrollbar = false
+                isTouchScrolling = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+                velocityTracker?.recycle()
+                velocityTracker = null
+                invalidate()
+                return if (handled) true else super.onTouchEvent(event)
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if ((event.source and InputDevice.SOURCE_CLASS_POINTER) != 0 &&
+            event.action == MotionEvent.ACTION_SCROLL
+        ) {
+            val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            val hScroll = event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+            if (vScroll != 0f || (!currentWordWrap && hScroll != 0f)) {
+                overScroller.forceFinished(true)
+                val stepPx = (lineHeight * 3).coerceAtLeast((48f * density).toInt())
+                val nextY = (scrollY - (vScroll * stepPx).toInt()).coerceIn(0, maxScrollY())
+                val nextX = if (currentWordWrap) 0 else (scrollX + (hScroll * stepPx).toInt()).coerceIn(0, maxScrollX())
+                scrollTo(nextX, nextY)
+                return true
+            }
+        }
+        return super.onGenericMotionEvent(event)
+    }
+
+    override fun computeScroll() {
+        if (overScroller.computeScrollOffset()) {
+            val cx = overScroller.currX.coerceIn(0, maxScrollX())
+            val cy = overScroller.currY.coerceIn(0, maxScrollY())
+            if (cx != scrollX || cy != scrollY) {
+                scrollTo(cx, cy)
+            }
+            if (!overScroller.isFinished) {
+                postInvalidateOnAnimation()
+            }
+            return
+        }
+        super.computeScroll()
+    }
+
+    override fun onDetachedFromWindow() {
+        overScroller.forceFinished(true)
+        velocityTracker?.recycle()
+        velocityTracker = null
+        super.onDetachedFromWindow()
     }
 
     private fun clearSyntaxSpansInternal(editable: Editable) {
@@ -324,9 +583,9 @@ class FastCodeEditorView(context: Context) : EditText(context) {
             0
         }
         gutterWidthPx = newGutter
-        val leftPad = if (showLineNumbers) newGutter + gutterTextGapPx else baseRightPaddingPx
-        if (paddingLeft != leftPad || paddingTop != baseVerticalPaddingPx) {
-            setPadding(leftPad, baseVerticalPaddingPx, baseRightPaddingPx, baseVerticalPaddingPx)
+        val leftPad = if (showLineNumbers) newGutter + gutterTextGapPx else (12f * density).toInt()
+        if (paddingLeft != leftPad || paddingTop != baseVerticalPaddingPx || paddingRight != scrollbarReservePx) {
+            setPadding(leftPad, baseVerticalPaddingPx, scrollbarReservePx, baseVerticalPaddingPx)
         }
     }
 
@@ -353,37 +612,68 @@ class FastCodeEditorView(context: Context) : EditText(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!showLineNumbers || gutterWidthPx <= 0) return
         val l = layout ?: return
         val seq = text ?: return
 
         val sX = scrollX.toFloat()
         val sY = scrollY.toFloat()
-        val gutterRight = sX + gutterWidthPx
+        val saveCount = canvas.save()
+        canvas.clipRect(sX, sY, sX + width, sY + height)
 
-        // Sticky gutter background covering any horizontally scrolled text cleanly
-        canvas.drawRect(sX, sY, gutterRight, sY + height, gutterBgPaint)
-        canvas.drawLine(gutterRight, sY, gutterRight, sY + height, gutterDividerPaint)
+        // 1. Sticky O(visible lines) line-number gutter on the left edge
+        if (showLineNumbers && gutterWidthPx > 0) {
+            val gutterRight = sX + gutterWidthPx
+            canvas.drawRect(sX, sY, gutterRight, sY + height, gutterBgPaint)
+            canvas.drawLine(gutterRight, sY, gutterRight, sY + height, gutterDividerPaint)
 
-        val padTop = totalPaddingTop
-        val firstVis = l.getLineForVertical((scrollY - padTop).coerceAtLeast(0))
-        val lastVis = l.getLineForVertical((scrollY + height - padTop).coerceAtLeast(0))
-            .coerceAtMost(l.lineCount - 1)
+            val padTop = totalPaddingTop
+            val firstVis = l.getLineForVertical((scrollY - padTop).coerceAtLeast(0))
+            val lastVis = l.getLineForVertical((scrollY + height - padTop).coerceAtLeast(0))
+                .coerceAtMost(l.lineCount - 1)
 
-        val textRightX = gutterRight - 8f * density
-        val starts = lineStarts
+            val textRightX = gutterRight - 8f * density
+            val starts = lineStarts
 
-        for (visLine in firstVis..lastVis) {
-            val lineStartOffset = l.getLineStart(visLine)
-            val isLogicalStart = lineStartOffset == 0 ||
-                (lineStartOffset - 1 < seq.length && seq[lineStartOffset - 1] == '\n')
-            if (isLogicalStart) {
-                val found = Arrays.binarySearch(starts, lineStartOffset)
-                if (found >= 0) {
-                    val baseline = (l.getLineBaseline(visLine) + padTop).toFloat()
-                    canvas.drawText((found + 1).toString(), textRightX, baseline, gutterTextPaint)
+            for (visLine in firstVis..lastVis) {
+                val lineStartOffset = l.getLineStart(visLine)
+                val isLogicalStart = lineStartOffset == 0 ||
+                    (lineStartOffset - 1 < seq.length && seq[lineStartOffset - 1] == '\n')
+                if (isLogicalStart) {
+                    val found = Arrays.binarySearch(starts, lineStartOffset)
+                    if (found >= 0) {
+                        val baseline = (l.getLineBaseline(visLine) + padTop).toFloat()
+                        canvas.drawText((found + 1).toString(), textRightX, baseline, gutterTextPaint)
+                    }
                 }
             }
         }
+
+        // 2. Sticky Win11 Fluent 2 vertical scrollbar on the right edge (directly draggable)
+        val thumbGeom = computeThumbGeometry()
+        if (thumbGeom != null) {
+            val (thumbTopRel, thumbHeight) = thumbGeom
+            val barWidth = if (isDraggingScrollbar) scrollbarActiveWidthPx else scrollbarIdleWidthPx
+            val barRight = sX + width - scrollbarMarginPx
+            val barLeft = barRight - barWidth
+            val radius = barWidth * 0.5f
+
+            trackRect.set(
+                barLeft,
+                sY + scrollbarMarginPx,
+                barRight,
+                sY + height - scrollbarMarginPx,
+            )
+            canvas.drawRoundRect(trackRect, radius, radius, scrollbarTrackPaint)
+
+            thumbRect.set(
+                barLeft,
+                sY + thumbTopRel,
+                barRight,
+                sY + thumbTopRel + thumbHeight,
+            )
+            val thumbPaint = if (isDraggingScrollbar) scrollbarThumbActivePaint else scrollbarThumbPaint
+            canvas.drawRoundRect(thumbRect, radius, radius, thumbPaint)
+        }
+        canvas.restoreToCount(saveCount)
     }
 }

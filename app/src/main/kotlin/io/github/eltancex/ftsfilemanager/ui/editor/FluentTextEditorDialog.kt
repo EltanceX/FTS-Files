@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -390,6 +391,7 @@ fun FluentTextEditorDialog(
     val gutterTextArgb = colors.textSecondary.toArgb()
     val gutterDividerArgb = colors.strokeDivider.toArgb()
     val selectionBgArgb = colors.accent.copy(alpha = 0.28f).toArgb()
+    val accentArgb = colors.accent.toArgb()
 
     Dialog(
         onDismissRequest = ::requestClose,
@@ -745,6 +747,7 @@ fun FluentTextEditorDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .clipToBounds()
                         .background(colors.layerContent),
                 ) {
                     when {
@@ -846,6 +849,8 @@ fun FluentTextEditorDialog(
                                             gutterTextArgb = gutterTextArgb,
                                             gutterDividerArgb = gutterDividerArgb,
                                             selectionHighlightArgb = selectionBgArgb,
+                                            accentArgb = accentArgb,
+                                            isDarkTheme = isDarkTheme,
                                         )
                                         setEditorReadOnly(!isLoadedEditable)
                                         setWordWrapEnabled(wordWrap)
@@ -877,6 +882,8 @@ fun FluentTextEditorDialog(
                                         gutterTextArgb = gutterTextArgb,
                                         gutterDividerArgb = gutterDividerArgb,
                                         selectionHighlightArgb = selectionBgArgb,
+                                        accentArgb = accentArgb,
+                                        isDarkTheme = isDarkTheme,
                                     )
                                     view.setEditorReadOnly(!isLoadedEditable)
                                     view.setWordWrapEnabled(wordWrap)
