@@ -5,7 +5,10 @@ import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.FileJobSnapshot
 import io.github.eltancex.ftsfilemanager.jobs.FileJobStatus
+import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.search.CompiledQueryFilter
+import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.settings.ExplorerSessionSnapshot
 import io.github.eltancex.ftsfilemanager.settings.SavedTabSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
@@ -115,6 +118,18 @@ sealed interface ExplorerDialogState {
 
     data class FileViewer(
         val targetEntry: FsEntry,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
+
+    data class TextEditor(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+        val isReadOnlyMount: Boolean,
+    ) : ExplorerDialogState
+
+    data class ImageViewer(
+        val targetEntry: FsEntry,
+        val siblingImages: List<FsEntry>,
         val backend: AccessBackend,
     ) : ExplorerDialogState
 
@@ -609,6 +624,7 @@ class ExplorerController(
         entry: FsEntry,
         pane: PaneId = state.activePane,
         onExternalOpen: ((FsEntry) -> Unit)? = null,
+        settings: AppSettings = AppSettings(),
     ) {
         if (entry.isDirectory) {
             navigateTo(entry.path, pane = pane)
@@ -622,16 +638,33 @@ class ExplorerController(
             }
         } else {
             selectSingle(entry.path, pane)
-            val format = ArchiveFormat.detect(entry.name)
-            val isDirectArchive = format != null && !entry.name.endsWith(".apk", ignoreCase = true)
-            if (isDirectArchive && repository.isRealFileSystem) {
-                openArchiveBrowserDialog(entry)
-            } else if (repository.isRealFileSystem && onExternalOpen != null) {
-                onExternalOpen(entry)
-            } else {
+            if (!repository.isRealFileSystem) {
                 setState(state.copy(showDetailsPane = true))
                 showInfo("预览文件: ${entry.name}")
+                return
             }
+            val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+            val decision = BuiltInFileRouter.resolveDefaultOpen(
+                entry = entry,
+                backend = tab.backend,
+                settings = settings,
+                isRealFileSystem = true,
+            )
+            when (decision.action) {
+                FileOpenAction.ARCHIVE_BROWSER -> openArchiveBrowserDialog(entry)
+                FileOpenAction.TEXT_EDITOR -> openTextEditorDialog(entry, pane)
+                FileOpenAction.IMAGE_VIEWER -> openImageViewerDialog(entry, pane)
+                FileOpenAction.READ_ONLY_VIEWER -> openFileViewerDialog(entry, pane)
+                FileOpenAction.EXTERNAL -> {
+                    if (onExternalOpen != null) {
+                        onExternalOpen(entry)
+                    } else {
+                        setState(state.copy(showDetailsPane = true))
+                        showInfo("预览文件: ${entry.name}")
+                    }
+                }
+            }
+            decision.notice?.let(::showInfo)
         }
     }
 
@@ -1293,8 +1326,8 @@ class ExplorerController(
         )
     }
 
-    fun openFileViewerDialog(entry: FsEntry? = null) {
-        val tab = state.focusedTab
+    fun openFileViewerDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
         if (target.isDirectory) {
             showInfo("内置查看器仅支持文件")
@@ -1304,6 +1337,44 @@ class ExplorerController(
             state.copy(
                 activeDialog = ExplorerDialogState.FileViewer(
                     targetEntry = target,
+                    backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openTextEditorDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory) {
+            showInfo("内置文本编辑器仅支持文件")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.TextEditor(
+                    targetEntry = target,
+                    backend = tab.backend,
+                    isReadOnlyMount = tab.isReadOnlyMount || !repository.supportsWriteMutations,
+                ),
+            ),
+        )
+    }
+
+    fun openImageViewerDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory) {
+            showInfo("内置图片查看器仅支持图像文件")
+            return
+        }
+        val siblings = tab.entries.filter { !it.isDirectory && BuiltInFileRouter.isImageFileName(it.name) }
+        val gallery = if (siblings.any { it.path == target.path }) siblings else listOf(target)
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.ImageViewer(
+                    targetEntry = target,
+                    siblingImages = gallery,
                     backend = tab.backend,
                 ),
             ),

@@ -1,0 +1,302 @@
+package io.github.eltancex.ftsfilemanager.editor
+
+import io.github.eltancex.ftsfilemanager.jobs.DefaultPosixOpsAdapter
+import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+
+enum class LineEnding(val label: String, val sequence: String) {
+    LF("LF", "\n"),
+    CRLF("CRLF", "\r\n"),
+}
+
+data class LoadedTextDocument(
+    val path: String,
+    val text: String,
+    val hasUtf8Bom: Boolean,
+    val lineEnding: LineEnding,
+    val byteSize: Long,
+)
+
+sealed interface TextLoadOutcome {
+    data class Success(val document: LoadedTextDocument) : TextLoadOutcome
+    data class TooLarge(val actualBytes: Long, val maxBytes: Long) : TextLoadOutcome
+    data class BinaryDetected(val sampleSize: Int) : TextLoadOutcome
+    data class Error(val message: String) : TextLoadOutcome
+}
+
+/**
+ * OOM-safe text document loader & Root/SELinux-safe in-place FD writer.
+ *
+ * Security / integrity guarantees:
+ * 1. Enforces hard byte cap while streaming so virtual files or huge logs never trigger OOM.
+ * 2. Detects binary NUL bytes (and UTF-16 BOM) so binary files are never silently corrupted.
+ * 3. Preserves original UTF-8 BOM and LF/CRLF line endings unless explicitly changed by the user.
+ * 4. Saves via in-place FD overwrite (O_WRONLY | O_TRUNC through PosixOpsAdapter.openOutputStream),
+ *    preserving existing inode, POSIX mode, UID:GID, and SELinux context on Root/Shizuku/Ordinary paths.
+ */
+object TextDocumentStore {
+    private const val BINARY_PROBE_BYTES = 8 * 1024
+    private const val STREAM_BUFFER_BYTES = 16 * 1024
+
+    fun load(
+        path: String,
+        maxBytes: Long,
+        ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
+    ): TextLoadOutcome {
+        val safeCap = maxBytes.coerceAtLeast(1024L)
+        val statSize = ops.fileSizeNoFollow(path)
+        if (statSize != null && statSize > safeCap) {
+            return TextLoadOutcome.TooLarge(actualBytes = statSize, maxBytes = safeCap)
+        }
+
+        val rawBytes = try {
+            readCappedBytes(path, safeCap, ops)
+                ?: return TextLoadOutcome.TooLarge(actualBytes = safeCap + 1L, maxBytes = safeCap)
+        } catch (err: Exception) {
+            return TextLoadOutcome.Error(err.message ?: "无法读取文件内容")
+        }
+
+        val probeLen = minOf(rawBytes.size, BINARY_PROBE_BYTES)
+        if (looksBinary(rawBytes, probeLen)) {
+            return TextLoadOutcome.BinaryDetected(sampleSize = probeLen)
+        }
+
+        val hasBom = rawBytes.size >= 3 &&
+            rawBytes[0] == 0xEF.toByte() &&
+            rawBytes[1] == 0xBB.toByte() &&
+            rawBytes[2] == 0xBF.toByte()
+
+        val payload = if (hasBom) {
+            String(rawBytes, 3, rawBytes.size - 3, StandardCharsets.UTF_8)
+        } else {
+            String(rawBytes, StandardCharsets.UTF_8)
+        }
+
+        val detectedEnding = detectLineEnding(payload)
+        val normalized = payload.replace("\r\n", "\n")
+
+        return TextLoadOutcome.Success(
+            LoadedTextDocument(
+                path = path,
+                text = normalized,
+                hasUtf8Bom = hasBom,
+                lineEnding = detectedEnding,
+                byteSize = rawBytes.size.toLong(),
+            ),
+        )
+    }
+
+    /**
+     * Overwrites the target file in-place through its open FD so inode, POSIX mode,
+     * ownership (UID:GID), and SELinux security context remain intact.
+     */
+    fun saveInPlace(
+        path: String,
+        text: String,
+        hasUtf8Bom: Boolean,
+        lineEnding: LineEnding,
+        ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
+    ): Result<Long> = runCatching {
+        val encoded = encodeText(text, hasUtf8Bom, lineEnding)
+        val backup: ByteArray? = if (ops.existsNoFollow(path)) {
+            runCatching {
+                val existingSize = ops.fileSizeNoFollow(path) ?: 0L
+                if (existingSize in 0L..(16L * 1024L * 1024L)) {
+                    readCappedBytes(path, 16L * 1024L * 1024L, ops)
+                } else {
+                    null
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        try {
+            ops.openOutputStream(path).use { out ->
+                out.write(encoded)
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            encoded.size.toLong()
+        } catch (writeErr: IOException) {
+            // Best-effort rollback if in-place write failed mid-stream
+            if (backup != null) {
+                runCatching {
+                    ops.openOutputStream(path).use { out ->
+                        out.write(backup)
+                        out.flush()
+                        runCatching { out.fd.sync() }
+                    }
+                }
+            }
+            throw writeErr
+        }
+    }
+
+    fun encodeText(
+        normalizedText: String,
+        hasUtf8Bom: Boolean,
+        lineEnding: LineEnding,
+    ): ByteArray {
+        val canonical = normalizedText.replace("\r\n", "\n")
+        val withEnding = if (lineEnding == LineEnding.CRLF) {
+            canonical.replace("\n", "\r\n")
+        } else {
+            canonical
+        }
+        val bodyBytes = withEnding.toByteArray(StandardCharsets.UTF_8)
+        if (!hasUtf8Bom) return bodyBytes
+        val result = ByteArray(3 + bodyBytes.size)
+        result[0] = 0xEF.toByte()
+        result[1] = 0xBB.toByte()
+        result[2] = 0xBF.toByte()
+        System.arraycopy(bodyBytes, 0, result, 3, bodyBytes.size)
+        return result
+    }
+
+    fun detectLineEnding(rawText: String): LineEnding {
+        var crlfCount = 0
+        var lfOnlyCount = 0
+        var i = 0
+        while (i < rawText.length) {
+            if (rawText[i] == '\n') {
+                if (i > 0 && rawText[i - 1] == '\r') crlfCount++ else lfOnlyCount++
+            }
+            i++
+        }
+        return if (crlfCount > 0 && crlfCount >= lfOnlyCount) LineEnding.CRLF else LineEnding.LF
+    }
+
+    fun looksBinary(bytes: ByteArray, sampleLength: Int = minOf(bytes.size, BINARY_PROBE_BYTES)): Boolean {
+        if (sampleLength <= 0) return false
+        // UTF-16 LE / BE BOM is not safe to edit as UTF-8
+        if (sampleLength >= 2) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if ((b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF)) {
+                return true
+            }
+        }
+        for (i in 0 until sampleLength) {
+            if (bytes[i] == 0.toByte()) return true
+        }
+        return false
+    }
+
+    fun findAllMatches(
+        text: String,
+        query: String,
+        ignoreCase: Boolean = true,
+    ): List<IntRange> {
+        if (query.isEmpty() || text.isEmpty()) return emptyList()
+        val matches = ArrayList<IntRange>()
+        var idx = 0
+        while (idx <= text.length - query.length) {
+            val found = text.indexOf(query, startIndex = idx, ignoreCase = ignoreCase)
+            if (found < 0) break
+            matches += found until (found + query.length)
+            idx = found + query.length
+        }
+        return matches
+    }
+
+    fun replaceAll(
+        text: String,
+        query: String,
+        replacement: String,
+        ignoreCase: Boolean = true,
+    ): Pair<String, Int> {
+        if (query.isEmpty()) return text to 0
+        val matches = findAllMatches(text, query, ignoreCase)
+        if (matches.isEmpty()) return text to 0
+        val sb = StringBuilder(text.length + matches.size * (replacement.length - query.length).coerceAtLeast(0))
+        var cursor = 0
+        for (range in matches) {
+            sb.append(text, cursor, range.first)
+            sb.append(replacement)
+            cursor = range.last + 1
+        }
+        if (cursor < text.length) {
+            sb.append(text, cursor, text.length)
+        }
+        return sb.toString() to matches.size
+    }
+
+    fun cursorLineAndColumn(text: String, cursorIndex: Int): Pair<Int, Int> {
+        val clamped = cursorIndex.coerceIn(0, text.length)
+        var line = 1
+        var lastLineStart = 0
+        for (i in 0 until clamped) {
+            if (text[i] == '\n') {
+                line++
+                lastLineStart = i + 1
+            }
+        }
+        val col = clamped - lastLineStart + 1
+        return line to col
+    }
+
+    private fun readCappedBytes(path: String, maxBytes: Long, ops: PosixOpsAdapter): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(STREAM_BUFFER_BYTES)
+        var total = 0L
+        ops.openInputStream(path).use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) return null
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
+}
+
+/**
+ * Bounded snapshot undo/redo stack for the built-in text editor.
+ */
+class TextUndoStack(
+    initialText: String,
+    private val maxHistory: Int = 80,
+) {
+    private val undoStack = ArrayDeque<String>()
+    private val redoStack = ArrayDeque<String>()
+    var current: String = initialText
+        private set
+
+    val canUndo: Boolean get() = undoStack.isNotEmpty()
+    val canRedo: Boolean get() = redoStack.isNotEmpty()
+
+    fun record(nextText: String) {
+        if (nextText == current) return
+        undoStack.addLast(current)
+        while (undoStack.size > maxHistory) {
+            undoStack.removeFirst()
+        }
+        redoStack.clear()
+        current = nextText
+    }
+
+    fun undo(): String? {
+        if (undoStack.isEmpty()) return null
+        redoStack.addLast(current)
+        current = undoStack.removeLast()
+        return current
+    }
+
+    fun redo(): String? {
+        if (redoStack.isEmpty()) return null
+        undoStack.addLast(current)
+        current = redoStack.removeLast()
+        return current
+    }
+
+    fun reset(newBase: String) {
+        undoStack.clear()
+        redoStack.clear()
+        current = newBase
+    }
+}

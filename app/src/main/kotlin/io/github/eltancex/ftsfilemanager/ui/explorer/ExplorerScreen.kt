@@ -70,6 +70,8 @@ import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.JobManagerUiState
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
+import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
@@ -83,7 +85,9 @@ import io.github.eltancex.ftsfilemanager.ui.devtools.FluentChecksumDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentCreateArchiveDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentFileViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentSearchDialog
+import io.github.eltancex.ftsfilemanager.ui.editor.FluentTextEditorDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
+import io.github.eltancex.ftsfilemanager.ui.viewer.FluentImageViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
@@ -421,7 +425,7 @@ fun ExplorerScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (uiState.activeDialog != null) {
-                    if (event.key == Key.Escape) {
+                    if (event.key == Key.Escape && uiState.activeDialog !is ExplorerDialogState.TextEditor) {
                         controller.dismissDialog()
                         return@onPreviewKeyEvent true
                     }
@@ -696,7 +700,7 @@ fun ExplorerScreen(
                                     onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
                                     onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.PRIMARY) },
                                     onClearSelection = { controller.clearSelection(PaneId.PRIMARY) },
-                                    onOpenEntry = { e -> controller.openEntry(e, PaneId.PRIMARY, onOpenExternal) },
+                                    onOpenEntry = { e -> controller.openEntry(e, PaneId.PRIMARY, onOpenExternal, settings) },
                                     onRequestContextMenu = { e, off ->
                                         contextMenu = ContextMenuRequest(PaneId.PRIMARY, e, off)
                                     },
@@ -758,7 +762,7 @@ fun ExplorerScreen(
                                     onSelectRange = { p -> controller.selectRange(p, PaneId.SECONDARY) },
                                     onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.SECONDARY) },
                                     onClearSelection = { controller.clearSelection(PaneId.SECONDARY) },
-                                    onOpenEntry = { e -> controller.openEntry(e, PaneId.SECONDARY, onOpenExternal) },
+                                    onOpenEntry = { e -> controller.openEntry(e, PaneId.SECONDARY, onOpenExternal, settings) },
                                     onRequestContextMenu = { e, off ->
                                         contextMenu = ContextMenuRequest(PaneId.SECONDARY, e, off)
                                     },
@@ -799,7 +803,7 @@ fun ExplorerScreen(
                                 onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
                                 onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.PRIMARY) },
                                 onClearSelection = { controller.clearSelection(PaneId.PRIMARY) },
-                                onOpenEntry = { e -> controller.openEntry(e, PaneId.PRIMARY, onOpenExternal) },
+                                onOpenEntry = { e -> controller.openEntry(e, PaneId.PRIMARY, onOpenExternal, settings) },
                                 onRequestContextMenu = { e, off ->
                                     contextMenu = ContextMenuRequest(PaneId.PRIMARY, e, off)
                                 },
@@ -839,21 +843,66 @@ fun ExplorerScreen(
                                 onDismissRequest = { contextMenu = null },
                                 offset = menuReq.offset,
                                 entries = buildList {
+                                    val defaultAction = if (menuReq.entry.isDirectory) null else {
+                                        BuiltInFileRouter.resolveDefaultOpen(
+                                            entry = menuReq.entry,
+                                            backend = menuTab.backend,
+                                            settings = settings,
+                                            isRealFileSystem = controller.repository.isRealFileSystem,
+                                        ).action
+                                    }
+                                    val openLabel = when {
+                                        menuReq.entry.isDirectory -> "打开文件夹"
+                                        defaultAction == FileOpenAction.TEXT_EDITOR -> "打开（内置文本编辑）"
+                                        defaultAction == FileOpenAction.IMAGE_VIEWER -> "打开（内置图片查看）"
+                                        defaultAction == FileOpenAction.ARCHIVE_BROWSER -> "打开（浏览归档）"
+                                        defaultAction == FileOpenAction.READ_ONLY_VIEWER -> "打开（内置只读查看）"
+                                        else -> "使用外部应用打开"
+                                    }
                                     add(
                                         FluentMenuEntry(
                                             id = "ctx_open",
-                                            label = if (menuReq.entry.isDirectory) "打开文件夹" else "使用外部应用打开",
+                                            label = openLabel,
                                             shortcut = "Enter",
-                                            onClick = { controller.openEntry(menuReq.entry, menuReq.pane, onOpenExternal) },
+                                            onClick = { controller.openEntry(menuReq.entry, menuReq.pane, onOpenExternal, settings) },
                                         ),
                                     )
                                     if (!menuReq.entry.isDirectory) {
+                                        if (BuiltInFileRouter.isTextEditableFileName(menuReq.entry.name) && defaultAction != FileOpenAction.TEXT_EDITOR) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_text_editor",
+                                                    label = "内置文本编辑",
+                                                    icon = FluentIcon.Edit,
+                                                    onClick = { controller.openTextEditorDialog(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
+                                        if (BuiltInFileRouter.isImageFileName(menuReq.entry.name) && defaultAction != FileOpenAction.IMAGE_VIEWER) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_image_viewer",
+                                                    label = "内置图片查看",
+                                                    icon = FluentIcon.Eye,
+                                                    onClick = { controller.openImageViewerDialog(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
+                                        if (menuTab.backend == AccessBackend.ORDINARY && defaultAction != FileOpenAction.EXTERNAL) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_open_external",
+                                                    label = "使用外部应用打开",
+                                                    onClick = { onOpenExternal(menuReq.entry) },
+                                                ),
+                                            )
+                                        }
                                         add(
                                             FluentMenuEntry(
                                                 id = "ctx_viewer",
                                                 label = "内置查看器 (文本/JSON/Hex)",
                                                 icon = FluentIcon.Terminal,
-                                                onClick = { controller.openFileViewerDialog(menuReq.entry) },
+                                                onClick = { controller.openFileViewerDialog(menuReq.entry, menuReq.pane) },
                                             ),
                                         )
                                         if (ArchiveFormat.isSupportedArchive(menuReq.entry.name)) {
@@ -1050,6 +1099,8 @@ fun ExplorerScreen(
                             onOpenExternal = onOpenExternal,
                             onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
                             onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
+                            onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
+                            onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
                             onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
                             onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
                             isPathPinned = ::isQuickPinned,
@@ -1272,6 +1323,44 @@ fun ExplorerScreen(
                     onDismiss = controller::dismissDialog,
                 )
             }
+            is ExplorerDialogState.TextEditor -> {
+                FluentTextEditorDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    isReadOnlyMount = dialog.isReadOnlyMount,
+                    maxEditableBytes = settings.maxInlineTextEditBytes,
+                    isDarkTheme = isDarkTheme,
+                    resolveOps = ::resolveOps,
+                    onSaved = { savedPath, bytesWritten ->
+                        controller.refreshAllSilent()
+                        controller.showInfo("已保存: ${PathFormat.fileName(savedPath)} (${PathFormat.formatBytes(bytesWritten)})")
+                    },
+                    onSwitchToReadOnlyViewer = {
+                        controller.openFileViewerDialog(dialog.targetEntry)
+                    },
+                    onOpenExternal = if (dialog.backend == AccessBackend.ORDINARY) {
+                        { onOpenExternal(dialog.targetEntry) }
+                    } else {
+                        null
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.ImageViewer -> {
+                FluentImageViewerDialog(
+                    initialEntry = dialog.targetEntry,
+                    siblingImages = dialog.siblingImages,
+                    backend = dialog.backend,
+                    resolveOps = ::resolveOps,
+                    onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
+                    onOpenExternal = if (dialog.backend == AccessBackend.ORDINARY) {
+                        { entry -> onOpenExternal(entry) }
+                    } else {
+                        null
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
             is ExplorerDialogState.BatchRename -> {
                 FluentBatchRenameDialog(
                     targets = dialog.targets,
@@ -1299,6 +1388,8 @@ fun ExplorerScreen(
                         "Alt+Enter" to "属性与权限 (chmod / chown / SELinux)",
                         "Ctrl+H / Space / F5 / F1 (Ctrl+/)" to "隐藏项 / 详情栏 / 刷新 / 快捷键说明",
                         "Ctrl+," to "打开设置",
+                        "编辑器: Ctrl+S / Z / Y / F" to "保存 / 撤销 / 重做 / 查找替换",
+                        "图片查看: ←/→ / +/- / 0 / R" to "切换上下张 / 缩放 / 适应 / 旋转 90°",
                         "长按 / 鼠标拖拽条目" to "系统级拖放（文件夹 / 侧栏 / 面包屑 / 标签 / 跨应用）",
                         "鼠标拖拽空白处" to "矩形框选多个文件",
                     )

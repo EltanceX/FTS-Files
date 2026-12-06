@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
+import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
@@ -67,6 +69,8 @@ fun FluentDetailsPane(
     onOpenExternal: (FsEntry) -> Unit,
     onOpenProperties: (FsEntry) -> Unit = {},
     onOpenViewer: (FsEntry) -> Unit = {},
+    onOpenTextEditor: (FsEntry) -> Unit = {},
+    onOpenImageViewer: (FsEntry) -> Unit = {},
     onOpenArchive: (FsEntry) -> Unit = {},
     onOpenChecksum: (FsEntry) -> Unit = {},
     isPathPinned: (String, AccessBackend) -> Boolean = { _, _ -> false },
@@ -158,8 +162,31 @@ fun FluentDetailsPane(
                     title = entry.name,
                     subtitle = "${entry.typeLabel} · ${PathFormat.formatBytes(entry.sizeBytes)}",
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY) {
+                val isTextFile = !entry.isDirectory && BuiltInFileRouter.isTextEditableFileName(entry.name)
+                val isImageFile = !entry.isDirectory && BuiltInFileRouter.isImageFileName(entry.name)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isTextFile) {
+                        FluentButton(
+                            label = "内置编辑",
+                            leadingIcon = FluentIcon.Edit,
+                            variant = FluentButtonVariant.ACCENT,
+                            onClick = { onOpenTextEditor(entry) },
+                            modifier = Modifier.testTag("details_open_text_editor"),
+                        )
+                    } else if (isImageFile) {
+                        FluentButton(
+                            label = "内置看图",
+                            leadingIcon = FluentIcon.Eye,
+                            variant = FluentButtonVariant.ACCENT,
+                            onClick = { onOpenImageViewer(entry) },
+                            modifier = Modifier.testTag("details_open_image_viewer"),
+                        )
+                    } else if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY) {
                         FluentButton(
                             label = "外部打开",
                             variant = FluentButtonVariant.ACCENT,
@@ -167,9 +194,17 @@ fun FluentDetailsPane(
                             modifier = Modifier.testTag("details_open_external"),
                         )
                     }
+                    if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY && (isTextFile || isImageFile)) {
+                        FluentButton(
+                            label = "外部打开",
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = { onOpenExternal(entry) },
+                            modifier = Modifier.testTag("details_open_external"),
+                        )
+                    }
                     FluentButton(
                         label = "属性/权限",
-                        variant = if (entry.isDirectory || tab.backend != AccessBackend.ORDINARY) {
+                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && tab.backend != AccessBackend.ORDINARY)) {
                             FluentButtonVariant.ACCENT
                         } else {
                             FluentButtonVariant.STANDARD
@@ -177,17 +212,22 @@ fun FluentDetailsPane(
                         onClick = { onOpenProperties(entry) },
                         modifier = Modifier.testTag("details_properties"),
                     )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     FluentButton(
                         label = "复制路径",
                         leadingIcon = FluentIcon.Copy,
                         variant = FluentButtonVariant.STANDARD,
                         onClick = { onCopyPath(entry.path) },
                     )
-                }
-                if (!entry.isDirectory) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!entry.isDirectory) {
                         FluentButton(
-                            label = "内置查看",
+                            label = "只读查看",
                             variant = FluentButtonVariant.STANDARD,
                             onClick = { onOpenViewer(entry) },
                             modifier = Modifier.testTag("details_open_viewer"),

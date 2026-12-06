@@ -14,6 +14,7 @@
 - [v1.1 Step 1：设置中心、沉浸式状态栏与历史标签页持久化](v1.1-step1-settings-session.md)：零依赖 JSON 持久化、`FluentSwitch` 与设置弹窗、沉浸式状态栏、防抖实时保存/冷启动恢复与重置验证。
 - [v1.1 Step 2：快速访问固定/排序与 C++20 / Root / Shizuku 文件夹大小递归统计](v1.1-step2-quickaccess-folder-stats.md)：`FTS3` 64 字节管道流式递归统计、硬链接去重/符号链接环防护、Root/Shizuku AIDL 管道扩展、快速访问固定/排序与属性/详情栏集成验证。
 - [v1.1 Step 3：系统级拖拽升级（Issue #1）](v1.1-step3-system-drag-drop.md)：行/网格零冲突直接起拖、Win11 浮卡拖拽阴影、跨应用 `content://` 双向流转与文件夹/侧栏/面包屑/标签栏全界面投放实测。
+- [v1.1 Step 4：内置文本编辑器、内置图片查看器与默认打开方式联动](v1.1-step4-editor-image-viewer.md)：默认打开路由器、原地 FD 安全保存（保留 inode/权限/SELinux）与轻量语法着色编辑器、OOM 安全/EXIF 扶正内置图片查看器与平板实机验收。
 
 ## 阶段验证记录
 
