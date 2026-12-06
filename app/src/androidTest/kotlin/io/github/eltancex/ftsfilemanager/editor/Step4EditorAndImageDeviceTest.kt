@@ -108,4 +108,45 @@ class Step4EditorAndImageDeviceTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun largeMinifiedXmlLoadsFastSkipsHeavySyntaxAndFormatsCleanlyOnDevice(): Unit {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(ctx.cacheDir, "step4_xml_perf_${System.currentTimeMillis()}").apply { mkdirs() }
+        try {
+            val xmlFile = File(dir, "word-window.xml")
+            val content = buildString {
+                append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
+                append("<hierarchy rotation=\"1\">")
+                repeat(200) { idx ->
+                    append("<node index=\"$idx\" text=\"sample-$idx\" class=\"android.view.View\" bounds=\"[0,0][100,40]\"/>")
+                }
+                append("</hierarchy>")
+            }
+            xmlFile.writeText(content)
+
+            val startNs = System.nanoTime()
+            val loaded = TextDocumentStore.load(xmlFile.absolutePath, maxBytes = 2L * 1024L * 1024L)
+            val loadMs = (System.nanoTime() - startNs) / 1_000_000L
+            assertTrue(loaded is TextLoadOutcome.Success)
+            val doc = (loaded as TextLoadOutcome.Success).document
+            assertTrue("Expected fast load (<250ms), got ${loadMs}ms", loadMs < 250L)
+            assertEquals(1, doc.lineCount)
+            assertTrue(doc.maxLineLength > TextSyntaxHighlighter.MAX_SINGLE_LINE_FOR_SYNTAX)
+            assertEquals(
+                SyntaxSkipReason.LONG_SINGLE_LINE,
+                TextSyntaxHighlighter.evaluateSkipReason(xmlFile.name, doc.text.length, doc.maxLineLength),
+            )
+
+            val fmtStartNs = System.nanoTime()
+            val formatted = TextDocumentStore.prettyPrintXml(doc.text)
+            val fmtMs = (System.nanoTime() - fmtStartNs) / 1_000_000L
+            val metrics = TextDocumentStore.computeMetrics(formatted)
+            assertTrue("Expected fast XML formatting (<250ms), got ${fmtMs}ms", fmtMs < 250L)
+            assertTrue(metrics.lineCount >= 200)
+            assertTrue(metrics.maxLineLength < 256)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

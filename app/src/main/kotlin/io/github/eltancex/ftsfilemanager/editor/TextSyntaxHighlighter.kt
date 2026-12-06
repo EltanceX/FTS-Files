@@ -1,55 +1,65 @@
 package io.github.eltancex.ftsfilemanager.editor
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import java.util.Locale
 
-data class SyntaxPalette(
-    val keyword: Color,
-    val string: Color,
-    val comment: Color,
-    val number: Color,
-    val key: Color,
-    val matchHighlightBg: Color,
-    val activeMatchBg: Color,
+data class SyntaxSpan(
+    val start: Int,
+    val end: Int,
+    val colorArgb: Int,
+    val bold: Boolean = false,
+)
+
+data class SyntaxColorInts(
+    val keyword: Int,
+    val string: Int,
+    val comment: Int,
+    val number: Int,
+    val key: Int,
+    val matchHighlightBg: Int,
+    val activeMatchBg: Int,
 ) {
     companion object {
-        fun forTheme(isDark: Boolean): SyntaxPalette = if (isDark) {
-            SyntaxPalette(
-                keyword = Color(0xFF569CD6),
-                string = Color(0xFFCE9178),
-                comment = Color(0xFF6A9955),
-                number = Color(0xFFB5CEA8),
-                key = Color(0xFF9CDCFE),
-                matchHighlightBg = Color(0x66D19A66),
-                activeMatchBg = Color(0xAA0078D4),
+        fun forTheme(isDark: Boolean): SyntaxColorInts = if (isDark) {
+            SyntaxColorInts(
+                keyword = 0xFF569CD6.toInt(),
+                string = 0xFFCE9178.toInt(),
+                comment = 0xFF6A9955.toInt(),
+                number = 0xFFB5CEA8.toInt(),
+                key = 0xFF9CDCFE.toInt(),
+                matchHighlightBg = 0x66D19A66.toInt(),
+                activeMatchBg = 0xAA0078D4.toInt(),
             )
         } else {
-            SyntaxPalette(
-                keyword = Color(0xFF005FB8),
-                string = Color(0xFFA31515),
-                comment = Color(0xFF008000),
-                number = Color(0xFF098658),
-                key = Color(0xFF0451A5),
-                matchHighlightBg = Color(0x66F5C451),
-                activeMatchBg = Color(0x660067C0),
+            SyntaxColorInts(
+                keyword = 0xFF005FB8.toInt(),
+                string = 0xFFA31515.toInt(),
+                comment = 0xFF008000.toInt(),
+                number = 0xFF098658.toInt(),
+                key = 0xFF0451A5.toInt(),
+                matchHighlightBg = 0x66F5C451.toInt(),
+                activeMatchBg = 0x770067C0.toInt(),
             )
         }
     }
 }
 
+enum class SyntaxSkipReason(val badgeLabel: String) {
+    NONE("语法着色"),
+    UNSUPPORTED("纯文本"),
+    FILE_TOO_LARGE("纯文本(大文件)"),
+    LONG_SINGLE_LINE("纯文本(超长行)"),
+}
+
 /**
- * Lightweight, allocation-conscious syntax highlighter + search match decorator for the built-in editor.
- * Automatically degrades to plain text above MAX_HIGHLIGHT_CHARS (128 KiB) to preserve 60fps input latency.
+ * Background-thread safe, zero-Compose-overhead syntax tokenizer with strict safety caps:
+ * - Skips files larger than MAX_HIGHLIGHT_CHARS (64 KiB)
+ * - Skips minified / ultra-long single-line documents (maxLineLength > MAX_SINGLE_LINE_FOR_SYNTAX = 1600)
+ * - Caps emitted spans to MAX_SPANS (900) so Android Layout/TextView shaping stays <4ms even on dense XML/JSON.
  */
 object TextSyntaxHighlighter {
-    const val MAX_HIGHLIGHT_CHARS = 128 * 1024
+    const val MAX_HIGHLIGHT_CHARS = 64 * 1024
+    const val MAX_SINGLE_LINE_FOR_SYNTAX = 1_600
+    const val MAX_SPANS = 900
 
     private enum class LangFamily {
         NONE,
@@ -68,8 +78,8 @@ object TextSyntaxHighlighter {
         "true", "false", "null", "void", "int", "long", "float", "double", "boolean", "bool", "char",
         "const", "static", "final", "struct", "namespace", "auto", "let", "function", "async", "await",
         "export", "default", "def", "from", "with", "as", "in", "is", "not", "and", "or", "pass",
-        "elif", "lambda", "fn", "pub", "mut", "impl", "match", "use", "mod", "struct", "select",
-        "where", "insert", "update", "delete", "create", "table", "from", "join", "order", "group",
+        "elif", "lambda", "fn", "pub", "mut", "impl", "match", "use", "mod", "select",
+        "where", "insert", "update", "delete", "create", "table", "join", "order", "group",
     )
 
     private val shellKeywords: Set<String> = setOf(
@@ -77,6 +87,16 @@ object TextSyntaxHighlighter {
         "function", "return", "exit", "export", "local", "readonly", "echo", "set", "unset",
         "true", "false", "in",
     )
+
+    fun isJsonFile(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext == "json" || ext == "json5" || ext == "jsonc"
+    }
+
+    fun isXmlFile(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return ext == "xml" || ext == "html" || ext == "htm" || ext == "xhtml" || ext == "svg" || ext == "plist"
+    }
 
     private fun detectFamily(fileName: String): LangFamily {
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -100,70 +120,54 @@ object TextSyntaxHighlighter {
         }
     }
 
-    fun visualTransformation(
-        fileName: String,
-        palette: SyntaxPalette,
-        searchMatches: List<IntRange>,
-        activeMatchIndex: Int,
-        enableSyntax: Boolean = true,
-    ): VisualTransformation = VisualTransformation { original ->
-        val text = original.text
-        val family = if (enableSyntax && text.length <= MAX_HIGHLIGHT_CHARS) detectFamily(fileName) else LangFamily.NONE
-        if (family == LangFamily.NONE && searchMatches.isEmpty()) {
-            return@VisualTransformation TransformedText(original, OffsetMapping.Identity)
-        }
-        val styled = buildAnnotatedString {
-            append(text)
-            if (family != LangFamily.NONE) {
-                applySyntaxSpans(this, text, family, palette)
-            }
-            searchMatches.forEachIndexed { idx, range ->
-                val start = range.first.coerceIn(0, text.length)
-                val end = (range.last + 1).coerceIn(start, text.length)
-                if (end > start) {
-                    addStyle(
-                        SpanStyle(
-                            background = if (idx == activeMatchIndex) palette.activeMatchBg else palette.matchHighlightBg,
-                        ),
-                        start,
-                        end,
-                    )
-                }
-            }
-        }
-        TransformedText(styled, OffsetMapping.Identity)
+    fun evaluateSkipReason(fileName: String, textLength: Int, maxLineLength: Int): SyntaxSkipReason {
+        if (detectFamily(fileName) == LangFamily.NONE) return SyntaxSkipReason.UNSUPPORTED
+        if (textLength > MAX_HIGHLIGHT_CHARS) return SyntaxSkipReason.FILE_TOO_LARGE
+        if (maxLineLength > MAX_SINGLE_LINE_FOR_SYNTAX) return SyntaxSkipReason.LONG_SINGLE_LINE
+        return SyntaxSkipReason.NONE
     }
 
-    private fun applySyntaxSpans(
-        builder: AnnotatedString.Builder,
+    fun computeSpans(
         text: String,
-        family: LangFamily,
-        palette: SyntaxPalette,
-    ) {
-        val commentStyle = SpanStyle(color = palette.comment)
-        val stringStyle = SpanStyle(color = palette.string)
-        val keywordStyle = SpanStyle(color = palette.keyword, fontWeight = FontWeight.Medium)
-        val numberStyle = SpanStyle(color = palette.number)
-        val keyStyle = SpanStyle(color = palette.key, fontWeight = FontWeight.Medium)
+        fileName: String,
+        palette: SyntaxColorInts,
+        maxLineLength: Int = 0,
+        maxSpans: Int = MAX_SPANS,
+    ): List<SyntaxSpan> {
+        val family = detectFamily(fileName)
+        if (family == LangFamily.NONE || text.isEmpty() || text.length > MAX_HIGHLIGHT_CHARS) {
+            return emptyList()
+        }
+        val effectiveMaxLine = if (maxLineLength > 0) maxLineLength else TextDocumentStore.computeMetrics(text).maxLineLength
+        if (effectiveMaxLine > MAX_SINGLE_LINE_FOR_SYNTAX) {
+            return emptyList()
+        }
+
+        val spans = ArrayList<SyntaxSpan>(minOf(maxSpans, 256))
+        fun emit(start: Int, end: Int, color: Int, bold: Boolean = false): Boolean {
+            if (spans.size >= maxSpans) return false
+            if (end > start) {
+                spans.add(SyntaxSpan(start, end, color, bold))
+            }
+            return spans.size < maxSpans
+        }
 
         when (family) {
-            LangFamily.CONFIG -> highlightConfig(builder, text, commentStyle, keyStyle, stringStyle, numberStyle)
-            LangFamily.MARKDOWN -> highlightMarkdown(builder, text, keywordStyle, stringStyle, commentStyle)
-            LangFamily.XML -> highlightXml(builder, text, keywordStyle, keyStyle, stringStyle, commentStyle)
-            LangFamily.JSON -> highlightJson(builder, text, keyStyle, stringStyle, keywordStyle, numberStyle)
-            LangFamily.SHELL -> highlightCode(builder, text, shellKeywords, hashComment = true, slashComment = false, commentStyle, stringStyle, keywordStyle, numberStyle)
-            LangFamily.CODE -> highlightCode(builder, text, codeKeywords, hashComment = false, slashComment = true, commentStyle, stringStyle, keywordStyle, numberStyle)
+            LangFamily.CONFIG -> highlightConfig(text, palette, ::emit)
+            LangFamily.MARKDOWN -> highlightMarkdown(text, palette, ::emit)
+            LangFamily.XML -> highlightXml(text, palette, ::emit)
+            LangFamily.JSON -> highlightJson(text, palette, ::emit)
+            LangFamily.SHELL -> highlightCode(text, shellKeywords, hashComment = true, slashComment = false, palette, ::emit)
+            LangFamily.CODE -> highlightCode(text, codeKeywords, hashComment = false, slashComment = true, palette, ::emit)
             LangFamily.NONE -> Unit
         }
+        return spans
     }
 
     private fun highlightConfig(
-        builder: AnnotatedString.Builder,
         text: String,
-        commentStyle: SpanStyle,
-        keyStyle: SpanStyle,
-        stringStyle: SpanStyle,
-        numberStyle: SpanStyle,
+        palette: SyntaxColorInts,
+        emit: (Int, Int, Int, Boolean) -> Boolean,
     ) {
         var lineStart = 0
         while (lineStart < text.length) {
@@ -173,20 +177,20 @@ object TextSyntaxHighlighter {
             if (firstNonWs < lineEnd) {
                 val c = text[firstNonWs]
                 if (c == '#' || c == ';') {
-                    builder.addStyle(commentStyle, firstNonWs, lineEnd)
+                    if (!emit(firstNonWs, lineEnd, palette.comment, false)) return
                 } else if (c == '[') {
-                    builder.addStyle(keyStyle, firstNonWs, lineEnd)
+                    if (!emit(firstNonWs, lineEnd, palette.key, true)) return
                 } else {
                     val eq = text.indexOf('=', firstNonWs).takeIf { it in firstNonWs until lineEnd }
                         ?: text.indexOf(':', firstNonWs).takeIf { it in firstNonWs until lineEnd }
                     if (eq != null) {
-                        builder.addStyle(keyStyle, firstNonWs, eq)
+                        if (!emit(firstNonWs, eq, palette.key, false)) return
                         val valStart = (eq + 1).coerceAtMost(lineEnd)
                         val trimmedVal = text.substring(valStart, lineEnd).trim()
                         if (trimmedVal.startsWith("\"") || trimmedVal.startsWith("'")) {
-                            builder.addStyle(stringStyle, valStart, lineEnd)
+                            if (!emit(valStart, lineEnd, palette.string, false)) return
                         } else if (trimmedVal.toDoubleOrNull() != null) {
-                            builder.addStyle(numberStyle, valStart, lineEnd)
+                            if (!emit(valStart, lineEnd, palette.number, false)) return
                         }
                     }
                 }
@@ -196,52 +200,47 @@ object TextSyntaxHighlighter {
     }
 
     private fun highlightMarkdown(
-        builder: AnnotatedString.Builder,
         text: String,
-        headingStyle: SpanStyle,
-        codeStyle: SpanStyle,
-        quoteStyle: SpanStyle,
+        palette: SyntaxColorInts,
+        emit: (Int, Int, Int, Boolean) -> Boolean,
     ) {
         var lineStart = 0
         var inFence = false
         while (lineStart < text.length) {
             val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
-            val line = text.substring(lineStart, lineEnd)
-            val trimmed = line.trimStart()
+            var firstNonWs = lineStart
+            while (firstNonWs < lineEnd && (text[firstNonWs] == ' ' || text[firstNonWs] == '\t')) firstNonWs++
             when {
-                trimmed.startsWith("```") -> {
-                    builder.addStyle(codeStyle, lineStart, lineEnd)
+                text.startsWith("```", firstNonWs) -> {
+                    if (!emit(lineStart, lineEnd, palette.string, false)) return
                     inFence = !inFence
                 }
-                inFence -> builder.addStyle(codeStyle, lineStart, lineEnd)
-                trimmed.startsWith("#") -> builder.addStyle(headingStyle, lineStart, lineEnd)
-                trimmed.startsWith(">") -> builder.addStyle(quoteStyle, lineStart, lineEnd)
+                inFence -> if (!emit(lineStart, lineEnd, palette.string, false)) return
+                firstNonWs < lineEnd && text[firstNonWs] == '#' -> if (!emit(lineStart, lineEnd, palette.keyword, true)) return
+                firstNonWs < lineEnd && text[firstNonWs] == '>' -> if (!emit(lineStart, lineEnd, palette.comment, false)) return
             }
             lineStart = lineEnd + 1
         }
     }
 
     private fun highlightXml(
-        builder: AnnotatedString.Builder,
         text: String,
-        tagStyle: SpanStyle,
-        attrStyle: SpanStyle,
-        stringStyle: SpanStyle,
-        commentStyle: SpanStyle,
+        palette: SyntaxColorInts,
+        emit: (Int, Int, Int, Boolean) -> Boolean,
     ) {
         var i = 0
         val n = text.length
         while (i < n) {
             if (text.startsWith("<!--", i)) {
                 val end = text.indexOf("-->", i + 4).let { if (it < 0) n else it + 3 }
-                builder.addStyle(commentStyle, i, end)
+                if (!emit(i, end, palette.comment, false)) return
                 i = end
             } else if (text[i] == '<') {
                 val close = text.indexOf('>', i + 1).let { if (it < 0) n else it + 1 }
                 var tagEnd = i + 1
                 if (tagEnd < close && (text[tagEnd] == '/' || text[tagEnd] == '?' || text[tagEnd] == '!')) tagEnd++
                 while (tagEnd < close && (text[tagEnd].isLetterOrDigit() || text[tagEnd] in ":_-")) tagEnd++
-                builder.addStyle(tagStyle, i, tagEnd)
+                if (!emit(i, tagEnd, palette.keyword, false)) return
                 var j = tagEnd
                 while (j < close) {
                     if (text[j] == '"' || text[j] == '\'') {
@@ -249,13 +248,13 @@ object TextSyntaxHighlighter {
                         var endQ = j + 1
                         while (endQ < close && text[endQ] != q) endQ++
                         if (endQ < close) endQ++
-                        builder.addStyle(stringStyle, j, endQ)
+                        if (!emit(j, endQ, palette.string, false)) return
                         j = endQ
                     } else if (text[j].isLetter()) {
                         val aStart = j
                         while (j < close && (text[j].isLetterOrDigit() || text[j] in ":_-")) j++
                         if (j < close && text[j] == '=') {
-                            builder.addStyle(attrStyle, aStart, j)
+                            if (!emit(aStart, j, palette.key, false)) return
                         }
                     } else {
                         j++
@@ -269,12 +268,9 @@ object TextSyntaxHighlighter {
     }
 
     private fun highlightJson(
-        builder: AnnotatedString.Builder,
         text: String,
-        keyStyle: SpanStyle,
-        stringStyle: SpanStyle,
-        keywordStyle: SpanStyle,
-        numberStyle: SpanStyle,
+        palette: SyntaxColorInts,
+        emit: (Int, Int, Int, Boolean) -> Boolean,
     ) {
         var i = 0
         val n = text.length
@@ -297,20 +293,20 @@ object TextSyntaxHighlighter {
                     var look = i
                     while (look < n && (text[look] == ' ' || text[look] == '\t')) look++
                     val isKey = look < n && text[look] == ':'
-                    builder.addStyle(if (isKey) keyStyle else stringStyle, start, i)
+                    if (!emit(start, i, if (isKey) palette.key else palette.string, false)) return
                 }
                 c.isDigit() || (c == '-' && i + 1 < n && text[i + 1].isDigit()) -> {
                     val start = i
                     i++
                     while (i < n && (text[i].isDigit() || text[i] in ".eE+-")) i++
-                    builder.addStyle(numberStyle, start, i)
+                    if (!emit(start, i, palette.number, false)) return
                 }
                 c.isLetter() -> {
                     val start = i
                     while (i < n && text[i].isLetter()) i++
                     val word = text.substring(start, i)
                     if (word == "true" || word == "false" || word == "null") {
-                        builder.addStyle(keywordStyle, start, i)
+                        if (!emit(start, i, palette.keyword, false)) return
                     }
                 }
                 else -> i++
@@ -319,15 +315,12 @@ object TextSyntaxHighlighter {
     }
 
     private fun highlightCode(
-        builder: AnnotatedString.Builder,
         text: String,
         keywords: Set<String>,
         hashComment: Boolean,
         slashComment: Boolean,
-        commentStyle: SpanStyle,
-        stringStyle: SpanStyle,
-        keywordStyle: SpanStyle,
-        numberStyle: SpanStyle,
+        palette: SyntaxColorInts,
+        emit: (Int, Int, Int, Boolean) -> Boolean,
     ) {
         var i = 0
         val n = text.length
@@ -336,17 +329,17 @@ object TextSyntaxHighlighter {
             when {
                 slashComment && c == '/' && i + 1 < n && text[i + 1] == '/' -> {
                     val end = text.indexOf('\n', i + 2).let { if (it < 0) n else it }
-                    builder.addStyle(commentStyle, i, end)
+                    if (!emit(i, end, palette.comment, false)) return
                     i = end
                 }
                 slashComment && c == '/' && i + 1 < n && text[i + 1] == '*' -> {
                     val end = text.indexOf("*/", i + 2).let { if (it < 0) n else it + 2 }
-                    builder.addStyle(commentStyle, i, end)
+                    if (!emit(i, end, palette.comment, false)) return
                     i = end
                 }
                 hashComment && c == '#' -> {
                     val end = text.indexOf('\n', i + 1).let { if (it < 0) n else it }
-                    builder.addStyle(commentStyle, i, end)
+                    if (!emit(i, end, palette.comment, false)) return
                     i = end
                 }
                 c == '"' || c == '\'' -> {
@@ -363,19 +356,19 @@ object TextSyntaxHighlighter {
                             i++
                         }
                     }
-                    builder.addStyle(stringStyle, start, i)
+                    if (!emit(start, i, palette.string, false)) return
                 }
                 c.isDigit() -> {
                     val start = i
                     while (i < n && (text[i].isLetterOrDigit() || text[i] in "._xX")) i++
-                    builder.addStyle(numberStyle, start, i)
+                    if (!emit(start, i, palette.number, false)) return
                 }
                 c.isLetter() || c == '_' -> {
                     val start = i
                     while (i < n && (text[i].isLetterOrDigit() || text[i] == '_')) i++
                     val word = text.substring(start, i)
                     if (word in keywords) {
-                        builder.addStyle(keywordStyle, start, i)
+                        if (!emit(start, i, palette.keyword, false)) return
                     }
                 }
                 else -> i++

@@ -202,6 +202,60 @@ class Step4EditorAndImageRouterTest {
         assertEquals(1 to 4, TextDocumentStore.cursorLineAndColumn("abc\ndef", 3))
         assertEquals(2 to 1, TextDocumentStore.cursorLineAndColumn("abc\ndef", 4))
         assertEquals(2 to 3, TextDocumentStore.cursorLineAndColumn("abc\ndef", 6))
+
+        // Coalescing burst typing + memory budget check
+        val coalescing = TextUndoStack("init", maxHistory = 20, maxTotalChars = 100, coalesceWindowMs = 500L)
+        coalescing.record("init1", nowMs = 1_000L)
+        coalescing.record("init12", nowMs = 1_100L)
+        coalescing.record("init123", nowMs = 1_200L)
+        assertEquals("init", coalescing.undo())
+        assertNull(coalescing.undo())
+    }
+
+    @Test
+    fun longSingleLineXmlSkipsHeavySyntaxAndPrettyPrintsCleanly(): Unit {
+        val minifiedXml = buildString {
+            append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
+            append("<hierarchy rotation=\"1\">")
+            repeat(120) { idx ->
+                append("<node index=\"$idx\" text=\"item-$idx\" bounds=\"[0,0][100,40]\"/>")
+            }
+            append("</hierarchy>")
+        }
+        val metrics = TextDocumentStore.computeMetrics(minifiedXml)
+        assertEquals(1, metrics.lineCount)
+        assertTrue(metrics.maxLineLength > TextSyntaxHighlighter.MAX_SINGLE_LINE_FOR_SYNTAX)
+
+        assertEquals(
+            SyntaxSkipReason.LONG_SINGLE_LINE,
+            TextSyntaxHighlighter.evaluateSkipReason("word-window.xml", minifiedXml.length, metrics.maxLineLength),
+        )
+        assertTrue(
+            TextSyntaxHighlighter.computeSpans(
+                text = minifiedXml,
+                fileName = "word-window.xml",
+                palette = SyntaxColorInts.forTheme(isDark = false),
+                maxLineLength = metrics.maxLineLength,
+            ).isEmpty(),
+        )
+
+        val formatted = TextDocumentStore.prettyPrintXml(minifiedXml)
+        val formattedMetrics = TextDocumentStore.computeMetrics(formatted)
+        assertTrue("Formatted XML should split into >100 lines", formattedMetrics.lineCount > 100)
+        assertTrue("Formatted XML lines should be short", formattedMetrics.maxLineLength < 200)
+        assertEquals(
+            SyntaxSkipReason.NONE,
+            TextSyntaxHighlighter.evaluateSkipReason("word-window.xml", formatted.length, formattedMetrics.maxLineLength),
+        )
+        val spans = TextSyntaxHighlighter.computeSpans(
+            text = formatted,
+            fileName = "word-window.xml",
+            palette = SyntaxColorInts.forTheme(isDark = false),
+            maxLineLength = formattedMetrics.maxLineLength,
+            maxSpans = 200,
+        )
+        assertTrue(spans.isNotEmpty())
+        assertTrue("Span count must respect cap", spans.size <= 200)
     }
 
     @Test

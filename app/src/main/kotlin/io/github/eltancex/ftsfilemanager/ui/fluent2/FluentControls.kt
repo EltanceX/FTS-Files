@@ -254,27 +254,38 @@ fun FluentIconButton(
     }
 }
 
+private val CheckboxShape = RoundedCornerShape(FluentTokens.CornerSmall)
+
 @Composable
 fun FluentCheckbox(
     checked: Boolean,
-    onToggle: () -> Unit,
+    onToggle: (() -> Unit)?,
     modifier: Modifier = Modifier,
     contentDescription: String = "选择",
 ) {
     val colors = FluentThemeAccessor.colors
-    val shape = RoundedCornerShape(FluentTokens.CornerSmall)
     Box(
         modifier = modifier
             .size(18.dp)
             .semantics { this.contentDescription = contentDescription }
-            .clip(shape)
+            .clip(CheckboxShape)
             .background(if (checked) colors.accent else colors.layerContent)
             .border(
                 width = FluentTokens.StrokeWidth,
                 color = if (checked) colors.accent else colors.strokeControl,
-                shape = shape,
+                shape = CheckboxShape,
             )
-            .clickable(onClick = onToggle),
+            .then(
+                if (onToggle != null) {
+                    Modifier.clickable(
+                        interactionSource = null,
+                        indication = null,
+                        onClick = onToggle,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (checked) {

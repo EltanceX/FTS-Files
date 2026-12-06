@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -123,20 +124,42 @@ class MainActivity : ComponentActivity() {
             } else {
                 false
             }
-            val uiState by controller.uiState.collectAsState()
-            val liveSessionSnapshot = remember(
-                uiState.primaryTabs,
-                uiState.activePrimaryTabId,
-                uiState.secondaryTab,
-                uiState.isSplitView,
-                uiState.viewMode,
-            ) {
-                controller.exportSessionSnapshot()
+            // Keep State<ExplorerUiState> unread at root scope so selection/scroll updates
+            // never recompose MainActivity/FluentTheme; derivedStateOf only fires on session topology changes.
+            val uiStateHolder = controller.uiState.collectAsState()
+            val liveSessionSnapshot by remember(controller) {
+                derivedStateOf {
+                    val s = uiStateHolder.value
+                    val activeIdx = s.primaryTabs.indexOfFirst { it.id == s.activePrimaryTabId }.coerceAtLeast(0)
+                    io.github.eltancex.ftsfilemanager.settings.ExplorerSessionSnapshot(
+                        primaryTabs = s.primaryTabs.map { tab ->
+                            io.github.eltancex.ftsfilemanager.settings.SavedTabSnapshot(
+                                path = tab.path,
+                                title = tab.title,
+                                backend = tab.backend,
+                                showHidden = tab.showHidden,
+                                sortField = tab.sortField,
+                                sortDirection = tab.sortDirection,
+                            )
+                        },
+                        activePrimaryIndex = activeIdx,
+                        secondaryTab = io.github.eltancex.ftsfilemanager.settings.SavedTabSnapshot(
+                            path = s.secondaryTab.path,
+                            title = s.secondaryTab.title,
+                            backend = s.secondaryTab.backend,
+                            showHidden = s.secondaryTab.showHidden,
+                            sortField = s.secondaryTab.sortField,
+                            sortDirection = s.secondaryTab.sortDirection,
+                        ),
+                        isSplitView = s.isSplitView,
+                        viewMode = s.viewMode,
+                    )
+                }
             }
             LaunchedEffect(liveSessionSnapshot, currentSettings.startupTabPolicy) {
                 if (settingsRepo != null && currentSettings.startupTabPolicy == StartupTabPolicy.RESTORE_HISTORY) {
                     sessionExplicitlyCleared = false
-                    delay(250L)
+                    delay(400L)
                     withContext(Dispatchers.IO) {
                         settingsRepo.saveSession(liveSessionSnapshot)
                     }
@@ -193,6 +216,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     loadThumbnail = if (useMock) null else previewLoader::loadThumbnail,
+                    getCachedThumbnail = if (useMock) null else previewLoader::getCachedThumbnail,
                     settings = currentSettings,
                     hasSavedSession = hasSavedSession,
                     onUpdateSettings = ::updateSettings,

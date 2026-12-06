@@ -1,9 +1,11 @@
 package io.github.eltancex.ftsfilemanager.ui.fluent2
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -11,7 +13,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -567,80 +568,95 @@ fun FluentFileBadgeIcon(
     size: Dp = 20.dp,
 ) {
     val colors = FluentThemeAccessor.colors
-    Canvas(modifier = modifier.size(size)) {
-        when (category) {
-            FileIconCategory.FOLDER -> drawWin11Folder(colors.folderAmber, colors.folderAmberFront)
-            FileIconCategory.SYMLINK -> {
-                drawWin11Folder(colors.symlinkCyan.copy(alpha = 0.75f), colors.symlinkCyan)
+    Spacer(
+        modifier = modifier
+            .size(size)
+            .drawWithCache {
                 val w = this.size.width
                 val h = this.size.height
-                val stroke = Stroke(width = w * 0.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                drawPath(
-                    Path().apply {
-                        moveTo(w * 0.52f, h * 0.74f)
-                        lineTo(w * 0.78f, h * 0.48f)
-                        moveTo(w * 0.58f, h * 0.48f)
-                        lineTo(w * 0.78f, h * 0.48f)
-                        lineTo(w * 0.78f, h * 0.68f)
-                    },
-                    Color.White,
-                    style = stroke,
-                )
-            }
-            FileIconCategory.CODE -> drawWin11FileSheet(colors.codeBlue, colors.layerContent)
-            FileIconCategory.DOCUMENT -> drawWin11FileSheet(colors.accent, colors.layerContent)
-            FileIconCategory.ARCHIVE -> drawWin11FileSheet(colors.archivePurple, colors.layerContent)
-            FileIconCategory.IMAGE -> drawWin11FileSheet(colors.imageGreen, colors.layerContent)
-            FileIconCategory.APK -> drawWin11FileSheet(colors.apkTeal, colors.layerContent)
-            FileIconCategory.BINARY -> drawWin11FileSheet(colors.textSecondary, colors.layerContent)
-        }
-    }
-}
-
-private fun DrawScope.drawWin11Folder(backColor: Color, frontColor: Color) {
-    val w = size.width
-    val h = size.height
-    val back = Path().apply {
-        moveTo(w * 0.1f, h * 0.24f)
-        lineTo(w * 0.42f, h * 0.24f)
-        lineTo(w * 0.52f, h * 0.34f)
-        lineTo(w * 0.9f, h * 0.34f)
-        lineTo(w * 0.9f, h * 0.82f)
-        lineTo(w * 0.1f, h * 0.82f)
-        close()
-    }
-    drawPath(back, backColor)
-    drawRoundRect(
-        color = frontColor,
-        topLeft = Offset(w * 0.1f, h * 0.4f),
-        size = Size(w * 0.8f, h * 0.44f),
-        cornerRadius = CornerRadius(w * 0.1f, w * 0.1f),
+                when (category) {
+                    FileIconCategory.FOLDER -> {
+                        val back = buildWin11FolderBackPath(w, h)
+                        val frontTopLeft = Offset(w * 0.1f, h * 0.4f)
+                        val frontSize = Size(w * 0.8f, h * 0.44f)
+                        val frontCorner = CornerRadius(w * 0.1f, w * 0.1f)
+                        val backColor = colors.folderAmber
+                        val frontColor = colors.folderAmberFront
+                        onDrawBehind {
+                            drawPath(back, backColor)
+                            drawRoundRect(frontColor, frontTopLeft, frontSize, frontCorner)
+                        }
+                    }
+                    FileIconCategory.SYMLINK -> {
+                        val back = buildWin11FolderBackPath(w, h)
+                        val frontTopLeft = Offset(w * 0.1f, h * 0.4f)
+                        val frontSize = Size(w * 0.8f, h * 0.44f)
+                        val frontCorner = CornerRadius(w * 0.1f, w * 0.1f)
+                        val stroke = Stroke(width = w * 0.1f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val arrow = Path().apply {
+                            moveTo(w * 0.52f, h * 0.74f)
+                            lineTo(w * 0.78f, h * 0.48f)
+                            moveTo(w * 0.58f, h * 0.48f)
+                            lineTo(w * 0.78f, h * 0.48f)
+                            lineTo(w * 0.78f, h * 0.68f)
+                        }
+                        val backColor = colors.symlinkCyan.copy(alpha = 0.75f)
+                        val frontColor = colors.symlinkCyan
+                        onDrawBehind {
+                            drawPath(back, backColor)
+                            drawRoundRect(frontColor, frontTopLeft, frontSize, frontCorner)
+                            drawPath(arrow, Color.White, style = stroke)
+                        }
+                    }
+                    else -> {
+                        val accent = when (category) {
+                            FileIconCategory.CODE -> colors.codeBlue
+                            FileIconCategory.DOCUMENT -> colors.accent
+                            FileIconCategory.ARCHIVE -> colors.archivePurple
+                            FileIconCategory.IMAGE -> colors.imageGreen
+                            FileIconCategory.APK -> colors.apkTeal
+                            else -> colors.textSecondary
+                        }
+                        val pageFill = colors.layerContent
+                        val accentFold = accent.copy(alpha = 0.7f)
+                        val stroke = Stroke(width = w * 0.08f, join = StrokeJoin.Round)
+                        val sheet = Path().apply {
+                            moveTo(w * 0.2f, h * 0.12f)
+                            lineTo(w * 0.6f, h * 0.12f)
+                            lineTo(w * 0.82f, h * 0.34f)
+                            lineTo(w * 0.82f, h * 0.88f)
+                            lineTo(w * 0.2f, h * 0.88f)
+                            close()
+                        }
+                        val fold = Path().apply {
+                            moveTo(w * 0.58f, h * 0.12f)
+                            lineTo(w * 0.58f, h * 0.36f)
+                            lineTo(w * 0.82f, h * 0.36f)
+                        }
+                        val l1Start = Offset(w * 0.32f, h * 0.54f)
+                        val l1End = Offset(w * 0.68f, h * 0.54f)
+                        val l2Start = Offset(w * 0.32f, h * 0.7f)
+                        val l2End = Offset(w * 0.56f, h * 0.7f)
+                        val lineW = w * 0.09f
+                        onDrawBehind {
+                            drawPath(sheet, pageFill)
+                            drawPath(sheet, accent, style = stroke)
+                            drawPath(fold, accentFold, style = stroke)
+                            drawLine(accent, l1Start, l1End, lineW, StrokeCap.Round)
+                            drawLine(accentFold, l2Start, l2End, lineW, StrokeCap.Round)
+                        }
+                    }
+                }
+            },
     )
 }
 
-private fun DrawScope.drawWin11FileSheet(accent: Color, pageFill: Color) {
-    val w = size.width
-    val h = size.height
-    val stroke = Stroke(width = w * 0.08f, join = StrokeJoin.Round)
-    val sheet = Path().apply {
-        moveTo(w * 0.2f, h * 0.12f)
-        lineTo(w * 0.6f, h * 0.12f)
-        lineTo(w * 0.82f, h * 0.34f)
-        lineTo(w * 0.82f, h * 0.88f)
-        lineTo(w * 0.2f, h * 0.88f)
-        close()
-    }
-    drawPath(sheet, pageFill)
-    drawPath(sheet, accent, style = stroke)
-    drawPath(
-        Path().apply {
-            moveTo(w * 0.58f, h * 0.12f)
-            lineTo(w * 0.58f, h * 0.36f)
-            lineTo(w * 0.82f, h * 0.36f)
-        },
-        accent.copy(alpha = 0.7f),
-        style = stroke,
-    )
-    drawLine(accent, Offset(w * 0.32f, h * 0.54f), Offset(w * 0.68f, h * 0.54f), w * 0.09f, StrokeCap.Round)
-    drawLine(accent.copy(alpha = 0.7f), Offset(w * 0.32f, h * 0.7f), Offset(w * 0.56f, h * 0.7f), w * 0.09f, StrokeCap.Round)
+private fun buildWin11FolderBackPath(w: Float, h: Float): Path = Path().apply {
+    moveTo(w * 0.1f, h * 0.24f)
+    lineTo(w * 0.42f, h * 0.24f)
+    lineTo(w * 0.52f, h * 0.34f)
+    lineTo(w * 0.9f, h * 0.34f)
+    lineTo(w * 0.9f, h * 0.82f)
+    lineTo(w * 0.1f, h * 0.82f)
+    close()
 }

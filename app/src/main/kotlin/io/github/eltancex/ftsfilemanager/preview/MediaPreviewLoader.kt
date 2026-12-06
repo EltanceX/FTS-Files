@@ -14,33 +14,49 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
 class MediaPreviewLoader(
     private val context: Context,
 ) {
-    private val cache = object : LruCache<String, ImageBitmap>(12 * 1024) {
+    private val cache = object : LruCache<String, ImageBitmap>(16 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
             val bytes = value.width.toLong() * value.height.toLong() * 4L
             return (bytes / 1024L).toInt().coerceAtLeast(1)
         }
     }
 
+    // Cap concurrent heavy image/video/APK thumbnail decodes so fast fling never saturates CPU cores
+    private val decodeSemaphore = Semaphore(permits = 2)
+
+    private fun cacheKey(entry: FsEntry, targetPx: Int): String =
+        "${entry.path}:${entry.modifiedEpochMs}:$targetPx"
+
+    fun getCachedThumbnail(entry: FsEntry, targetPx: Int): ImageBitmap? {
+        if (!entry.supportsThumbnail) return null
+        return cache.get(cacheKey(entry, targetPx))
+    }
+
     suspend fun loadThumbnail(entry: FsEntry, targetPx: Int): ImageBitmap? {
         if (!entry.supportsThumbnail) return null
-        val key = "${entry.path}:${entry.modifiedEpochMs}:$targetPx"
+        val key = cacheKey(entry, targetPx)
         cache.get(key)?.let { return it }
 
-        val decoded = withContext(Dispatchers.IO) {
-            runCatching {
-                when (entry.extensionLower) {
-                    "png", "jpg", "jpeg", "webp", "gif", "bmp" -> decodeImageSampled(entry.path, targetPx)
-                    "mp4", "mkv", "mov", "webm" -> decodeVideoThumb(entry.path, targetPx)
-                    "apk" -> decodeApkIcon(entry.path, targetPx)
-                    else -> null
-                }
-            }.getOrNull()
+        val decoded = decodeSemaphore.withPermit {
+            cache.get(key)?.let { return it }
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    when (entry.extensionLower) {
+                        "png", "jpg", "jpeg", "webp", "gif", "bmp" -> decodeImageSampled(entry.path, targetPx)
+                        "mp4", "mkv", "mov", "webm" -> decodeVideoThumb(entry.path, targetPx)
+                        "apk" -> decodeApkIcon(entry.path, targetPx)
+                        else -> null
+                    }
+                }.getOrNull()
+            }
         } ?: return null
 
         val imageBitmap = decoded.asImageBitmap()
@@ -58,7 +74,7 @@ class MediaPreviewLoader(
         }
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inPreferredConfig = Bitmap.Config.RGB_565
         }
         return BitmapFactory.decodeFile(path, opts)
     }

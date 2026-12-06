@@ -1,5 +1,6 @@
 package io.github.eltancex.ftsfilemanager.ui.editor
 
+import android.view.ViewGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,8 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,7 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -47,16 +45,15 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.eltancex.ftsfilemanager.devtools.PagedFileReader
 import io.github.eltancex.ftsfilemanager.editor.LineEnding
-import io.github.eltancex.ftsfilemanager.editor.SyntaxPalette
+import io.github.eltancex.ftsfilemanager.editor.SyntaxColorInts
+import io.github.eltancex.ftsfilemanager.editor.SyntaxSkipReason
 import io.github.eltancex.ftsfilemanager.editor.TextDocumentStore
 import io.github.eltancex.ftsfilemanager.editor.TextLoadOutcome
 import io.github.eltancex.ftsfilemanager.editor.TextSyntaxHighlighter
@@ -79,8 +76,11 @@ import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private class EditorViewHolder(var view: FastCodeEditorView? = null)
 
 @Composable
 fun FluentTextEditorDialog(
@@ -99,36 +99,56 @@ fun FluentTextEditorDialog(
     val typography = FluentThemeAccessor.typography
     val scope = rememberCoroutineScope()
     val findFocusRequester = remember { FocusRequester() }
+    val editorHolder = remember(entry.path, backend) { EditorViewHolder() }
 
     var isLoading by remember(entry.path, backend) { mutableStateOf(true) }
     var loadOutcome by remember(entry.path, backend) { mutableStateOf<TextLoadOutcome?>(null) }
     var reloadSeq by remember(entry.path, backend) { mutableIntStateOf(0) }
 
-    var fieldValue by remember(entry.path, backend) { mutableStateOf(TextFieldValue("")) }
+    var initialLoadedText by remember(entry.path, backend) { mutableStateOf("") }
+    var initialTextAppliedToView by remember(entry.path, backend) { mutableStateOf(false) }
+
     var savedBaselineText by remember(entry.path, backend) { mutableStateOf("") }
     var savedBaselineEnding by remember(entry.path, backend) { mutableStateOf(LineEnding.LF) }
     var lineEnding by remember(entry.path, backend) { mutableStateOf(LineEnding.LF) }
     var hasUtf8Bom by remember(entry.path, backend) { mutableStateOf(false) }
     var lastByteSize by remember(entry.path, backend) { mutableLongStateOf(entry.sizeBytes ?: 0L) }
 
-    val undoStack = remember(entry.path, backend) { TextUndoStack("") }
+    var isDirty by remember(entry.path, backend) { mutableStateOf(false) }
+    var textRevision by remember(entry.path, backend) { mutableIntStateOf(0) }
+    var charCount by remember(entry.path, backend) { mutableIntStateOf(0) }
+    var totalLines by remember(entry.path, backend) { mutableIntStateOf(1) }
+    var maxLineLength by remember(entry.path, backend) { mutableIntStateOf(0) }
+    var cursorLine by remember(entry.path, backend) { mutableIntStateOf(1) }
+    var cursorCol by remember(entry.path, backend) { mutableIntStateOf(1) }
+
+    // Coalescing, memory-bounded undo stack (no full-text copy on every rapid keystroke!)
+    val undoStack = remember(entry.path, backend) {
+        TextUndoStack(initialText = "", maxHistory = 60, maxTotalChars = 6 * 1024 * 1024, coalesceWindowMs = 650L)
+    }
     var undoVersion by remember(entry.path, backend) { mutableIntStateOf(0) }
 
     var wordWrap by remember(entry.path) { mutableStateOf(true) }
+    var showLineNumbers by remember(entry.path) { mutableStateOf(true) }
     var syntaxEnabled by remember(entry.path) { mutableStateOf(true) }
     var showFindBar by remember(entry.path) { mutableStateOf(false) }
     var findQuery by remember(entry.path) { mutableStateOf("") }
     var replaceQuery by remember(entry.path) { mutableStateOf("") }
     var matchCase by remember(entry.path) { mutableStateOf(false) }
+    var searchMatches by remember(entry.path) { mutableStateOf<List<IntRange>>(emptyList()) }
     var activeMatchIndex by remember(entry.path) { mutableIntStateOf(0) }
 
     var isSaving by remember(entry.path, backend) { mutableStateOf(false) }
+    var isFormatting by remember(entry.path, backend) { mutableStateOf(false) }
     var statusNotice by remember(entry.path, backend) { mutableStateOf<String?>(null) }
     var showUnsavedConfirm by remember(entry.path, backend) { mutableStateOf(false) }
+
+    val syntaxPalette = remember(isDarkTheme) { SyntaxColorInts.forTheme(isDarkTheme) }
 
     LaunchedEffect(entry.path, backend, reloadSeq) {
         isLoading = true
         statusNotice = null
+        initialTextAppliedToView = false
         val outcome = withContext(Dispatchers.IO) {
             TextDocumentStore.load(
                 path = entry.path,
@@ -139,55 +159,187 @@ fun FluentTextEditorDialog(
         loadOutcome = outcome
         if (outcome is TextLoadOutcome.Success) {
             val doc = outcome.document
-            fieldValue = TextFieldValue(doc.text)
+            initialLoadedText = doc.text
             savedBaselineText = doc.text
             savedBaselineEnding = doc.lineEnding
             lineEnding = doc.lineEnding
             hasUtf8Bom = doc.hasUtf8Bom
             lastByteSize = doc.byteSize
+            charCount = doc.text.length
+            totalLines = doc.lineCount
+            maxLineLength = doc.maxLineLength
+            cursorLine = 1
+            cursorCol = 1
+            isDirty = false
             undoStack.reset(doc.text)
             undoVersion++
+            textRevision++
+            if (doc.maxLineLength > TextSyntaxHighlighter.MAX_SINGLE_LINE_FOR_SYNTAX) {
+                statusNotice = "检测到超长单行 (${doc.maxLineLength} 字符)，已自动启用极速纯文本模式"
+            }
+            editorHolder.view?.let { view ->
+                view.setDocumentTextProgrammatically(doc.text, 0, 0)
+                initialTextAppliedToView = true
+            }
         }
         isLoading = false
     }
 
     val isLoadedEditable = loadOutcome is TextLoadOutcome.Success && !isReadOnlyMount
-    val isDirty = loadOutcome is TextLoadOutcome.Success &&
-        (fieldValue.text != savedBaselineText || lineEnding != savedBaselineEnding)
-
-    val searchMatches = remember(fieldValue.text, findQuery, matchCase, showFindBar) {
-        if (!showFindBar || findQuery.isEmpty()) emptyList()
-        else TextDocumentStore.findAllMatches(fieldValue.text, findQuery, ignoreCase = !matchCase)
+    val effectiveDirty = isDirty || (loadOutcome is TextLoadOutcome.Success && lineEnding != savedBaselineEnding)
+    val syntaxSkipReason = remember(entry.name, charCount, maxLineLength) {
+        TextSyntaxHighlighter.evaluateSkipReason(entry.name, charCount, maxLineLength)
     }
+    val canFormatXml = remember(entry.name) { TextSyntaxHighlighter.isXmlFile(entry.name) }
+    val canFormatJson = remember(entry.name) { TextSyntaxHighlighter.isJsonFile(entry.name) }
 
-    LaunchedEffect(searchMatches.size) {
-        if (searchMatches.isEmpty()) {
-            activeMatchIndex = 0
-        } else if (activeMatchIndex >= searchMatches.size) {
-            activeMatchIndex = 0
+    // Debounced background syntax highlighting & undo snapshot sync (0ms main-thread blocking while typing!)
+    LaunchedEffect(textRevision, syntaxEnabled, isDarkTheme, syntaxSkipReason, loadOutcome) {
+        if (loadOutcome !is TextLoadOutcome.Success) return@LaunchedEffect
+        val view = editorHolder.view ?: return@LaunchedEffect
+        if (textRevision > 1) {
+            delay(140L)
         }
-    }
-
-    fun applyTextMutation(nextText: String, nextSelection: TextRange? = null) {
-        if (nextText != fieldValue.text) {
-            undoStack.record(nextText)
+        val snapshot = view.currentTextString()
+        val snapshotLen = snapshot.length
+        // Keep undo stack and dirty state synced without copying full text on every single keystroke
+        if (snapshot != undoStack.current) {
+            undoStack.record(snapshot)
             undoVersion++
         }
-        val sel = nextSelection ?: TextRange(fieldValue.selection.start.coerceIn(0, nextText.length))
-        fieldValue = TextFieldValue(text = nextText, selection = sel)
+        val metrics = withContext(Dispatchers.Default) { TextDocumentStore.computeMetrics(snapshot) }
+        totalLines = metrics.lineCount
+        maxLineLength = metrics.maxLineLength
+        isDirty = snapshot != savedBaselineText
+
+        val currentSkip = TextSyntaxHighlighter.evaluateSkipReason(entry.name, snapshotLen, metrics.maxLineLength)
+        if (!syntaxEnabled || currentSkip != SyntaxSkipReason.NONE) {
+            view.clearSyntaxSpans()
+            return@LaunchedEffect
+        }
+        val spans = withContext(Dispatchers.Default) {
+            TextSyntaxHighlighter.computeSpans(
+                text = snapshot,
+                fileName = entry.name,
+                palette = syntaxPalette,
+                maxLineLength = metrics.maxLineLength,
+            )
+        }
+        editorHolder.view?.applySyntaxSpans(spans, expectedLength = snapshotLen)
+    }
+
+    // Debounced background search matching + native highlight spans
+    LaunchedEffect(showFindBar, findQuery, matchCase, textRevision, isDarkTheme) {
+        val view = editorHolder.view
+        if (!showFindBar || findQuery.isEmpty() || loadOutcome !is TextLoadOutcome.Success || view == null) {
+            searchMatches = emptyList()
+            activeMatchIndex = 0
+            view?.applySearchHighlights(emptyList(), 0, syntaxPalette.matchHighlightBg, syntaxPalette.activeMatchBg)
+            return@LaunchedEffect
+        }
+        delay(90L)
+        val snapshot = view.currentTextString()
+        val found = withContext(Dispatchers.Default) {
+            TextDocumentStore.findAllMatches(snapshot, findQuery, ignoreCase = !matchCase)
+        }
+        searchMatches = found
+        val safeIdx = if (found.isEmpty()) 0 else activeMatchIndex.coerceIn(0, found.lastIndex)
+        activeMatchIndex = safeIdx
+        editorHolder.view?.applySearchHighlights(
+            matches = found,
+            activeIndex = safeIdx,
+            matchBgArgb = syntaxPalette.matchHighlightBg,
+            activeBgArgb = syntaxPalette.activeMatchBg,
+        )
     }
 
     fun jumpToMatch(index: Int) {
+        val view = editorHolder.view ?: return
         if (searchMatches.isEmpty()) return
         val safeIdx = ((index % searchMatches.size) + searchMatches.size) % searchMatches.size
         activeMatchIndex = safeIdx
         val range = searchMatches[safeIdx]
-        fieldValue = fieldValue.copy(selection = TextRange(range.first, range.last + 1))
+        view.applySearchHighlights(
+            matches = searchMatches,
+            activeIndex = safeIdx,
+            matchBgArgb = syntaxPalette.matchHighlightBg,
+            activeBgArgb = syntaxPalette.activeMatchBg,
+        )
+        view.selectAndScrollToRange(range.first, range.last + 1)
+    }
+
+    fun applyProgrammaticDocumentUpdate(nextText: String, selectionStart: Int = 0, forceUndoSnapshot: Boolean = true) {
+        val view = editorHolder.view ?: return
+        undoStack.record(nextText, forceSnapshot = forceUndoSnapshot)
+        undoVersion++
+        view.setDocumentTextProgrammatically(nextText, selectionStart, selectionStart)
+        charCount = nextText.length
+        totalLines = view.currentLineCount()
+        isDirty = nextText != savedBaselineText
+        textRevision++
+    }
+
+    fun performUndo() {
+        if (!isLoadedEditable) return
+        val view = editorHolder.view ?: return
+        val cur = view.currentTextString()
+        if (cur != undoStack.current) {
+            undoStack.record(cur, forceSnapshot = true)
+        }
+        val undone = undoStack.undo() ?: return
+        undoVersion++
+        view.setDocumentTextProgrammatically(undone, undone.length.coerceAtMost(view.selectionStart))
+        charCount = undone.length
+        totalLines = view.currentLineCount()
+        isDirty = undone != savedBaselineText
+        textRevision++
+    }
+
+    fun performRedo() {
+        if (!isLoadedEditable) return
+        val view = editorHolder.view ?: return
+        val redone = undoStack.redo() ?: return
+        undoVersion++
+        view.setDocumentTextProgrammatically(redone, redone.length.coerceAtMost(view.selectionStart))
+        charCount = redone.length
+        totalLines = view.currentLineCount()
+        isDirty = redone != savedBaselineText
+        textRevision++
+    }
+
+    fun performFormatDocument() {
+        if (!isLoadedEditable || isFormatting) return
+        val view = editorHolder.view ?: return
+        val currentText = view.currentTextString()
+        if (currentText.isBlank()) return
+        isFormatting = true
+        scope.launch {
+            val formatted = withContext(Dispatchers.Default) {
+                when {
+                    canFormatXml -> TextDocumentStore.prettyPrintXml(currentText)
+                    canFormatJson -> {
+                        val res = PagedFileReader.prettyPrintJson(currentText)
+                        if (res.valid) res.formatted else null
+                    }
+                    else -> null
+                }
+            }
+            isFormatting = false
+            if (formatted == null) {
+                statusNotice = "格式化失败：内容不是有效的标准格式"
+            } else if (formatted == currentText) {
+                statusNotice = "当前文档已是格式化排版"
+            } else {
+                applyProgrammaticDocumentUpdate(formatted, selectionStart = 0, forceUndoSnapshot = true)
+                statusNotice = "已格式化排版 (${view.currentLineCount()} 行)"
+            }
+        }
     }
 
     fun performSave(closeAfter: Boolean = false) {
         if (!isLoadedEditable || isSaving) return
-        val snapshotText = fieldValue.text
+        val view = editorHolder.view ?: return
+        val snapshotText = view.currentTextString()
         val snapshotEnding = lineEnding
         val snapshotBom = hasUtf8Bom
         isSaving = true
@@ -208,6 +360,7 @@ fun FluentTextEditorDialog(
                     savedBaselineText = snapshotText
                     savedBaselineEnding = snapshotEnding
                     lastByteSize = written
+                    isDirty = false
                     statusNotice = "已保存 (${PathFormat.formatBytes(written)})"
                     onSaved(entry.path, written)
                     if (closeAfter) {
@@ -223,44 +376,26 @@ fun FluentTextEditorDialog(
     }
 
     fun requestClose() {
-        if (isDirty) {
+        if (effectiveDirty) {
             showUnsavedConfirm = true
         } else {
             onDismiss()
         }
     }
 
-    val syntaxPalette = remember(isDarkTheme) { SyntaxPalette.forTheme(isDarkTheme) }
-    val visualTransformation = remember(
-        entry.name,
-        syntaxPalette,
-        searchMatches,
-        activeMatchIndex,
-        syntaxEnabled,
-    ) {
-        TextSyntaxHighlighter.visualTransformation(
-            fileName = entry.name,
-            palette = syntaxPalette,
-            searchMatches = searchMatches,
-            activeMatchIndex = activeMatchIndex,
-            enableSyntax = syntaxEnabled,
-        )
-    }
-
-    val (cursorLine, cursorCol) = remember(fieldValue.text, fieldValue.selection.start) {
-        TextDocumentStore.cursorLineAndColumn(fieldValue.text, fieldValue.selection.start)
-    }
-    val totalLines = remember(fieldValue.text) {
-        if (fieldValue.text.isEmpty()) 1 else fieldValue.text.count { it == '\n' } + 1
-    }
-
     val shape = RoundedCornerShape(FluentTokens.CornerDialog)
+    val textColorArgb = colors.textPrimary.toArgb()
+    val contentBgArgb = colors.layerContent.toArgb()
+    val gutterBgArgb = colors.layerChrome.toArgb()
+    val gutterTextArgb = colors.textSecondary.toArgb()
+    val gutterDividerArgb = colors.strokeDivider.toArgb()
+    val selectionBgArgb = colors.accent.copy(alpha = 0.28f).toArgb()
 
     Dialog(
         onDismissRequest = ::requestClose,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            dismissOnClickOutside = !isDirty,
+            dismissOnClickOutside = !effectiveDirty,
         ),
     ) {
         BoxWithConstraints(
@@ -275,27 +410,15 @@ fun FluentTextEditorDialog(
                             true
                         }
                         event.isCtrlPressed && event.isShiftPressed && event.key == Key.Z -> {
-                            val redone = undoStack.redo()
-                            if (redone != null) {
-                                undoVersion++
-                                fieldValue = TextFieldValue(redone, TextRange(redone.length))
-                            }
+                            performRedo()
                             true
                         }
                         event.isCtrlPressed && event.key == Key.Y -> {
-                            val redone = undoStack.redo()
-                            if (redone != null) {
-                                undoVersion++
-                                fieldValue = TextFieldValue(redone, TextRange(redone.length))
-                            }
+                            performRedo()
                             true
                         }
                         event.isCtrlPressed && event.key == Key.Z -> {
-                            val undone = undoStack.undo()
-                            if (undone != null) {
-                                undoVersion++
-                                fieldValue = TextFieldValue(undone, TextRange(undone.length))
-                            }
+                            performUndo()
                             true
                         }
                         event.isCtrlPressed && (event.key == Key.F || event.key == Key.H) -> {
@@ -349,7 +472,7 @@ fun FluentTextEditorDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (isDirty) {
+                            if (effectiveDirty) {
                                 Box(
                                     modifier = Modifier
                                         .size(8.dp)
@@ -400,39 +523,26 @@ fun FluentTextEditorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    // Read undoVersion so button enabled states recompose immediately on undo/redo
                     @Suppress("UNUSED_EXPRESSION")
                     undoVersion
                     FluentButton(
                         label = if (isSaving) "保存中…" else "保存 (Ctrl+S)",
                         leadingIcon = FluentIcon.Check,
-                        variant = if (isDirty) FluentButtonVariant.ACCENT else FluentButtonVariant.STANDARD,
-                        enabled = isLoadedEditable && !isSaving && isDirty,
+                        variant = if (effectiveDirty) FluentButtonVariant.ACCENT else FluentButtonVariant.STANDARD,
+                        enabled = isLoadedEditable && !isSaving && effectiveDirty,
                         onClick = { performSave(closeAfter = false) },
                         modifier = Modifier.testTag("editor_save_btn"),
                     )
                     FluentButton(
                         label = "撤销",
-                        enabled = isLoadedEditable && undoStack.canUndo,
-                        onClick = {
-                            val undone = undoStack.undo()
-                            if (undone != null) {
-                                undoVersion++
-                                fieldValue = TextFieldValue(undone, TextRange(undone.length))
-                            }
-                        },
+                        enabled = isLoadedEditable && (undoStack.canUndo || isDirty),
+                        onClick = ::performUndo,
                         modifier = Modifier.testTag("editor_undo_btn"),
                     )
                     FluentButton(
                         label = "重做",
                         enabled = isLoadedEditable && undoStack.canRedo,
-                        onClick = {
-                            val redone = undoStack.redo()
-                            if (redone != null) {
-                                undoVersion++
-                                fieldValue = TextFieldValue(redone, TextRange(redone.length))
-                            }
-                        },
+                        onClick = ::performRedo,
                         modifier = Modifier.testTag("editor_redo_btn"),
                     )
                     FluentVerticalDivider(height = 20.dp)
@@ -451,14 +561,34 @@ fun FluentTextEditorDialog(
                         onClick = { wordWrap = !wordWrap },
                         modifier = Modifier.testTag("editor_wrap_toggle"),
                     )
-                    val overHighlightCap = fieldValue.text.length > TextSyntaxHighlighter.MAX_HIGHLIGHT_CHARS
                     FluentButton(
-                        label = if (overHighlightCap) "纯文本(大文件)" else "语法着色",
-                        active = syntaxEnabled && !overHighlightCap,
-                        enabled = loadOutcome is TextLoadOutcome.Success && !overHighlightCap,
+                        label = "行号",
+                        active = showLineNumbers,
+                        enabled = loadOutcome is TextLoadOutcome.Success,
+                        onClick = { showLineNumbers = !showLineNumbers },
+                        modifier = Modifier.testTag("editor_gutter_toggle"),
+                    )
+                    val syntaxAvailable = syntaxSkipReason == SyntaxSkipReason.NONE
+                    FluentButton(
+                        label = if (syntaxAvailable) "语法着色" else syntaxSkipReason.badgeLabel,
+                        active = syntaxEnabled && syntaxAvailable,
+                        enabled = loadOutcome is TextLoadOutcome.Success && syntaxAvailable,
                         onClick = { syntaxEnabled = !syntaxEnabled },
                         modifier = Modifier.testTag("editor_syntax_toggle"),
                     )
+                    if (isLoadedEditable && (canFormatXml || canFormatJson)) {
+                        FluentButton(
+                            label = if (isFormatting) "格式化中…" else if (canFormatXml) "格式化 XML" else "格式化 JSON",
+                            variant = if (syntaxSkipReason == SyntaxSkipReason.LONG_SINGLE_LINE) {
+                                FluentButtonVariant.ACCENT
+                            } else {
+                                FluentButtonVariant.STANDARD
+                            },
+                            enabled = !isFormatting,
+                            onClick = ::performFormatDocument,
+                            modifier = Modifier.testTag("editor_format_btn"),
+                        )
+                    }
                     FluentButton(
                         label = lineEnding.label,
                         enabled = isLoadedEditable,
@@ -566,11 +696,17 @@ fun FluentTextEditorDialog(
                                     label = "替换当前",
                                     enabled = searchMatches.isNotEmpty(),
                                     onClick = {
+                                        val view = editorHolder.view ?: return@FluentButton
                                         val range = searchMatches.getOrNull(activeMatchIndex) ?: return@FluentButton
-                                        val current = fieldValue.text
-                                        val replaced = current.replaceRange(range.first, range.last + 1, replaceQuery)
-                                        val nextPos = range.first + replaceQuery.length
-                                        applyTextMutation(replaced, TextRange(nextPos))
+                                        undoStack.record(view.currentTextString(), forceSnapshot = true)
+                                        view.replaceRangeProgrammatically(range.first, range.last + 1, replaceQuery)
+                                        val nextStr = view.currentTextString()
+                                        undoStack.record(nextStr, forceSnapshot = true)
+                                        undoVersion++
+                                        charCount = nextStr.length
+                                        totalLines = view.currentLineCount()
+                                        isDirty = nextStr != savedBaselineText
+                                        textRevision++
                                         statusNotice = "已替换 1 处"
                                     },
                                 )
@@ -578,15 +714,21 @@ fun FluentTextEditorDialog(
                                     label = "全部替换",
                                     enabled = searchMatches.isNotEmpty(),
                                     onClick = {
-                                        val (replaced, count) = TextDocumentStore.replaceAll(
-                                            text = fieldValue.text,
-                                            query = findQuery,
-                                            replacement = replaceQuery,
-                                            ignoreCase = !matchCase,
-                                        )
-                                        if (count > 0) {
-                                            applyTextMutation(replaced, TextRange(0))
-                                            statusNotice = "已全部替换 $count 处"
+                                        val view = editorHolder.view ?: return@FluentButton
+                                        val current = view.currentTextString()
+                                        scope.launch {
+                                            val (replaced, count) = withContext(Dispatchers.Default) {
+                                                TextDocumentStore.replaceAll(
+                                                    text = current,
+                                                    query = findQuery,
+                                                    replacement = replaceQuery,
+                                                    ignoreCase = !matchCase,
+                                                )
+                                            }
+                                            if (count > 0) {
+                                                applyProgrammaticDocumentUpdate(replaced, selectionStart = 0, forceUndoSnapshot = true)
+                                                statusNotice = "已全部替换 $count 处"
+                                            }
                                         }
                                     },
                                     modifier = Modifier.testTag("editor_replace_all_btn"),
@@ -598,7 +740,7 @@ fun FluentTextEditorDialog(
 
                 FluentHorizontalDivider()
 
-                // 4. Main editor body
+                // 4. Main editor body backed by incremental DynamicLayout EditText
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -690,83 +832,65 @@ fun FluentTextEditorDialog(
                             }
                         }
                         loadOutcome is TextLoadOutcome.Success -> {
-                            val verticalScroll = rememberScrollState()
-                            val horizontalScroll = rememberScrollState()
-                            val editorTextStyle = typography.monoCaption.copy(
-                                color = colors.textPrimary,
-                                fontSize = 13.sp,
-                                lineHeight = 20.sp,
-                            )
-                            val showLineGutter = !wordWrap && totalLines <= 5000
-                            val gutterText = remember(totalLines, showLineGutter) {
-                                if (!showLineGutter) ""
-                                else buildString(totalLines * 6) {
-                                    for (i in 1..totalLines) {
-                                        if (i > 1) append('\n')
-                                        append(i)
+                            AndroidView(
+                                factory = { ctx ->
+                                    FastCodeEditorView(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                        )
+                                        applyThemeColors(
+                                            textColorArgb = textColorArgb,
+                                            backgroundColorArgb = contentBgArgb,
+                                            gutterBgArgb = gutterBgArgb,
+                                            gutterTextArgb = gutterTextArgb,
+                                            gutterDividerArgb = gutterDividerArgb,
+                                            selectionHighlightArgb = selectionBgArgb,
+                                        )
+                                        setEditorReadOnly(!isLoadedEditable)
+                                        setWordWrapEnabled(wordWrap)
+                                        setLineNumbersEnabled(showLineNumbers)
+                                        onUserTextEdited = { len, lines ->
+                                            charCount = len
+                                            totalLines = lines
+                                            isDirty = true
+                                            textRevision++
+                                        }
+                                        onCursorMoved = { line, col ->
+                                            cursorLine = line
+                                            cursorCol = col
+                                        }
+                                        editorHolder.view = this
+                                        if (!initialTextAppliedToView) {
+                                            setDocumentTextProgrammatically(initialLoadedText, 0, 0)
+                                            initialTextAppliedToView = true
+                                            textRevision++
+                                        }
                                     }
-                                }
-                            }
-                            Row(
+                                },
+                                update = { view ->
+                                    editorHolder.view = view
+                                    view.applyThemeColors(
+                                        textColorArgb = textColorArgb,
+                                        backgroundColorArgb = contentBgArgb,
+                                        gutterBgArgb = gutterBgArgb,
+                                        gutterTextArgb = gutterTextArgb,
+                                        gutterDividerArgb = gutterDividerArgb,
+                                        selectionHighlightArgb = selectionBgArgb,
+                                    )
+                                    view.setEditorReadOnly(!isLoadedEditable)
+                                    view.setWordWrapEnabled(wordWrap)
+                                    view.setLineNumbersEnabled(showLineNumbers)
+                                    if (!initialTextAppliedToView) {
+                                        view.setDocumentTextProgrammatically(initialLoadedText, 0, 0)
+                                        initialTextAppliedToView = true
+                                        textRevision++
+                                    }
+                                },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .verticalScroll(verticalScroll),
-                            ) {
-                                if (showLineGutter) {
-                                    Box(
-                                        modifier = Modifier
-                                            .background(colors.layerChrome)
-                                            .padding(horizontal = 10.dp, vertical = 12.dp),
-                                    ) {
-                                        BasicText(
-                                            text = gutterText,
-                                            style = editorTextStyle.copy(
-                                                color = colors.textSecondary,
-                                                textAlign = TextAlign.End,
-                                            ),
-                                            modifier = Modifier.widthIn(min = 32.dp),
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .width(1.dp)
-                                            .fillMaxHeight()
-                                            .background(colors.strokeDivider),
-                                    )
-                                }
-                                val fieldModifier = if (wordWrap) {
-                                    Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .padding(12.dp)
-                                } else {
-                                    Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .horizontalScroll(horizontalScroll)
-                                        .padding(12.dp)
-                                }
-                                BasicTextField(
-                                    value = fieldValue,
-                                    onValueChange = { next ->
-                                        if (isLoadedEditable) {
-                                            if (next.text != fieldValue.text) {
-                                                undoStack.record(next.text)
-                                                undoVersion++
-                                            }
-                                            fieldValue = next
-                                        } else {
-                                            // Allow cursor selection / copy in read-only mode without mutating text
-                                            fieldValue = fieldValue.copy(selection = next.selection)
-                                        }
-                                    },
-                                    readOnly = !isLoadedEditable,
-                                    textStyle = editorTextStyle,
-                                    cursorBrush = SolidColor(colors.accent),
-                                    visualTransformation = visualTransformation,
-                                    modifier = fieldModifier.testTag("editor_text_field"),
-                                )
-                            }
+                                    .testTag("editor_text_field"),
+                            )
                         }
                     }
                 }
@@ -788,7 +912,7 @@ fun FluentTextEditorDialog(
                         style = typography.monoCaption.copy(color = colors.textPrimary),
                     )
                     BasicText(
-                        text = "$totalLines 行 · ${fieldValue.text.length} 字符 · ${PathFormat.formatBytes(lastByteSize)}",
+                        text = "$totalLines 行 · $charCount 字符 · ${PathFormat.formatBytes(lastByteSize)}",
                         style = typography.monoCaption.copy(color = colors.textSecondary),
                     )
                     BasicText(
@@ -802,14 +926,14 @@ fun FluentTextEditorDialog(
                         )
                     }
                     Spacer(modifier = Modifier.weight(1f, fill = false))
-                    val notice = statusNotice ?: if (isDirty) "存在未保存修改" else "已就绪"
+                    val notice = statusNotice ?: if (effectiveDirty) "存在未保存修改" else "已就绪"
                     BasicText(
                         text = notice,
                         style = typography.caption.copy(
                             color = when {
-                                notice.startsWith("保存失败") -> colors.dangerFg
-                                notice.startsWith("已保存") -> colors.accent
-                                isDirty -> colors.accent
+                                notice.startsWith("保存失败") || notice.startsWith("格式化失败") -> colors.dangerFg
+                                notice.startsWith("已保存") || notice.startsWith("已格式化") -> colors.accent
+                                effectiveDirty -> colors.accent
                                 else -> colors.textSecondary
                             },
                         ),

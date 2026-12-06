@@ -145,6 +145,7 @@ fun ExplorerScreen(
     onOpenNewWindow: (String) -> Unit = {},
     onOpenExternal: (FsEntry) -> Unit = {},
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
+    getCachedThumbnail: ((FsEntry, Int) -> ImageBitmap?)? = null,
     settings: AppSettings = AppSettings(),
     hasSavedSession: Boolean = false,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit = {},
@@ -722,6 +723,7 @@ fun ExplorerScreen(
                                         )
                                     },
                                     loadThumbnail = loadThumbnail,
+                                    getCachedThumbnail = getCachedThumbnail,
                                     modifier = Modifier.weight(uiState.splitRatio),
                                 )
 
@@ -784,6 +786,7 @@ fun ExplorerScreen(
                                         )
                                     },
                                     loadThumbnail = loadThumbnail,
+                                    getCachedThumbnail = getCachedThumbnail,
                                     modifier = Modifier.weight(1f - uiState.splitRatio),
                                 )
                             }
@@ -825,6 +828,7 @@ fun ExplorerScreen(
                                     )
                                 },
                                 loadThumbnail = loadThumbnail,
+                                getCachedThumbnail = getCachedThumbnail,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1461,6 +1465,7 @@ private fun ExplorerPaneContainer(
     onDropOnFolder: (FsEntry, DragEvent) -> Boolean,
     onDropOnPane: (DragEvent) -> Boolean,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
+    getCachedThumbnail: ((FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -1586,6 +1591,7 @@ private fun ExplorerPaneContainer(
                 onStartEntryDrag = onStartEntryDrag,
                 onDropOnFolder = onDropOnFolder,
                 loadThumbnail = loadThumbnail,
+                getCachedThumbnail = getCachedThumbnail,
                 modifier = Modifier.weight(1f),
             )
         }

@@ -183,6 +183,7 @@ class ExplorerController(
 ) {
     private var nextTabSeq = 1
     private val loadGeneration = HashMap<String, Long>()
+    private val loadedTabIds = HashSet<String>()
     private val pendingSelectPath = HashMap<String, String>()
 
     private val _uiState = MutableStateFlow(createInitialState(initialSession))
@@ -205,8 +206,14 @@ class ExplorerController(
     init {
         jobManager?.addMutationListener(jobListener)
         if (repository.isRealFileSystem && asyncScope != null) {
-            state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, tab.backend, keepSelection = false) }
-            scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, state.secondaryTab.backend, keepSelection = false)
+            // Cold-start optimization: load ONLY visible tab(s) immediately so hidden tabs
+            // never contend for IO or trigger full-screen recompositions during initial scroll.
+            val active = state.activePrimaryTab
+            scheduleAsyncLoad(active.id, active.path, active.backend, keepSelection = false)
+            if (state.isSplitView) {
+                val sec = state.secondaryTab
+                scheduleAsyncLoad(sec.id, sec.path, sec.backend, keepSelection = false)
+            }
         }
     }
 
@@ -359,8 +366,9 @@ class ExplorerController(
         tab: TabState,
         listed: VfsListResult,
         keepSelection: Boolean,
+        preSortedVisible: List<FsEntry>? = null,
     ): TabState {
-        val visible = applyFilterAndSort(
+        val visible = preSortedVisible ?: applyFilterAndSort(
             listed.entries,
             tab.filterQuery,
             tab.sortField,
@@ -394,16 +402,49 @@ class ExplorerController(
 
     private fun scheduleAsyncLoad(tabId: String, path: String, backend: AccessBackend, keepSelection: Boolean) {
         val scope = asyncScope ?: return
+        loadedTabIds.add(tabId)
         val gen = (loadGeneration[tabId] ?: 0L) + 1L
         loadGeneration[tabId] = gen
+        val snapshotTab = if (state.secondaryTab.id == tabId) {
+            state.secondaryTab
+        } else {
+            state.primaryTabs.firstOrNull { it.id == tabId }
+        }
+        val filterQuery = snapshotTab?.filterQuery.orEmpty()
+        val sortField = snapshotTab?.sortField ?: SortField.NAME
+        val sortDirection = snapshotTab?.sortDirection ?: SortDirection.ASC
+        val showHidden = snapshotTab?.showHidden ?: false
+
         scope.launch {
-            val result = withContext(ioDispatcher) {
-                repository.listDirectory(path, backend)
+            val (result, preSorted) = withContext(ioDispatcher) {
+                val listed = repository.listDirectory(path, backend)
+                // Run filtering & natural sorting on IO/background thread so main thread stays 0ms!
+                val sorted = applyFilterAndSort(
+                    entries = listed.entries,
+                    filterQuery = filterQuery,
+                    sortField = sortField,
+                    sortDirection = sortDirection,
+                    showHidden = showHidden,
+                )
+                listed to sorted
             }
             if (loadGeneration[tabId] != gen) return@launch
             updateTabById(tabId) { current ->
-                if (current.path != PathFormat.normalizePosixPath(path) || current.backend != backend) current
-                else applyListResult(current, result, keepSelection)
+                if (current.path != PathFormat.normalizePosixPath(path) || current.backend != backend) {
+                    current
+                } else {
+                    val reusableSorted = if (
+                        current.filterQuery == filterQuery &&
+                        current.sortField == sortField &&
+                        current.sortDirection == sortDirection &&
+                        current.showHidden == showHidden
+                    ) {
+                        preSorted
+                    } else {
+                        null
+                    }
+                    applyListResult(current, result, keepSelection, preSortedVisible = reusableSorted)
+                }
             }
         }
     }
@@ -482,8 +523,19 @@ class ExplorerController(
 
     private fun refreshAllTabsKeepingSelection() {
         if (repository.isRealFileSystem && asyncScope != null) {
-            state.primaryTabs.forEach { tab -> scheduleAsyncLoad(tab.id, tab.path, tab.backend, keepSelection = true) }
-            scheduleAsyncLoad(state.secondaryTab.id, state.secondaryTab.path, state.secondaryTab.backend, keepSelection = true)
+            val active = state.activePrimaryTab
+            scheduleAsyncLoad(active.id, active.path, active.backend, keepSelection = true)
+            if (state.isSplitView) {
+                val sec = state.secondaryTab
+                scheduleAsyncLoad(sec.id, sec.path, sec.backend, keepSelection = true)
+            }
+            // Mark background tabs dirty so switching to them later loads fresh data without janking now
+            loadedTabIds.retainAll(
+                buildSet {
+                    add(active.id)
+                    if (state.isSplitView) add(state.secondaryTab.id)
+                },
+            )
             return
         }
         val cur = state
@@ -512,14 +564,16 @@ class ExplorerController(
     }
 
     fun selectTab(tabId: String) {
-        if (state.primaryTabs.any { it.id == tabId }) {
-            setState(
-                state.copy(
-                    activePrimaryTabId = tabId,
-                    activePane = PaneId.PRIMARY,
-                    isEditingAddress = false,
-                ),
-            )
+        val target = state.primaryTabs.firstOrNull { it.id == tabId } ?: return
+        setState(
+            state.copy(
+                activePrimaryTabId = tabId,
+                activePane = PaneId.PRIMARY,
+                isEditingAddress = false,
+            ),
+        )
+        if (repository.isRealFileSystem && asyncScope != null && tabId !in loadedTabIds) {
+            scheduleAsyncLoad(target.id, target.path, target.backend, keepSelection = true)
         }
     }
 
@@ -575,6 +629,10 @@ class ExplorerController(
                 activePane = if (enabling) state.activePane else PaneId.PRIMARY,
             ),
         )
+        if (enabling && repository.isRealFileSystem && asyncScope != null && state.secondaryTab.id !in loadedTabIds) {
+            val sec = state.secondaryTab
+            scheduleAsyncLoad(sec.id, sec.path, sec.backend, keepSelection = false)
+        }
     }
 
     fun updateSplitRatio(deltaFraction: Float) {
