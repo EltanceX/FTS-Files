@@ -93,13 +93,18 @@ class OrdinaryPosixVfsRepository(
             )
         }
 
+        val privState = privilegedManager?.state?.value
+        val devBackend = PrivilegedPathPolicy.resolvePreferredDevBackend(
+            shizukuConnected = privState?.shizuku?.isConnected == true,
+            rootConnected = privState?.root?.isConnected == true,
+        )
         val devItems = listOf(
-            NavTreeLocation("android_data", "/Android/data", PathFormat.childPath(root, "Android/data"), AccessBackend.SHIZUKU),
-            NavTreeLocation("android_obb", "/Android/obb", PathFormat.childPath(root, "Android/obb"), AccessBackend.SHIZUKU),
-            NavTreeLocation("local_tmp", "/data/local/tmp", "/data/local/tmp", AccessBackend.SHIZUKU),
+            NavTreeLocation("android_data", "/Android/data", PathFormat.childPath(root, "Android/data"), devBackend),
+            NavTreeLocation("android_obb", "/Android/obb", PathFormat.childPath(root, "Android/obb"), devBackend),
+            NavTreeLocation("local_tmp", "/data/local/tmp", "/data/local/tmp", devBackend),
         )
 
-        val rootState = privilegedManager?.state?.value?.root
+        val rootState = privState?.root
         val rootItems = if (rootState != null && rootState.isConnected && rootState.mounts.isNotEmpty()) {
             buildList {
                 add(NavTreeLocation("root_data_data", "/data/data", "/data/data", AccessBackend.ROOT))
@@ -143,16 +148,46 @@ class OrdinaryPosixVfsRepository(
         )
     }
 
+    override fun inferBackendForPath(path: String, fallback: AccessBackend): AccessBackend {
+        val privState = privilegedManager?.state?.value
+        return PrivilegedPathPolicy.inferBackendForPath(
+            path = path,
+            fallback = fallback,
+            shizukuConnected = privState?.shizuku?.isConnected == true,
+            rootConnected = privState?.root?.isConnected == true,
+            primaryStorageRoot = primaryStorageRoot,
+        )
+    }
+
+    private fun resolveConnectedPrivileged(
+        norm: String,
+        requested: AccessBackend,
+    ): Pair<AccessBackend, io.github.eltancex.ftsfilemanager.ipc.IPrivilegedFsService>? {
+        val mgr = privilegedManager ?: return null
+        val shizukuService = mgr.serviceFor(AccessBackend.SHIZUKU)
+        val rootService = mgr.serviceFor(AccessBackend.ROOT)
+        val effective = PrivilegedPathPolicy.resolveConnectedPrivilegedBackend(
+            requested = requested,
+            path = norm,
+            shizukuConnected = shizukuService != null,
+            rootConnected = rootService != null,
+            primaryStorageRoot = primaryStorageRoot,
+        ) ?: return null
+        val svc = if (effective == AccessBackend.ROOT) rootService else shizukuService
+        return if (svc != null) effective to svc else null
+    }
+
     override fun listDirectory(path: String, backend: AccessBackend): VfsListResult {
         val norm = PathFormat.normalizePosixPath(path)
 
         if (backend != AccessBackend.ORDINARY) {
             val mgr = privilegedManager
-            val service = mgr?.serviceFor(backend)
-            if (mgr == null || service == null) {
-                // If user asked for Shizuku path while Root IS connected, still prompt clearly for the requested backend
-                val hint = if (backend == AccessBackend.SHIZUKU) {
-                    "尚未连接 Shizuku 服务。可点击下方按钮连接 Shizuku（免 Root），或在顶栏切换连接 Root。"
+            val resolved = resolveConnectedPrivileged(norm, backend)
+            if (mgr == null || resolved == null) {
+                val allowRootFallback = backend == AccessBackend.SHIZUKU ||
+                    PrivilegedPathPolicy.isSharedPrivilegedPath(norm, primaryStorageRoot)
+                val hint = if (allowRootFallback) {
+                    "尚未连接 Shizuku 或 Root 服务。请选择下方任一方式显式连接（不会自动提权）。"
                 } else {
                     "尚未连接 libsu Root 服务。点击下方按钮显式授权并连接 Root 挂载命名空间。"
                 }
@@ -161,10 +196,12 @@ class OrdinaryPosixVfsRepository(
                     isReadOnlyMount = isReadOnlyPath(norm, backend),
                     errorMessage = hint,
                     requiresPrivilegedBackend = backend,
+                    allowsRootFallback = allowRootFallback,
                 )
             }
+            val (effectiveBackend, service) = resolved
             val mount = mgr.statMountViaService(service, norm)
-            val isRo = if (mount.errnoCode == 0) mount.isReadOnly else isReadOnlyPath(norm, backend)
+            val isRo = if (mount.errnoCode == 0) mount.isReadOnly else isReadOnlyPath(norm, effectiveBackend)
             val listed = mgr.listDirectoryViaService(service, norm, isReadOnlyMount = isRo)
             if (listed.errnoCode != 0) {
                 return VfsListResult(
@@ -172,7 +209,8 @@ class OrdinaryPosixVfsRepository(
                     isReadOnlyMount = isRo,
                     totalSpaceBytes = mount.totalBytes,
                     availableSpaceBytes = mount.availableBytes,
-                    errorMessage = formatErrnoMessage(norm, listed.errnoCode, backend, needsAllFiles = false),
+                    errorMessage = formatErrnoMessage(norm, listed.errnoCode, effectiveBackend, needsAllFiles = false),
+                    effectiveBackend = effectiveBackend,
                 )
             }
             return VfsListResult(
@@ -180,6 +218,7 @@ class OrdinaryPosixVfsRepository(
                 isReadOnlyMount = isRo,
                 totalSpaceBytes = mount.totalBytes,
                 availableSpaceBytes = mount.availableBytes,
+                effectiveBackend = effectiveBackend,
             )
         }
 
@@ -189,10 +228,30 @@ class OrdinaryPosixVfsRepository(
 
         val listed = NativePosixFs.listDirectory(norm, isReadOnlyMount = isRo)
         if (listed.errnoCode != 0) {
+            if (listed.errnoCode == OsConstants.EACCES || listed.errnoCode == OsConstants.EPERM) {
+                // If user has ALREADY explicitly connected Root/Shizuku, use that connected backend directly
+                val connectedFallback = resolveConnectedPrivileged(norm, AccessBackend.ORDINARY)
+                val mgr = privilegedManager
+                if (mgr != null && connectedFallback != null) {
+                    val (effectiveBackend, service) = connectedFallback
+                    val privMount = mgr.statMountViaService(service, norm)
+                    val privRo = if (privMount.errnoCode == 0) privMount.isReadOnly else isRo
+                    val privListed = mgr.listDirectoryViaService(service, norm, isReadOnlyMount = privRo)
+                    if (privListed.errnoCode == 0) {
+                        return VfsListResult(
+                            entries = privListed.entries,
+                            isReadOnlyMount = privRo,
+                            totalSpaceBytes = privMount.totalBytes,
+                            availableSpaceBytes = privMount.availableBytes,
+                            effectiveBackend = effectiveBackend,
+                        )
+                    }
+                }
+            }
+            val isSharedPriv = PrivilegedPathPolicy.isSharedPrivilegedPath(norm, primaryStorageRoot)
             val suggestPriv = when {
-                (listed.errnoCode == OsConstants.EACCES || listed.errnoCode == OsConstants.EPERM) &&
-                    (norm.startsWith(PathFormat.childPath(primaryStorageRoot, "Android/data")) ||
-                        norm.startsWith(PathFormat.childPath(primaryStorageRoot, "Android/obb"))) -> AccessBackend.SHIZUKU
+                (listed.errnoCode == OsConstants.EACCES || listed.errnoCode == OsConstants.EPERM) && isSharedPriv ->
+                    AccessBackend.SHIZUKU
                 (listed.errnoCode == OsConstants.EACCES || listed.errnoCode == OsConstants.EPERM) &&
                     (norm.startsWith("/data") || norm.startsWith("/system")) -> AccessBackend.ROOT
                 else -> null
@@ -205,6 +264,7 @@ class OrdinaryPosixVfsRepository(
                 errorMessage = formatErrnoMessage(norm, listed.errnoCode, backend, needsAllFiles = needsPerm),
                 requiresAllFilesPermission = needsPerm,
                 requiresPrivilegedBackend = suggestPriv,
+                allowsRootFallback = suggestPriv == AccessBackend.SHIZUKU && isSharedPriv,
             )
         }
 
@@ -221,7 +281,7 @@ class OrdinaryPosixVfsRepository(
         val norm = PathFormat.normalizePosixPath(path)
         if (norm == "/") return true
         if (backend != AccessBackend.ORDINARY) {
-            val service = privilegedManager?.serviceFor(backend)
+            val service = resolveConnectedPrivileged(norm, backend)?.second
             if (service != null) {
                 val brief = runCatching { service.statBrief(norm) }.getOrNull()
                 if (brief != null && brief.size >= 2 && brief[0] == 0L) {
@@ -237,7 +297,7 @@ class OrdinaryPosixVfsRepository(
         val norm = PathFormat.normalizePosixPath(path)
         if (backend != AccessBackend.ORDINARY) {
             val mgr = privilegedManager
-            val service = mgr?.serviceFor(backend)
+            val service = resolveConnectedPrivileged(norm, backend)?.second
             if (mgr != null && service != null) {
                 val mount = mgr.statMountViaService(service, norm)
                 if (mount.errnoCode == 0) return mount.isReadOnly
@@ -258,7 +318,7 @@ class OrdinaryPosixVfsRepository(
     }
 
     override fun loadEntryDetails(entry: FsEntry, backend: AccessBackend): EntryPreviewDetails {
-        val service = if (backend != AccessBackend.ORDINARY) privilegedManager?.serviceFor(backend) else null
+        val service = if (backend != AccessBackend.ORDINARY) resolveConnectedPrivileged(entry.path, backend)?.second else null
         val brief = if (service != null) {
             runCatching { service.statBrief(entry.path) }.getOrNull()
         } else {
@@ -307,7 +367,7 @@ class OrdinaryPosixVfsRepository(
         }
         val linkPath = PathFormat.childPath(parentPath, cleanName)
         val rc = if (backend != AccessBackend.ORDINARY) {
-            val service = privilegedManager?.serviceFor(backend)
+            val service = resolveConnectedPrivileged(linkPath, backend)?.second
                 ?: return Result.failure(IllegalStateException("请先连接 ${backend.displayLabel}"))
             runCatching { service.createSymlink(cleanTarget, linkPath) }.getOrDefault(-1)
         } else {
@@ -326,7 +386,7 @@ class OrdinaryPosixVfsRepository(
     ): Result<Unit> {
         val norm = PathFormat.normalizePosixPath(path)
         val service = if (backend != AccessBackend.ORDINARY) {
-            privilegedManager?.serviceFor(backend)
+            resolveConnectedPrivileged(norm, backend)?.second
                 ?: return Result.failure(IllegalStateException("请先连接 ${backend.displayLabel}"))
         } else {
             null

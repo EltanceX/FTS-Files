@@ -12,6 +12,8 @@ interface VfsRepository {
     fun isDirectory(path: String, backend: AccessBackend = AccessBackend.ORDINARY): Boolean
     fun isReadOnlyPath(path: String, backend: AccessBackend = AccessBackend.ORDINARY): Boolean
     fun resolveSymlinkTarget(entry: FsEntry): String?
+    fun inferBackendForPath(path: String, fallback: AccessBackend): AccessBackend =
+        PrivilegedPathPolicy.inferBackendForPath(path, fallback)
 
     fun loadEntryDetails(entry: FsEntry, backend: AccessBackend = AccessBackend.ORDINARY): EntryPreviewDetails
 

@@ -1,11 +1,13 @@
 package io.github.eltancex.ftsfilemanager
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -57,6 +59,18 @@ class MainActivity : ComponentActivity() {
     private var sessionExplicitlyCleared = false
     private var capabilitiesState by mutableStateOf<CapabilitySnapshot?>(null)
     private var lastAllFilesGranted: Boolean? = null
+    private var hardwareKeyHandler: ((KeyEvent) -> Boolean)? = null
+
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val handler = hardwareKeyHandler
+            if (handler != null && handler(event)) {
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -230,6 +244,9 @@ class MainActivity : ComponentActivity() {
                         } else {
                             mockSettings = AppSettings()
                         }
+                    },
+                    onRegisterHardwareKeyHandler = { handler ->
+                        hardwareKeyHandler = handler
                     },
                 )
             }

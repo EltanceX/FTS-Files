@@ -37,6 +37,7 @@ import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -74,6 +75,7 @@ fun FluentBreadcrumbBar(
     onDropOnSegment: ((targetPath: String, DragEvent) -> Boolean)? = null,
     showSearchBox: Boolean,
     filterFocusRequester: FocusRequester,
+    onFilterFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -333,7 +335,8 @@ fun FluentBreadcrumbBar(
                     .height(34.dp),
                 inputModifier = Modifier
                     .testTag("filter_input")
-                    .focusRequester(filterFocusRequester),
+                    .focusRequester(filterFocusRequester)
+                    .onFocusChanged { onFilterFocusChanged(it.isFocused) },
             )
             FluentButton(
                 label = "全局搜",

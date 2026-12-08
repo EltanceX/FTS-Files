@@ -103,6 +103,11 @@ class BackendAwareOpsProvider(
         }
         if (effective == AccessBackend.ORDINARY) return ordinaryAdapter
         val service = privilegedManager.serviceFor(effective)
+            ?: if (effective == AccessBackend.SHIZUKU) {
+                privilegedManager.serviceFor(AccessBackend.ROOT)
+            } else {
+                null
+            }
             ?: throw IOException("请先连接 ${effective.displayLabel} 后再执行特权文件操作")
         return RemotePosixOpsAdapter(privilegedManager, service)
     }

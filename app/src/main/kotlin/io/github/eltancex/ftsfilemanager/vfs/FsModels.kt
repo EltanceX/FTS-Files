@@ -129,6 +129,8 @@ data class VfsListResult(
     val errorMessage: String? = null,
     val requiresAllFilesPermission: Boolean = false,
     val requiresPrivilegedBackend: AccessBackend? = null,
+    val allowsRootFallback: Boolean = false,
+    val effectiveBackend: AccessBackend? = null,
 )
 
 data class EntryPreviewDetails(

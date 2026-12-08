@@ -6,12 +6,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.DragEvent
+import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,9 +34,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,19 +47,16 @@ import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,6 +152,7 @@ fun ExplorerScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit = {},
     onClearSavedSession: () -> Unit = {},
     onResetSettings: () -> Unit = {},
+    onRegisterHardwareKeyHandler: (((AndroidKeyEvent) -> Boolean)?) -> Unit = {},
 ) {
     val uiState by controller.uiState.collectAsState()
     val jobState = jobManager?.uiState?.collectAsState()?.value ?: JobManagerUiState()
@@ -160,9 +162,13 @@ fun ExplorerScreen(
     val typography = FluentThemeAccessor.typography
     val context = LocalContext.current
     val hostView = LocalView.current
+    val focusManager = LocalFocusManager.current
     val hostActivity = remember(context) { context.findHostActivity() }
     val uiScope = rememberCoroutineScope()
+    val rootFocusRequester = remember { FocusRequester() }
     val filterFocusRequester = remember { FocusRequester() }
+    var isFilterFocused by remember { mutableStateOf(false) }
+    var activeGridColumns by remember { mutableIntStateOf(4) }
     val searchEngine = remember(controller.repository, privilegedManager) {
         FileSearchEngine(controller.repository, privilegedManager)
     }
@@ -193,7 +199,12 @@ fun ExplorerScreen(
         }
     }
 
-    val baseNavSections = remember(controller, privilegedState.root.phase, privilegedState.root.mounts.size) {
+    val baseNavSections = remember(
+        controller,
+        privilegedState.root.phase,
+        privilegedState.root.mounts.size,
+        privilegedState.shizuku.phase,
+    ) {
         controller.repository.navigationSections()
     }
     val navSections = remember(baseNavSections, settings.pinnedQuickAccess) {
@@ -418,130 +429,113 @@ fun ExplorerScreen(
         controller.showInfo("已复制路径: $path")
     }
 
+    val latestUiState by rememberUpdatedState(uiState)
+    val latestSettings by rememberUpdatedState(settings)
+    val latestOnOpenExternal by rememberUpdatedState(onOpenExternal)
+    val latestIsFilterFocused by rememberUpdatedState(isFilterFocused)
+    val latestGridColumns by rememberUpdatedState(activeGridColumns)
+
+    fun focusExplorerPane(pane: PaneId) {
+        if (isFilterFocused || uiState.isEditingAddress) {
+            if (uiState.isEditingAddress) controller.setEditingAddress(false)
+            focusManager.clearFocus(force = true)
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+        controller.focusPane(pane)
+    }
+
+    fun handleHardwareKeyDown(nativeEvent: AndroidKeyEvent): Boolean {
+        val stateNow = latestUiState
+        val cmd = ExplorerKeyboardHandler.resolve(
+            keyCode = nativeEvent.keyCode,
+            isCtrlPressed = ExplorerKeyboardHandler.isCtrlActive(nativeEvent),
+            isShiftPressed = ExplorerKeyboardHandler.isShiftActive(nativeEvent),
+            isAltPressed = ExplorerKeyboardHandler.isAltActive(nativeEvent),
+            repeatCount = nativeEvent.repeatCount,
+            hasActiveDialog = stateNow.activeDialog != null,
+            isTextEditorDialog = stateNow.activeDialog is ExplorerDialogState.TextEditor,
+            isEditingAddress = stateNow.isEditingAddress,
+            isFilterFocused = latestIsFilterFocused,
+            isGridView = stateNow.viewMode == ViewLayoutMode.GRID,
+            gridColumns = latestGridColumns,
+        ) ?: return false
+
+        when (cmd) {
+            ExplorerKeyCommand.DismissDialog -> controller.dismissDialog()
+            ExplorerKeyCommand.ClearTextInputFocus -> {
+                if (stateNow.isEditingAddress) controller.setEditingAddress(false)
+                focusManager.clearFocus(force = true)
+                runCatching { rootFocusRequester.requestFocus() }
+            }
+            ExplorerKeyCommand.CreateFolder -> controller.openCreateDialog(isDirectory = true)
+            ExplorerKeyCommand.ToggleSplitView -> controller.toggleSplitView()
+            ExplorerKeyCommand.RecursiveSearch -> controller.openRecursiveSearchDialog()
+            ExplorerKeyCommand.BatchRename -> controller.openBatchRenameDialog()
+            ExplorerKeyCommand.EditAddress -> controller.setEditingAddress(true)
+            ExplorerKeyCommand.FocusFilter -> {
+                if (stateNow.isEditingAddress) controller.setEditingAddress(false)
+                runCatching { filterFocusRequester.requestFocus() }
+            }
+            ExplorerKeyCommand.NewTab -> controller.addTab()
+            ExplorerKeyCommand.CloseTab -> controller.closeTab(stateNow.activePrimaryTabId)
+            ExplorerKeyCommand.CycleTab -> controller.cycleNextTab()
+            ExplorerKeyCommand.SelectAll -> controller.selectAll()
+            ExplorerKeyCommand.Copy -> controller.copySelection()
+            ExplorerKeyCommand.Cut -> controller.cutSelection()
+            ExplorerKeyCommand.Paste -> controller.pasteClipboard()
+            ExplorerKeyCommand.ToggleHidden -> controller.toggleHidden()
+            ExplorerKeyCommand.OpenSettings -> controller.openSettingsDialog()
+            ExplorerKeyCommand.GoBack -> controller.goBack()
+            ExplorerKeyCommand.GoForward -> controller.goForward()
+            ExplorerKeyCommand.ToggleDetailsPane -> controller.toggleDetailsPane()
+            ExplorerKeyCommand.OpenProperties -> controller.openPropertiesDialog()
+            ExplorerKeyCommand.Rename -> controller.openRenameDialog()
+            ExplorerKeyCommand.Refresh -> controller.refresh()
+            ExplorerKeyCommand.ShowShortcuts -> controller.openShortcutsDialog()
+            ExplorerKeyCommand.Delete -> controller.openDeleteDialog()
+            ExplorerKeyCommand.GoUp -> controller.goUp()
+            ExplorerKeyCommand.ClearSelectionOrDismiss -> {
+                contextMenu = null
+                controller.clearSelection()
+            }
+            is ExplorerKeyCommand.MoveSelection -> {
+                contextMenu = null
+                controller.moveKeyboardSelection(cmd.delta, extendRange = cmd.extendRange)
+            }
+            is ExplorerKeyCommand.MoveSelectionBoundary -> {
+                contextMenu = null
+                controller.moveKeyboardSelectionToBoundary(cmd.toEnd, extendRange = cmd.extendRange)
+            }
+            ExplorerKeyCommand.OpenSelectedEntry -> {
+                contextMenu = null
+                controller.openFocusedOrSelectedEntry(
+                    onExternalOpen = latestOnOpenExternal,
+                    settings = latestSettings,
+                )
+            }
+        }
+        return true
+    }
+
+    DisposableEffect(onRegisterHardwareKeyHandler) {
+        onRegisterHardwareKeyHandler(::handleHardwareKeyDown)
+        onDispose { onRegisterHardwareKeyHandler(null) }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { rootFocusRequester.requestFocus() }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.layerBase)
             .safeDrawingPadding()
+            .focusRequester(rootFocusRequester)
+            .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                if (uiState.activeDialog != null) {
-                    if (event.key == Key.Escape && uiState.activeDialog !is ExplorerDialogState.TextEditor) {
-                        controller.dismissDialog()
-                        return@onPreviewKeyEvent true
-                    }
-                    return@onPreviewKeyEvent false
-                }
-                if (uiState.isEditingAddress) return@onPreviewKeyEvent false
-
-                when {
-                    event.isCtrlPressed && event.isShiftPressed && event.key == Key.N -> {
-                        controller.openCreateDialog(isDirectory = true)
-                        true
-                    }
-                    event.isCtrlPressed && event.isShiftPressed && event.key == Key.S -> {
-                        controller.toggleSplitView()
-                        true
-                    }
-                    event.isCtrlPressed && event.isShiftPressed && event.key == Key.F -> {
-                        controller.openRecursiveSearchDialog()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.R -> {
-                        controller.openBatchRenameDialog()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.L -> {
-                        controller.setEditingAddress(true)
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.F -> {
-                        filterFocusRequester.requestFocus()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.T -> {
-                        controller.addTab()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.W -> {
-                        controller.closeTab(uiState.activePrimaryTabId)
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.Tab -> {
-                        controller.cycleNextTab()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.A -> {
-                        controller.selectAll()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.C -> {
-                        controller.copySelection()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.X -> {
-                        controller.cutSelection()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.V -> {
-                        controller.pasteClipboard()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.H -> {
-                        controller.toggleHidden()
-                        true
-                    }
-                    event.isCtrlPressed && event.key == Key.Comma -> {
-                        controller.openSettingsDialog()
-                        true
-                    }
-                    event.isAltPressed && event.key == Key.DirectionLeft -> {
-                        controller.goBack()
-                        true
-                    }
-                    event.isAltPressed && event.key == Key.DirectionRight -> {
-                        controller.goForward()
-                        true
-                    }
-                    event.isAltPressed && event.key == Key.P -> {
-                        controller.toggleDetailsPane()
-                        true
-                    }
-                    event.isAltPressed && event.key == Key.Enter -> {
-                        controller.openPropertiesDialog()
-                        true
-                    }
-                    event.key == Key.F2 -> {
-                        controller.openRenameDialog()
-                        true
-                    }
-                    event.key == Key.F5 -> {
-                        controller.refresh()
-                        true
-                    }
-                    event.key == Key.F1 || (event.isCtrlPressed && event.key == Key.Slash) -> {
-                        controller.openShortcutsDialog()
-                        true
-                    }
-                    event.key == Key.Delete -> {
-                        controller.openDeleteDialog()
-                        true
-                    }
-                    event.key == Key.Backspace -> {
-                        controller.goUp()
-                        true
-                    }
-                    event.key == Key.Spacebar -> {
-                        controller.toggleDetailsPane()
-                        true
-                    }
-                    event.key == Key.Escape -> {
-                        contextMenu = null
-                        controller.clearSelection()
-                        true
-                    }
-                    else -> false
-                }
+                handleHardwareKeyDown(event.nativeKeyEvent)
             },
     ) {
         val windowWidthDp = maxWidth.value.toInt()
@@ -596,6 +590,7 @@ fun ExplorerScreen(
                 },
                 showSearchBox = isMedium,
                 filterFocusRequester = filterFocusRequester,
+                onFilterFocusChanged = { focused -> isFilterFocused = focused },
             )
 
             FluentHorizontalDivider()
@@ -695,7 +690,7 @@ fun ExplorerScreen(
                                     isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                     columnWidths = uiState.columnWidths,
                                     onPointerTypeDetected = controller::reportPointerDesktop,
-                                    onFocusPane = { controller.focusPane(PaneId.PRIMARY) },
+                                    onFocusPane = { focusExplorerPane(PaneId.PRIMARY) },
                                     onSelectSingle = { p -> controller.selectSingle(p, PaneId.PRIMARY) },
                                     onToggleSelect = { p -> controller.toggleSelection(p, PaneId.PRIMARY) },
                                     onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
@@ -724,6 +719,9 @@ fun ExplorerScreen(
                                     },
                                     loadThumbnail = loadThumbnail,
                                     getCachedThumbnail = getCachedThumbnail,
+                                    onGridColumnsChanged = { cols ->
+                                        if (uiState.activePane == PaneId.PRIMARY) activeGridColumns = cols
+                                    },
                                     modifier = Modifier.weight(uiState.splitRatio),
                                 )
 
@@ -758,7 +756,7 @@ fun ExplorerScreen(
                                     isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                     columnWidths = uiState.columnWidths,
                                     onPointerTypeDetected = controller::reportPointerDesktop,
-                                    onFocusPane = { controller.focusPane(PaneId.SECONDARY) },
+                                    onFocusPane = { focusExplorerPane(PaneId.SECONDARY) },
                                     onSelectSingle = { p -> controller.selectSingle(p, PaneId.SECONDARY) },
                                     onToggleSelect = { p -> controller.toggleSelection(p, PaneId.SECONDARY) },
                                     onSelectRange = { p -> controller.selectRange(p, PaneId.SECONDARY) },
@@ -787,6 +785,9 @@ fun ExplorerScreen(
                                     },
                                     loadThumbnail = loadThumbnail,
                                     getCachedThumbnail = getCachedThumbnail,
+                                    onGridColumnsChanged = { cols ->
+                                        if (uiState.activePane == PaneId.SECONDARY) activeGridColumns = cols
+                                    },
                                     modifier = Modifier.weight(1f - uiState.splitRatio),
                                 )
                             }
@@ -800,7 +801,7 @@ fun ExplorerScreen(
                                 isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                 columnWidths = uiState.columnWidths,
                                 onPointerTypeDetected = controller::reportPointerDesktop,
-                                onFocusPane = { controller.focusPane(PaneId.PRIMARY) },
+                                onFocusPane = { focusExplorerPane(PaneId.PRIMARY) },
                                 onSelectSingle = { p -> controller.selectSingle(p, PaneId.PRIMARY) },
                                 onToggleSelect = { p -> controller.toggleSelection(p, PaneId.PRIMARY) },
                                 onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
@@ -829,6 +830,7 @@ fun ExplorerScreen(
                                 },
                                 loadThumbnail = loadThumbnail,
                                 getCachedThumbnail = getCachedThumbnail,
+                                onGridColumnsChanged = { cols -> activeGridColumns = cols },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1382,6 +1384,8 @@ fun ExplorerScreen(
                     onConfirm = controller::dismissDialog,
                 ) {
                     val shortcuts = listOf(
+                        "↑ / ↓ / ← / → / Home / End" to "键盘切换选中文件（配合 Shift 连续多选）",
+                        "Enter" to "打开选中文件或进入文件夹",
                         "Ctrl+L" to "编辑地址栏路径",
                         "Ctrl+F / Ctrl+Shift+F" to "目录实时过滤 / C++ 原生递归搜索",
                         "Ctrl+T / Ctrl+W / Ctrl+Tab" to "新建 / 关闭 / 切换标签页",
@@ -1466,6 +1470,7 @@ private fun ExplorerPaneContainer(
     onDropOnPane: (DragEvent) -> Boolean,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     getCachedThumbnail: ((FsEntry, Int) -> ImageBitmap?)? = null,
+    onGridColumnsChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -1592,6 +1597,7 @@ private fun ExplorerPaneContainer(
                 onDropOnFolder = onDropOnFolder,
                 loadThumbnail = loadThumbnail,
                 getCachedThumbnail = getCachedThumbnail,
+                onGridColumnsChanged = onGridColumnsChanged,
                 modifier = Modifier.weight(1f),
             )
         }

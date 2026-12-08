@@ -50,6 +50,7 @@ data class TabState(
     val entries: List<FsEntry> = emptyList(),
     val selectedPaths: Set<String> = emptySet(),
     val selectionAnchorPath: String? = null,
+    val focusedEntryPath: String? = null,
     val filterQuery: String = "",
     val sortField: SortField = SortField.NAME,
     val sortDirection: SortDirection = SortDirection.ASC,
@@ -58,6 +59,7 @@ data class TabState(
     val errorMessage: String? = null,
     val requiresAllFilesPermission: Boolean = false,
     val requiresPrivilegedBackend: AccessBackend? = null,
+    val allowsRootFallback: Boolean = false,
     val totalSpaceBytes: Long = -1L,
     val availableSpaceBytes: Long = -1L,
 ) {
@@ -378,6 +380,7 @@ class ExplorerController(
         val validPaths = visible.mapTo(HashSet()) { it.path }
         val pendingTarget = pendingSelectPath.remove(tab.id)?.takeIf { it in validPaths }
         return tab.copy(
+            backend = listed.effectiveBackend ?: tab.backend,
             rawEntries = listed.entries,
             entries = visible,
             isReadOnlyMount = listed.isReadOnlyMount,
@@ -387,6 +390,7 @@ class ExplorerController(
             errorMessage = listed.errorMessage,
             requiresAllFilesPermission = listed.requiresAllFilesPermission,
             requiresPrivilegedBackend = listed.requiresPrivilegedBackend,
+            allowsRootFallback = listed.allowsRootFallback,
             selectedPaths = when {
                 pendingTarget != null -> setOf(pendingTarget)
                 keepSelection -> tab.selectedPaths.filterTo(LinkedHashSet()) { it in validPaths }
@@ -395,6 +399,11 @@ class ExplorerController(
             selectionAnchorPath = when {
                 pendingTarget != null -> pendingTarget
                 keepSelection -> tab.selectionAnchorPath?.takeIf { it in validPaths }
+                else -> null
+            },
+            focusedEntryPath = when {
+                pendingTarget != null -> pendingTarget
+                keepSelection -> tab.focusedEntryPath?.takeIf { it in validPaths }
                 else -> null
             },
         )
@@ -455,12 +464,8 @@ class ExplorerController(
         else -> PathFormat.fileName(path)
     }
 
-    private fun inferBackendForPath(path: String, fallback: AccessBackend): AccessBackend = when {
-        path == "/" || path.startsWith("/system") || path.startsWith("/data/data") -> AccessBackend.ROOT
-        path.startsWith("/data/local/tmp") || path.startsWith("/storage/emulated/0/Android/data") ->
-            if (fallback == AccessBackend.ROOT) AccessBackend.ROOT else AccessBackend.SHIZUKU
-        else -> if (fallback == AccessBackend.ROOT) AccessBackend.ROOT else AccessBackend.ORDINARY
-    }
+    private fun inferBackendForPath(path: String, fallback: AccessBackend): AccessBackend =
+        repository.inferBackendForPath(path, fallback)
 
     private fun applyFilterAndSort(
         entries: List<FsEntry>,
@@ -880,7 +885,7 @@ class ExplorerController(
     fun selectSingle(path: String, pane: PaneId = state.activePane) {
         setState(state.copy(activePane = pane))
         updatePaneTab(pane) { tab ->
-            tab.copy(selectedPaths = setOf(path), selectionAnchorPath = path)
+            tab.copy(selectedPaths = setOf(path), selectionAnchorPath = path, focusedEntryPath = path)
         }
     }
 
@@ -889,7 +894,7 @@ class ExplorerController(
         updatePaneTab(pane) { tab ->
             val next = tab.selectedPaths.toMutableSet()
             if (!next.add(path)) next.remove(path)
-            tab.copy(selectedPaths = next, selectionAnchorPath = path)
+            tab.copy(selectedPaths = next, selectionAnchorPath = path, focusedEntryPath = path)
         }
     }
 
@@ -899,15 +904,16 @@ class ExplorerController(
             val anchor = tab.selectionAnchorPath ?: return@updatePaneTab tab.copy(
                 selectedPaths = setOf(targetPath),
                 selectionAnchorPath = targetPath,
+                focusedEntryPath = targetPath,
             )
             val anchorIdx = tab.entries.indexOfFirst { it.path == anchor }
             val targetIdx = tab.entries.indexOfFirst { it.path == targetPath }
             if (anchorIdx < 0 || targetIdx < 0) {
-                tab.copy(selectedPaths = setOf(targetPath), selectionAnchorPath = targetPath)
+                tab.copy(selectedPaths = setOf(targetPath), selectionAnchorPath = targetPath, focusedEntryPath = targetPath)
             } else {
                 val range = minOf(anchorIdx, targetIdx)..maxOf(anchorIdx, targetIdx)
                 val selected = range.mapTo(LinkedHashSet()) { tab.entries[it].path }
-                tab.copy(selectedPaths = selected)
+                tab.copy(selectedPaths = selected, focusedEntryPath = targetPath)
             }
         }
     }
@@ -918,14 +924,113 @@ class ExplorerController(
             tab.copy(
                 selectedPaths = paths,
                 selectionAnchorPath = paths.firstOrNull() ?: tab.selectionAnchorPath,
+                focusedEntryPath = paths.lastOrNull() ?: tab.focusedEntryPath,
             )
         }
     }
 
     fun clearSelection(pane: PaneId = state.activePane) {
         updatePaneTab(pane) { tab ->
-            tab.copy(selectedPaths = emptySet(), selectionAnchorPath = null)
+            tab.copy(selectedPaths = emptySet(), selectionAnchorPath = null, focusedEntryPath = null)
         }
+    }
+
+    fun moveKeyboardSelection(
+        delta: Int,
+        extendRange: Boolean = false,
+        pane: PaneId = state.activePane,
+    ): Int {
+        var resolvedIndex = -1
+        updatePaneTab(pane) { tab ->
+            val entries = tab.entries
+            if (entries.isEmpty()) return@updatePaneTab tab
+            val curIdx = tab.focusedEntryPath?.let { fp -> entries.indexOfFirst { it.path == fp } }
+                ?.takeIf { it >= 0 }
+                ?: tab.selectionAnchorPath?.let { ap -> entries.indexOfFirst { it.path == ap } }
+                    ?.takeIf { it >= 0 }
+                ?: entries.indexOfFirst { it.path in tab.selectedPaths }.takeIf { it >= 0 }
+                ?: -1
+
+            val nextIdx = if (curIdx < 0) {
+                if (delta >= 0) 0 else entries.lastIndex
+            } else {
+                (curIdx + delta).coerceIn(0, entries.lastIndex)
+            }
+            resolvedIndex = nextIdx
+            val nextPath = entries[nextIdx].path
+            if (!extendRange) {
+                tab.copy(
+                    selectedPaths = setOf(nextPath),
+                    selectionAnchorPath = nextPath,
+                    focusedEntryPath = nextPath,
+                )
+            } else {
+                val anchorIdx = tab.selectionAnchorPath?.let { ap -> entries.indexOfFirst { it.path == ap } }
+                    ?.takeIf { it >= 0 }
+                    ?: if (curIdx >= 0) curIdx else nextIdx
+                val anchorPath = entries[anchorIdx].path
+                val range = minOf(anchorIdx, nextIdx)..maxOf(anchorIdx, nextIdx)
+                val selected = range.mapTo(LinkedHashSet()) { entries[it].path }
+                tab.copy(
+                    selectedPaths = selected,
+                    selectionAnchorPath = anchorPath,
+                    focusedEntryPath = nextPath,
+                )
+            }
+        }
+        return resolvedIndex
+    }
+
+    fun moveKeyboardSelectionToBoundary(
+        toEnd: Boolean,
+        extendRange: Boolean = false,
+        pane: PaneId = state.activePane,
+    ): Int {
+        var resolvedIndex = -1
+        updatePaneTab(pane) { tab ->
+            val entries = tab.entries
+            if (entries.isEmpty()) return@updatePaneTab tab
+            val nextIdx = if (toEnd) entries.lastIndex else 0
+            resolvedIndex = nextIdx
+            val nextPath = entries[nextIdx].path
+            if (!extendRange) {
+                tab.copy(
+                    selectedPaths = setOf(nextPath),
+                    selectionAnchorPath = nextPath,
+                    focusedEntryPath = nextPath,
+                )
+            } else {
+                val anchorIdx = tab.selectionAnchorPath?.let { ap -> entries.indexOfFirst { it.path == ap } }
+                    ?.takeIf { it >= 0 }
+                    ?: tab.focusedEntryPath?.let { fp -> entries.indexOfFirst { it.path == fp } }
+                        ?.takeIf { it >= 0 }
+                    ?: 0
+                val anchorPath = entries[anchorIdx].path
+                val range = minOf(anchorIdx, nextIdx)..maxOf(anchorIdx, nextIdx)
+                val selected = range.mapTo(LinkedHashSet()) { entries[it].path }
+                tab.copy(
+                    selectedPaths = selected,
+                    selectionAnchorPath = anchorPath,
+                    focusedEntryPath = nextPath,
+                )
+            }
+        }
+        return resolvedIndex
+    }
+
+    fun openFocusedOrSelectedEntry(
+        pane: PaneId = state.activePane,
+        onExternalOpen: ((FsEntry) -> Unit)? = null,
+        settings: AppSettings = AppSettings(),
+    ): Boolean {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = tab.focusedEntryPath?.let { fp ->
+            tab.entries.firstOrNull { it.path == fp && it.path in tab.selectedPaths }
+        } ?: tab.selectedEntries.singleOrNull()
+            ?: tab.selectedEntries.firstOrNull()
+            ?: return false
+        openEntry(target, pane = pane, onExternalOpen = onExternalOpen, settings = settings)
+        return true
     }
 
     fun selectAll(pane: PaneId = state.activePane) {

@@ -34,7 +34,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -58,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isCtrlPressed
@@ -66,7 +69,6 @@ import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -147,6 +149,7 @@ fun FluentFileViewport(
     onDropOnFolder: ((FsEntry, DragEvent) -> Boolean)? = null,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     getCachedThumbnail: ((FsEntry, Int) -> ImageBitmap?)? = null,
+    onGridColumnsChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -169,8 +172,39 @@ fun FluentFileViewport(
     var marqueeStart by remember { mutableStateOf<Offset?>(null) }
     var marqueeCurrent by remember { mutableStateOf<Offset?>(null) }
     val viewportCoordsRef = remember { MutableRef<LayoutCoordinates?>(null) }
+    val marqueeBoxCoordsRef = remember { MutableRef<LayoutCoordinates?>(null) }
     val ctrlHeldRef = remember { MutableRef(false) }
     val shiftHeldRef = remember { MutableRef(false) }
+
+    val latestTab by rememberUpdatedState(tab)
+    val latestOnPointerTypeDetected by rememberUpdatedState(onPointerTypeDetected)
+    val latestOnFocusPane by rememberUpdatedState(onFocusPane)
+    val latestOnMarqueeSelection by rememberUpdatedState(onMarqueeSelection)
+    val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+
+    LaunchedEffect(tab.focusedEntryPath, tab.path, viewMode) {
+        val focusedPath = tab.focusedEntryPath ?: return@LaunchedEffect
+        val idx = tab.entries.indexOfFirst { it.path == focusedPath }
+        if (idx < 0) return@LaunchedEffect
+        if (viewMode == ViewLayoutMode.GRID) {
+            val visible = gridState.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull()?.index ?: 0
+            val last = visible.lastOrNull()?.index ?: 0
+            if (visible.isEmpty() || idx < first || idx > last) {
+                gridState.scrollToItem(idx)
+            }
+        } else {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            val first = visible.firstOrNull()?.index ?: 0
+            val last = visible.lastOrNull()?.index ?: 0
+            if (visible.isEmpty() || idx < first || idx > last) {
+                listState.scrollToItem(idx)
+            }
+        }
+    }
 
     // Manual double-click window so first click selects at 0ms (never waits for Compose doubleTapTimeout!)
     var lastClickedPath by remember(tab.path) { mutableStateOf<String?>(null) }
@@ -251,6 +285,10 @@ fun FluentFileViewport(
             },
     ) {
         val viewportWidth = maxWidth
+        val estimatedGridCols = ((viewportWidth.value - 24f + 8f) / (128f + 8f)).toInt().coerceAtLeast(1)
+        LaunchedEffect(estimatedGridCols) {
+            onGridColumnsChanged(estimatedGridCols)
+        }
         val showTypeCol = viewportWidth >= 520.dp && viewMode == ViewLayoutMode.DETAILS
         val showModeCol = viewportWidth >= 640.dp && viewMode == ViewLayoutMode.DETAILS
         val showOwnerCol = viewportWidth >= 800.dp && viewMode == ViewLayoutMode.DETAILS
@@ -288,62 +326,115 @@ fun FluentFileViewport(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    // Only attach mouse marquee pointerInput in desktop pointer mode so touch fling has 0 contention
-                    .then(
-                        if (isDesktopInteraction) {
-                            Modifier.pointerInput(tab.path) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = true)
-                                    if (down.type != PointerType.Mouse && down.type != PointerType.Stylus) {
-                                        return@awaitEachGesture
+                    .testTag("viewport_marquee_surface")
+                    .onPlaced { coords -> marqueeBoxCoordsRef.value = coords }
+                    // Unified blank-area mouse marquee & click handler:
+                    // - Intercepts Mouse/Stylus primary drag on blank space in Initial pass so LazyColumn/Grid
+                    //   cannot steal vertical mouse drag as touch scroll (mouse wheel still scrolls normally!).
+                    // - Leaves Touch gestures completely uncontested for smooth touch fling scrolling.
+                    // - Leaves presses directly on file rows/tiles untouched for row click & Win11 drag-out.
+                    .pointerInput(tab.path, viewMode) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial,
+                            )
+                            val isMouseOrStylus = down.type == PointerType.Mouse || down.type == PointerType.Stylus
+                            if (!isMouseOrStylus) {
+                                // Touch blank-area tap (only if no child consumed it on Main pass)
+                                val finalEvent = awaitPointerEvent(PointerEventPass.Final)
+                                val downChange = finalEvent.changes.firstOrNull { it.id == down.id }
+                                if (downChange == null || downChange.isConsumed) return@awaitEachGesture
+                                val start = down.position
+                                var moved = false
+                                while (true) {
+                                    val ev = awaitPointerEvent(PointerEventPass.Final)
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (abs(ch.position.x - start.x) > 10f || abs(ch.position.y - start.y) > 10f) {
+                                        moved = true
                                     }
-                                    if (currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
-                                    val startPos = down.position
-                                    var dragging = false
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) break
-                                        val pos = change.position
-                                        if (!dragging && (abs(pos.x - startPos.x) > 8f || abs(pos.y - startPos.y) > 8f)) {
-                                            dragging = true
-                                            onFocusPane()
-                                            marqueeStart = startPos
+                                    if (!ch.pressed) {
+                                        if (!moved && !ch.isConsumed) {
+                                            latestOnFocusPane()
+                                            latestOnClearSelection()
                                         }
-                                        if (dragging) {
-                                            change.consume()
-                                            marqueeCurrent = pos
-                                            val rect = Rect(
-                                                left = min(startPos.x, pos.x),
-                                                top = min(startPos.y, pos.y),
-                                                right = max(startPos.x, pos.x),
-                                                bottom = max(startPos.y, pos.y),
-                                            )
-                                            val hits = LinkedHashSet<String>()
-                                            for ((path, coords) in itemCoordsMap) {
-                                                if (coords.isAttached && coords.boundsInParent().overlaps(rect)) {
-                                                    hits.add(path)
-                                                }
-                                            }
-                                            onMarqueeSelection(hits)
-                                        }
+                                        break
                                     }
-                                    marqueeStart = null
-                                    marqueeCurrent = null
+                                }
+                                return@awaitEachGesture
+                            }
+
+                            latestOnPointerTypeDetected(true)
+                            if (currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
+                            if (latestTab.entries.isEmpty()) return@awaitEachGesture
+
+                            val boxCoords = marqueeBoxCoordsRef.value?.takeIf { it.isAttached } ?: return@awaitEachGesture
+                            val startPos = down.position
+
+                            // Check if press landed directly on an existing file row/tile; if so, let row own it.
+                            var hitEntry = false
+                            for (coords in itemCoordsMap.values) {
+                                if (coords.isAttached) {
+                                    val itemRect = runCatching {
+                                        boxCoords.localBoundingBoxOf(coords, clipBounds = true)
+                                    }.getOrNull()
+                                    if (itemRect != null && itemRect.contains(startPos)) {
+                                        hitEntry = true
+                                        break
+                                    }
                                 }
                             }
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clickable(
-                        interactionSource = null,
-                        indication = null,
-                        onClick = {
-                            onFocusPane()
-                            onClearSelection()
-                        },
-                    ),
+                            if (hitEntry) return@awaitEachGesture
+
+                            val additiveSelection = currentEvent.keyboardModifiers.isCtrlPressed || ctrlHeldRef.value
+                            val baseSelection = if (additiveSelection) latestTab.selectedPaths else emptySet()
+                            var dragging = false
+
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (!dragging && !additiveSelection) {
+                                        latestOnFocusPane()
+                                        latestOnClearSelection()
+                                    }
+                                    break
+                                }
+                                val pos = change.position
+                                if (!dragging && (abs(pos.x - startPos.x) > 6f || abs(pos.y - startPos.y) > 6f)) {
+                                    dragging = true
+                                    latestOnFocusPane()
+                                    marqueeStart = startPos
+                                }
+                                if (dragging) {
+                                    change.consume()
+                                    marqueeCurrent = pos
+                                    val rect = Rect(
+                                        left = min(startPos.x, pos.x),
+                                        top = min(startPos.y, pos.y),
+                                        right = max(startPos.x, pos.x),
+                                        bottom = max(startPos.y, pos.y),
+                                    )
+                                    val activeBox = marqueeBoxCoordsRef.value?.takeIf { it.isAttached } ?: boxCoords
+                                    val validPaths = latestTab.entries.mapTo(HashSet(latestTab.entries.size)) { it.path }
+                                    val hits = LinkedHashSet<String>(baseSelection)
+                                    for ((path, coords) in itemCoordsMap) {
+                                        if (path in validPaths && coords.isAttached) {
+                                            val itemRect = runCatching {
+                                                activeBox.localBoundingBoxOf(coords, clipBounds = false)
+                                            }.getOrNull()
+                                            if (itemRect != null && itemRect.overlaps(rect)) {
+                                                hits.add(path)
+                                            }
+                                        }
+                                    }
+                                    latestOnMarqueeSelection(hits)
+                                }
+                            }
+                            marqueeStart = null
+                            marqueeCurrent = null
+                        }
+                    },
             ) {
                 when {
                     tab.isLoading && tab.entries.isEmpty() -> {
@@ -382,17 +473,31 @@ fun FluentFileViewport(
                             }
                             val reqPriv = tab.requiresPrivilegedBackend
                             if (reqPriv != null) {
-                                FluentButton(
-                                    label = if (reqPriv == AccessBackend.ROOT) {
-                                        "显式连接 Root (libsu)"
-                                    } else {
-                                        "连接 Shizuku 服务"
-                                    },
-                                    leadingIcon = FluentIcon.Shield,
-                                    variant = FluentButtonVariant.ACCENT,
-                                    onClick = { onConnectPrivileged(reqPriv) },
-                                    modifier = Modifier.testTag("connect_priv_btn"),
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    FluentButton(
+                                        label = if (reqPriv == AccessBackend.ROOT) {
+                                            "显式连接 Root (libsu)"
+                                        } else {
+                                            "连接 Shizuku 服务"
+                                        },
+                                        leadingIcon = FluentIcon.Shield,
+                                        variant = FluentButtonVariant.ACCENT,
+                                        onClick = { onConnectPrivileged(reqPriv) },
+                                        modifier = Modifier.testTag("connect_priv_btn"),
+                                    )
+                                    if (tab.allowsRootFallback && reqPriv == AccessBackend.SHIZUKU) {
+                                        FluentButton(
+                                            label = "显式连接 Root (libsu)",
+                                            leadingIcon = FluentIcon.Shield,
+                                            variant = FluentButtonVariant.STANDARD,
+                                            onClick = { onConnectPrivileged(AccessBackend.ROOT) },
+                                            modifier = Modifier.testTag("connect_priv_root_fallback_btn"),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -412,6 +517,7 @@ fun FluentFileViewport(
                     viewMode == ViewLayoutMode.GRID -> {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 128.dp),
+                            state = gridState,
                             contentPadding = PaddingValues(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -425,6 +531,7 @@ fun FluentFileViewport(
                                 FileGridTile(
                                     entry = entry,
                                     selected = entry.path in tab.selectedPaths,
+                                    focused = entry.path == tab.focusedEntryPath,
                                     anySelected = tab.selectedPaths.isNotEmpty(),
                                     isDesktopInteraction = isDesktopInteraction,
                                     rowStyles = rowStyles,
@@ -463,6 +570,7 @@ fun FluentFileViewport(
                     else -> {
                         val rowHeight = if (viewMode == ViewLayoutMode.COMPACT) 32.dp else 40.dp
                         LazyColumn(
+                            state = listState,
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier.fillMaxSize(),
@@ -476,6 +584,7 @@ fun FluentFileViewport(
                                     entry = entry,
                                     rowHeight = rowHeight,
                                     selected = entry.path in tab.selectedPaths,
+                                    focused = entry.path == tab.focusedEntryPath,
                                     anySelected = tab.selectedPaths.isNotEmpty(),
                                     isDesktopInteraction = isDesktopInteraction,
                                     columnWidths = columnWidths,
@@ -742,6 +851,7 @@ private fun FileDetailsRow(
     entry: FsEntry,
     rowHeight: Dp,
     selected: Boolean,
+    focused: Boolean,
     anySelected: Boolean,
     isDesktopInteraction: Boolean,
     columnWidths: ColumnWidthState,
@@ -835,9 +945,7 @@ private fun FileDetailsRow(
             .testTag("entry_row_${entry.name}")
             .onPlaced { coords ->
                 rowCoordsRef.value = coords
-                if (isDesktopInteraction) {
-                    itemCoordsMap[entry.path] = coords
-                }
+                itemCoordsMap[entry.path] = coords
             }
             .then(
                 if (folderDropTarget != null) {
@@ -854,6 +962,7 @@ private fun FileDetailsRow(
             .then(
                 when {
                     isDropHovered -> Modifier.border(1.5.dp, colors.accent, RowShape)
+                    focused -> Modifier.border(1.2.dp, colors.accent.copy(alpha = 0.75f), RowShape)
                     selected -> Modifier.border(FluentTokens.StrokeWidth, colors.accent.copy(alpha = 0.35f), RowShape)
                     else -> Modifier
                 },
@@ -1069,6 +1178,7 @@ private fun FileDetailsRow(
 private fun FileGridTile(
     entry: FsEntry,
     selected: Boolean,
+    focused: Boolean,
     anySelected: Boolean,
     isDesktopInteraction: Boolean,
     rowStyles: RowTextStyles,
@@ -1151,9 +1261,7 @@ private fun FileGridTile(
             .testTag("entry_grid_${entry.name}")
             .onPlaced { coords ->
                 tileCoordsRef.value = coords
-                if (isDesktopInteraction) {
-                    itemCoordsMap[entry.path] = coords
-                }
+                itemCoordsMap[entry.path] = coords
             }
             .then(
                 if (folderDropTarget != null) {
@@ -1170,6 +1278,7 @@ private fun FileGridTile(
             .then(
                 when {
                     isDropHovered -> Modifier.border(1.5.dp, colors.accent, GridTileShape)
+                    focused -> Modifier.border(1.5.dp, colors.accent.copy(alpha = 0.8f), GridTileShape)
                     selected -> Modifier.border(FluentTokens.StrokeWidth, colors.accent.copy(alpha = 0.45f), GridTileShape)
                     else -> Modifier
                 },

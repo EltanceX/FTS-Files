@@ -8,6 +8,11 @@
 - [首版实现步骤与验收标准](v1-implementation-steps.md)：从 Phase 0 基线到 Phase 6 开发者增强的分阶段交付计划、本机工具链及调试平板基线。
 - [开源项目与本地参考基线](open-source-references.md)：Android VFS/Root/Shizuku、Win11 Fluent 2 交互标杆、Compose Fluent 组件库以及 `disksize-android` / `rtpath` 可复用资产对照。
 
+## v1.2 演进规划
+
+- [v1.2 详细实现方案与分步路线图](v1.2-plan.md)：蓝牙键盘 `Ctrl+*` 与鼠标框选根治、键盘方向键/回车导航、Issue #2 修复、Shizuku/Root APK 特权安装、内置「外部打开」选择器与默认打开方式、SFTP/SMB 远程文件系统。
+- [v1.2 Step 1：蓝牙键盘快捷键根治、鼠标空白区框选、键盘导航与 Issue #2 修复](v1.2-step1-input-issue2.md)：窗口级 `dispatchKeyEvent` 快捷键分发、`PointerEventPass.Initial` 鼠标空白区框选、方向键/`Shift+方向键`/`Enter` 导航、Root/Shizuku 通用路径路由与平板实机验收。
+
 ## v1.1 演进规划
 
 - [v1.1 详细实现方案与分步路线图](v1.1-plan.md)：配置与设置页、沉浸式状态栏与会话标签页持久化、快速访问固定、C++20 文件夹大小递归统计、系统级拖拽（Issue #1）、内置文本编辑器与内置图片查看器。
