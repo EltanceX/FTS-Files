@@ -285,7 +285,39 @@ class SelectedDocumentsProvider : DocumentsProvider() {
         internal fun mime(name: String): String {
             val ext = File(name).extension.lowercase(Locale.ROOT)
             return when (ext) {
-                "kt", "kts", "cpp", "h", "hpp", "rs", "toml", "yaml", "yml", "md", "log", "sh", "ps1" -> "text/plain"
+                "kt", "kts", "java", "c", "cc", "cpp", "cxx", "h", "hpp", "rs", "go", "py", "rb", "lua",
+                "js", "ts", "jsx", "tsx", "toml", "yaml", "yml", "ini", "cfg", "conf", "prop", "properties",
+                "gradle", "cmake", "sql", "md", "markdown", "log", "sh", "bash", "ps1", "bat", "txt",
+                -> "text/plain"
+                "json" -> "application/json"
+                "xml" -> "application/xml"
+                "html", "htm" -> "text/html"
+                "css" -> "text/css"
+                "csv" -> "text/csv"
+                "pdf" -> "application/pdf"
+                "apk" -> "application/vnd.android.package-archive"
+                "zip" -> "application/zip"
+                "gz", "tgz" -> "application/gzip"
+                "tar" -> "application/x-tar"
+                "7z" -> "application/x-7z-compressed"
+                "rar" -> "application/vnd.rar"
+                "jpg", "jpeg", "jfif" -> "image/jpeg"
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                "bmp" -> "image/bmp"
+                "heic" -> "image/heic"
+                "heif" -> "image/heif"
+                "svg" -> "image/svg+xml"
+                "mp4", "m4v" -> "video/mp4"
+                "mkv" -> "video/x-matroska"
+                "webm" -> "video/webm"
+                "mov" -> "video/quicktime"
+                "mp3" -> "audio/mpeg"
+                "m4a", "aac" -> "audio/mp4"
+                "flac" -> "audio/flac"
+                "wav" -> "audio/wav"
+                "ogg", "opus" -> "audio/ogg"
                 else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
             }
         }

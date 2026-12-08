@@ -68,6 +68,7 @@ fun FluentDetailsPane(
     onCopyPath: (String) -> Unit,
     onRenameEntry: (FsEntry) -> Unit,
     onOpenExternal: (FsEntry) -> Unit,
+    onOpenWith: ((FsEntry) -> Unit)? = null,
     onOpenProperties: (FsEntry) -> Unit = {},
     onOpenViewer: (FsEntry) -> Unit = {},
     onOpenTextEditor: (FsEntry) -> Unit = {},
@@ -208,10 +209,11 @@ fun FluentDetailsPane(
                         )
                     } else if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY) {
                         FluentButton(
-                            label = "外部打开",
+                            label = if (onOpenWith != null) "打开方式…" else "外部打开",
+                            leadingIcon = if (onOpenWith != null) FluentIcon.OpenInNew else null,
                             variant = FluentButtonVariant.ACCENT,
-                            onClick = { onOpenExternal(entry) },
-                            modifier = Modifier.testTag("details_open_external"),
+                            onClick = { onOpenWith?.invoke(entry) ?: onOpenExternal(entry) },
+                            modifier = Modifier.testTag(if (onOpenWith != null) "details_open_with" else "details_open_external"),
                         )
                     }
                     if (isApkFile && tab.backend == AccessBackend.ORDINARY && quickInstallBackend != null) {
@@ -223,13 +225,23 @@ fun FluentDetailsPane(
                             modifier = Modifier.testTag("details_install_apk_priv"),
                         )
                     }
-                    if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY && (isTextFile || isImageFile)) {
-                        FluentButton(
-                            label = "外部打开",
-                            variant = FluentButtonVariant.STANDARD,
-                            onClick = { onOpenExternal(entry) },
-                            modifier = Modifier.testTag("details_open_external"),
-                        )
+                    if (!entry.isDirectory && (isTextFile || isImageFile || tab.backend != AccessBackend.ORDINARY)) {
+                        if (onOpenWith != null) {
+                            FluentButton(
+                                label = "打开方式…",
+                                leadingIcon = FluentIcon.OpenInNew,
+                                variant = FluentButtonVariant.STANDARD,
+                                onClick = { onOpenWith(entry) },
+                                modifier = Modifier.testTag("details_open_with"),
+                            )
+                        } else if (tab.backend == AccessBackend.ORDINARY) {
+                            FluentButton(
+                                label = "外部打开",
+                                variant = FluentButtonVariant.STANDARD,
+                                onClick = { onOpenExternal(entry) },
+                                modifier = Modifier.testTag("details_open_external"),
+                            )
+                        }
                     }
                     FluentButton(
                         label = "属性/权限",

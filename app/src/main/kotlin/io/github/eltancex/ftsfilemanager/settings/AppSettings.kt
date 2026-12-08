@@ -44,6 +44,40 @@ data class PinnedQuickAccessItem(
     val backend: AccessBackend = AccessBackend.ORDINARY,
 )
 
+enum class BuiltInOpenTarget(
+    val key: String,
+    val label: String,
+) {
+    TEXT_EDITOR("text_editor", "内置文本编辑器"),
+    IMAGE_VIEWER("image_viewer", "内置图片查看器"),
+    READ_ONLY_VIEWER("read_only_viewer", "内置只读 / Hex 查看器"),
+    ARCHIVE_BROWSER("archive_browser", "内置归档浏览器");
+
+    companion object {
+        fun fromKey(raw: String?): BuiltInOpenTarget? =
+            entries.firstOrNull { it.key == raw }
+    }
+}
+
+sealed interface DefaultOpenTarget {
+    val displayLabel: String
+
+    data class BuiltIn(
+        val target: BuiltInOpenTarget,
+    ) : DefaultOpenTarget {
+        override val displayLabel: String get() = target.label
+    }
+
+    data class ExternalApp(
+        val packageName: String,
+        val activityName: String,
+        val appLabel: String,
+        val mimeOverride: String? = null,
+    ) : DefaultOpenTarget {
+        override val displayLabel: String get() = appLabel.ifBlank { packageName }
+    }
+}
+
 data class AppSettings(
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val immersiveStatusBar: Boolean = false,
@@ -53,6 +87,7 @@ data class AppSettings(
     val openImagesWithBuiltInViewer: Boolean = true,
     val maxInlineImageBytes: Long = DEFAULT_MAX_INLINE_IMAGE_BYTES,
     val pinnedQuickAccess: List<PinnedQuickAccessItem>? = null,
+    val defaultOpenRules: Map<String, DefaultOpenTarget> = emptyMap(),
 ) {
     companion object {
         const val DEFAULT_MAX_INLINE_TEXT_BYTES = 2L * 1024L * 1024L // 2 MiB

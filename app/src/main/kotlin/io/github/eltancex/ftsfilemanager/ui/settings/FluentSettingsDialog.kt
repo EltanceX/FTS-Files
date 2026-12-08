@@ -18,16 +18,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
+import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.StartupTabPolicy
 import io.github.eltancex.ftsfilemanager.settings.ThemePreference
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentHorizontalDivider
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIcon
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIconButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentSwitch
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
+import androidx.compose.ui.text.style.TextOverflow
 
 private const val ONE_MIB = 1024L * 1024L
 
@@ -261,7 +267,105 @@ fun FluentSettingsDialog(
                 }
             }
 
-            // 4. 关于与重置
+            // 4. 按文件类型记忆的默认打开方式
+            SettingsSectionCard(title = "文件类型默认打开方式") {
+                SettingsRowHeader(
+                    title = "按扩展名记住的默认打开规则",
+                    subtitle = "在「打开方式…」中勾选「始终使用」后会记录于此，优先级高于上方全局默认开关；特权目录仍禁止向外部应用透传文件。",
+                )
+                if (settings.defaultOpenRules.isEmpty()) {
+                    BasicText(
+                        text = "当前尚未设置自定义按类型默认规则。右键任意文件选择「打开方式…」即可配置。",
+                        style = typography.caption.copy(color = colors.textSecondary),
+                        modifier = Modifier.testTag("settings_open_rules_empty"),
+                    )
+                } else {
+                    val sortedRules = settings.defaultOpenRules.entries.sortedBy { it.key }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_open_rules_list"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        sortedRules.forEach { (extKey, target) ->
+                            val extLabel = BuiltInFileRouter.formatRuleKeyLabel(extKey)
+                            val detailText = when (target) {
+                                is DefaultOpenTarget.BuiltIn -> "内置工具"
+                                is DefaultOpenTarget.ExternalApp ->
+                                    if (!target.mimeOverride.isNullOrBlank()) {
+                                        "${target.packageName} · ${target.mimeOverride}"
+                                    } else {
+                                        target.packageName
+                                    }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                                    .background(colors.layerContent)
+                                    .border(
+                                        FluentTokens.StrokeWidth,
+                                        colors.strokeDefault,
+                                        RoundedCornerShape(FluentTokens.CornerMedium),
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                FluentBadge(
+                                    text = extLabel,
+                                    background = colors.subtleSelected,
+                                    foreground = colors.accent,
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                                ) {
+                                    BasicText(
+                                        text = target.displayLabel,
+                                        style = typography.body.copy(color = colors.textPrimary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    BasicText(
+                                        text = detailText,
+                                        style = typography.monoCaption.copy(color = colors.textSecondary),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                FluentIconButton(
+                                    icon = FluentIcon.Dismiss,
+                                    contentDescription = "移除 $extLabel 默认规则",
+                                    onClick = {
+                                        onUpdateSettings { cur ->
+                                            cur.copy(defaultOpenRules = cur.defaultOpenRules - extKey)
+                                        }
+                                    },
+                                    iconSize = 13.dp,
+                                    buttonSize = 26.dp,
+                                    modifier = Modifier.testTag("settings_remove_open_rule_$extKey"),
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        FluentButton(
+                            label = "清除全部默认打开规则 (${settings.defaultOpenRules.size})",
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = {
+                                onUpdateSettings { it.copy(defaultOpenRules = emptyMap()) }
+                            },
+                            modifier = Modifier.testTag("settings_clear_all_open_rules"),
+                        )
+                    }
+                }
+            }
+
+            // 5. 关于与重置
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

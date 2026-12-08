@@ -111,6 +111,17 @@ class AppSettingsRepository(
         } else {
             null
         }
+        val rulesRaw = map["defaultOpenRules"]
+        val defaultOpenRules = LinkedHashMap<String, DefaultOpenTarget>()
+        if (rulesRaw is Map<*, *>) {
+            for ((rawKey, rawValue) in rulesRaw) {
+                val key = (rawKey as? String)?.trim()?.lowercase()?.removePrefix(".")
+                    ?.takeIf { it.isNotEmpty() } ?: continue
+                val obj = rawValue as? Map<*, *> ?: continue
+                val decoded = decodeDefaultOpenTarget(obj) ?: continue
+                defaultOpenRules[key] = decoded
+            }
+        }
         return AppSettings(
             themePreference = ThemePreference.fromKey(map["themePreference"] as? String),
             immersiveStatusBar = map["immersiveStatusBar"] as? Boolean ?: false,
@@ -122,6 +133,7 @@ class AppSettingsRepository(
             maxInlineImageBytes = (map["maxInlineImageBytes"] as? Number)?.toLong()
                 ?: AppSettings.DEFAULT_MAX_INLINE_IMAGE_BYTES,
             pinnedQuickAccess = pinnedList,
+            defaultOpenRules = defaultOpenRules,
         )
     }
 
@@ -144,8 +156,57 @@ class AppSettingsRepository(
                     )
                 },
             )
+            put(
+                "defaultOpenRules",
+                LinkedHashMap<String, Any?>().apply {
+                    s.defaultOpenRules.forEach { (key, target) ->
+                        val normKey = key.trim().lowercase().removePrefix(".")
+                        if (normKey.isNotEmpty()) {
+                            put(normKey, encodeDefaultOpenTarget(target))
+                        }
+                    }
+                },
+            )
         }
         return SimpleJsonCodec.encode(map)
+    }
+
+    private fun encodeDefaultOpenTarget(target: DefaultOpenTarget): Map<String, Any?> = when (target) {
+        is DefaultOpenTarget.BuiltIn -> mapOf(
+            "kind" to "builtin",
+            "target" to target.target.key,
+        )
+        is DefaultOpenTarget.ExternalApp -> LinkedHashMap<String, Any?>().apply {
+            put("kind", "external")
+            put("packageName", target.packageName)
+            put("activityName", target.activityName)
+            put("appLabel", target.appLabel)
+            if (!target.mimeOverride.isNullOrBlank()) {
+                put("mimeOverride", target.mimeOverride)
+            }
+        }
+    }
+
+    private fun decodeDefaultOpenTarget(obj: Map<*, *>): DefaultOpenTarget? {
+        return when (obj["kind"] as? String) {
+            "builtin" -> {
+                val target = BuiltInOpenTarget.fromKey(obj["target"] as? String) ?: return null
+                DefaultOpenTarget.BuiltIn(target)
+            }
+            "external" -> {
+                val pkg = (obj["packageName"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                val act = (obj["activityName"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                val label = (obj["appLabel"] as? String)?.trim().orEmpty().ifEmpty { pkg }
+                val mimeOverride = (obj["mimeOverride"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                DefaultOpenTarget.ExternalApp(
+                    packageName = pkg,
+                    activityName = act,
+                    appLabel = label,
+                    mimeOverride = mimeOverride,
+                )
+            }
+            else -> null
+        }
     }
 
     private fun encodeTabSnapshot(tab: SavedTabSnapshot): Map<String, Any?> = mapOf(

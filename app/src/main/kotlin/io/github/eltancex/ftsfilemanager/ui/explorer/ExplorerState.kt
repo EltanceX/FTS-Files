@@ -9,6 +9,7 @@ import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.search.CompiledQueryFilter
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
+import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.ExplorerSessionSnapshot
 import io.github.eltancex.ftsfilemanager.settings.SavedTabSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
@@ -145,6 +146,12 @@ sealed interface ExplorerDialogState {
         val targetEntry: FsEntry,
         val sourceBackend: AccessBackend,
         val installBackend: AccessBackend,
+    ) : ExplorerDialogState
+
+    data class OpenWith(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+        val pane: PaneId,
     ) : ExplorerDialogState
 
     data object ShortcutsHelp : ExplorerDialogState
@@ -712,6 +719,8 @@ class ExplorerController(
         pane: PaneId = state.activePane,
         onExternalOpen: ((FsEntry) -> Unit)? = null,
         settings: AppSettings = AppSettings(),
+        onExternalComponentOpen: ((FsEntry, DefaultOpenTarget.ExternalApp, String?, PaneId) -> Unit)? = null,
+        useBuiltInOpenWithChooser: Boolean = false,
     ) {
         if (entry.isDirectory) {
             navigateTo(entry.path, pane = pane)
@@ -743,12 +752,27 @@ class ExplorerController(
                 FileOpenAction.IMAGE_VIEWER -> openImageViewerDialog(entry, pane)
                 FileOpenAction.READ_ONLY_VIEWER -> openFileViewerDialog(entry, pane)
                 FileOpenAction.PRIVILEGED_APK_INSTALL -> openApkInstallDialog(entry, tab.backend, pane)
+                FileOpenAction.EXTERNAL_COMPONENT -> {
+                    val target = decision.externalTarget
+                    when {
+                        target != null && onExternalComponentOpen != null ->
+                            onExternalComponentOpen(entry, target, decision.matchedRuleKey, pane)
+                        useBuiltInOpenWithChooser -> openOpenWithDialog(entry, pane)
+                        onExternalOpen != null -> onExternalOpen(entry)
+                        else -> {
+                            setState(state.copy(showDetailsPane = true))
+                            showInfo("预览文件: ${entry.name}")
+                        }
+                    }
+                }
                 FileOpenAction.EXTERNAL -> {
-                    if (onExternalOpen != null) {
-                        onExternalOpen(entry)
-                    } else {
-                        setState(state.copy(showDetailsPane = true))
-                        showInfo("预览文件: ${entry.name}")
+                    when {
+                        useBuiltInOpenWithChooser -> openOpenWithDialog(entry, pane)
+                        onExternalOpen != null -> onExternalOpen(entry)
+                        else -> {
+                            setState(state.copy(showDetailsPane = true))
+                            showInfo("预览文件: ${entry.name}")
+                        }
                     }
                 }
             }
@@ -1047,6 +1071,8 @@ class ExplorerController(
         pane: PaneId = state.activePane,
         onExternalOpen: ((FsEntry) -> Unit)? = null,
         settings: AppSettings = AppSettings(),
+        onExternalComponentOpen: ((FsEntry, DefaultOpenTarget.ExternalApp, String?, PaneId) -> Unit)? = null,
+        useBuiltInOpenWithChooser: Boolean = false,
     ): Boolean {
         val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
         val target = tab.focusedEntryPath?.let { fp ->
@@ -1054,7 +1080,14 @@ class ExplorerController(
         } ?: tab.selectedEntries.singleOrNull()
             ?: tab.selectedEntries.firstOrNull()
             ?: return false
-        openEntry(target, pane = pane, onExternalOpen = onExternalOpen, settings = settings)
+        openEntry(
+            entry = target,
+            pane = pane,
+            onExternalOpen = onExternalOpen,
+            settings = settings,
+            onExternalComponentOpen = onExternalComponentOpen,
+            useBuiltInOpenWithChooser = useBuiltInOpenWithChooser,
+        )
         return true
     }
 
@@ -1509,6 +1542,24 @@ class ExplorerController(
                 activeDialog = ExplorerDialogState.Checksum(
                     targetEntry = target,
                     backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openOpenWithDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory) {
+            showInfo("打开方式仅支持单个文件")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.OpenWith(
+                    targetEntry = target,
+                    backend = tab.backend,
+                    pane = pane,
                 ),
             ),
         )

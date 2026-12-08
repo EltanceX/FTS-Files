@@ -2,6 +2,8 @@ package io.github.eltancex.ftsfilemanager.open
 
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
+import io.github.eltancex.ftsfilemanager.settings.BuiltInOpenTarget
+import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
@@ -13,12 +15,15 @@ enum class FileOpenAction {
     IMAGE_VIEWER,
     ARCHIVE_BROWSER,
     PRIVILEGED_APK_INSTALL,
+    EXTERNAL_COMPONENT,
     EXTERNAL,
 }
 
 data class FileOpenDecision(
     val action: FileOpenAction,
     val notice: String? = null,
+    val externalTarget: DefaultOpenTarget.ExternalApp? = null,
+    val matchedRuleKey: String? = null,
 )
 
 /**
@@ -82,12 +87,93 @@ object BuiltInFileRouter {
     fun isApkFileName(fileName: String): Boolean =
         fileName.trim().endsWith(".apk", ignoreCase = true)
 
+    /**
+     * Normalizes a file name into a lowercase extension rule key (without leading dot),
+     * e.g. `"Report.PDF" -> "pdf"`, `"backup.tar.gz" -> "tar.gz"`.
+     * Returns `null` for extensionless files or dotfiles like `.bashrc` so we never bind
+     * a single rule to all extensionless files.
+     */
+    fun fileTypeRuleKey(fileName: String): String? {
+        val lower = fileName.trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty()) return null
+        val compound = listOf("tar.gz", "tar.bz2", "tar.xz", "tar.zst")
+        for (ext in compound) {
+            if (lower.endsWith(".$ext") && lower.length > ext.length + 1) {
+                return ext
+            }
+        }
+        val dotIndex = lower.lastIndexOf('.')
+        if (dotIndex <= 0 || dotIndex >= lower.lastIndex) return null
+        return lower.substring(dotIndex + 1).takeIf { it.isNotEmpty() && !it.contains('/') }
+    }
+
+    fun formatRuleKeyLabel(ruleKey: String): String =
+        ".${ruleKey.trim().lowercase(Locale.ROOT).removePrefix(".")}"
+
     fun resolveDefaultOpen(
         entry: FsEntry,
         backend: AccessBackend,
         settings: AppSettings,
         isRealFileSystem: Boolean = true,
     ): FileOpenDecision {
+        val sizeBytes = (entry.sizeBytes ?: 0L).coerceAtLeast(0L)
+        val ruleKey = fileTypeRuleKey(entry.name)
+        val savedRule = ruleKey?.let { settings.defaultOpenRules[it] }
+
+        if (savedRule != null) {
+            when (savedRule) {
+                is DefaultOpenTarget.BuiltIn -> {
+                    when (savedRule.target) {
+                        BuiltInOpenTarget.TEXT_EDITOR -> {
+                            return if (sizeBytes <= settings.maxInlineTextEditBytes) {
+                                FileOpenDecision(
+                                    action = FileOpenAction.TEXT_EDITOR,
+                                    matchedRuleKey = ruleKey,
+                                )
+                            } else {
+                                FileOpenDecision(
+                                    action = FileOpenAction.READ_ONLY_VIEWER,
+                                    notice = "文本体积超过编辑上限 (${PathFormat.formatBytes(settings.maxInlineTextEditBytes)})，已自动降级为只读分页查看器",
+                                    matchedRuleKey = ruleKey,
+                                )
+                            }
+                        }
+                        BuiltInOpenTarget.IMAGE_VIEWER -> {
+                            return FileOpenDecision(
+                                action = FileOpenAction.IMAGE_VIEWER,
+                                matchedRuleKey = ruleKey,
+                            )
+                        }
+                        BuiltInOpenTarget.READ_ONLY_VIEWER -> {
+                            return FileOpenDecision(
+                                action = FileOpenAction.READ_ONLY_VIEWER,
+                                matchedRuleKey = ruleKey,
+                            )
+                        }
+                        BuiltInOpenTarget.ARCHIVE_BROWSER -> {
+                            if (ArchiveFormat.isSupportedArchive(entry.name) && isRealFileSystem) {
+                                return FileOpenDecision(
+                                    action = FileOpenAction.ARCHIVE_BROWSER,
+                                    matchedRuleKey = ruleKey,
+                                )
+                            }
+                        }
+                    }
+                }
+                is DefaultOpenTarget.ExternalApp -> {
+                    if (backend == AccessBackend.ORDINARY) {
+                        return FileOpenDecision(
+                            action = FileOpenAction.EXTERNAL_COMPONENT,
+                            externalTarget = savedRule,
+                            matchedRuleKey = ruleKey,
+                        )
+                    }
+                    // Security invariant: NEVER leak Root / Shizuku files to external apps.
+                    return resolvePrivilegedFallback(entry, sizeBytes, settings, isRealFileSystem)
+                }
+            }
+        }
+
         if (isApkFileName(entry.name) && backend != AccessBackend.ORDINARY && isRealFileSystem) {
             return FileOpenDecision(FileOpenAction.PRIVILEGED_APK_INSTALL)
         }
@@ -97,8 +183,6 @@ object BuiltInFileRouter {
             return FileOpenDecision(FileOpenAction.ARCHIVE_BROWSER)
         }
 
-        val sizeBytes = (entry.sizeBytes ?: 0L).coerceAtLeast(0L)
-
         if (isImageFileName(entry.name)) {
             if (settings.openImagesWithBuiltInViewer) {
                 if (sizeBytes <= settings.maxInlineImageBytes) {
@@ -107,7 +191,7 @@ object BuiltInFileRouter {
                 return if (backend == AccessBackend.ORDINARY) {
                     FileOpenDecision(
                         action = FileOpenAction.EXTERNAL,
-                        notice = "图片体积超出内置上限 (${PathFormat.formatBytes(settings.maxInlineImageBytes)})，已使用外部应用打开",
+                        notice = "图片体积超出内置上限 (${PathFormat.formatBytes(settings.maxInlineImageBytes)})，请选择外部应用打开",
                     )
                 } else {
                     FileOpenDecision(
@@ -150,5 +234,42 @@ object BuiltInFileRouter {
         } else {
             FileOpenDecision(FileOpenAction.READ_ONLY_VIEWER)
         }
+    }
+
+    private fun resolvePrivilegedFallback(
+        entry: FsEntry,
+        sizeBytes: Long,
+        settings: AppSettings,
+        isRealFileSystem: Boolean,
+    ): FileOpenDecision {
+        if (isApkFileName(entry.name) && isRealFileSystem) {
+            return FileOpenDecision(
+                action = FileOpenAction.PRIVILEGED_APK_INSTALL,
+                notice = "特权目录文件无法直接外开，已改用特权 APK 安装通道",
+            )
+        }
+        val archiveFormat = ArchiveFormat.detect(entry.name)
+        if (archiveFormat != null && !entry.name.endsWith(".apk", ignoreCase = true) && isRealFileSystem) {
+            return FileOpenDecision(
+                action = FileOpenAction.ARCHIVE_BROWSER,
+                notice = "特权目录文件无法直接外开，已改用内置归档浏览器",
+            )
+        }
+        if (isImageFileName(entry.name)) {
+            return FileOpenDecision(
+                action = FileOpenAction.IMAGE_VIEWER,
+                notice = "特权目录文件无法直接外开，已改用内置图片查看器",
+            )
+        }
+        if (isTextEditableFileName(entry.name) && sizeBytes <= settings.maxInlineTextEditBytes) {
+            return FileOpenDecision(
+                action = FileOpenAction.TEXT_EDITOR,
+                notice = "特权目录文件无法直接外开，已改用内置文本编辑器",
+            )
+        }
+        return FileOpenDecision(
+            action = FileOpenAction.READ_ONLY_VIEWER,
+            notice = "特权目录文件无法直接外开，已改用内置只读查看器",
+        )
     }
 }

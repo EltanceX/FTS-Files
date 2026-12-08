@@ -59,6 +59,7 @@ enum class FluentIcon {
     FileAdd,
     Menu,
     Settings,
+    OpenInNew,
 }
 
 @Composable
@@ -545,6 +546,29 @@ fun FluentGlyph(
                         cap = StrokeCap.Round,
                     )
                 }
+            }
+            FluentIcon.OpenInNew -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.48f, h * 0.22f)
+                        lineTo(w * 0.22f, h * 0.22f)
+                        lineTo(w * 0.22f, h * 0.78f)
+                        lineTo(w * 0.78f, h * 0.78f)
+                        lineTo(w * 0.78f, h * 0.52f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.46f, h * 0.54f), Offset(w * 0.8f, h * 0.2f), stroke.width, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.56f, h * 0.2f)
+                        lineTo(w * 0.8f, h * 0.2f)
+                        lineTo(w * 0.8f, h * 0.44f)
+                    },
+                    tint,
+                    style = stroke,
+                )
             }
         }
     }

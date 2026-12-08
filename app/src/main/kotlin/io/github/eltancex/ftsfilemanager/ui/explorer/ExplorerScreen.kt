@@ -72,6 +72,8 @@ import io.github.eltancex.ftsfilemanager.jobs.JobManagerUiState
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.open.ExternalOpenResult
+import io.github.eltancex.ftsfilemanager.open.ExternalOpener
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
@@ -79,6 +81,8 @@ import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.search.ActiveDirectoryWatcher
 import io.github.eltancex.ftsfilemanager.search.FileSearchEngine
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
+import io.github.eltancex.ftsfilemanager.settings.BuiltInOpenTarget
+import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentApkInstallDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentArchiveBrowserDialog
@@ -88,6 +92,7 @@ import io.github.eltancex.ftsfilemanager.ui.devtools.FluentCreateArchiveDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentFileViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentSearchDialog
 import io.github.eltancex.ftsfilemanager.ui.editor.FluentTextEditorDialog
+import io.github.eltancex.ftsfilemanager.ui.open.FluentOpenWithDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
 import io.github.eltancex.ftsfilemanager.ui.viewer.FluentImageViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
@@ -433,8 +438,60 @@ fun ExplorerScreen(
     val latestUiState by rememberUpdatedState(uiState)
     val latestSettings by rememberUpdatedState(settings)
     val latestOnOpenExternal by rememberUpdatedState(onOpenExternal)
+    val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
     val latestIsFilterFocused by rememberUpdatedState(isFilterFocused)
     val latestGridColumns by rememberUpdatedState(activeGridColumns)
+
+    fun launchExternalComponent(
+        entry: FsEntry,
+        target: DefaultOpenTarget.ExternalApp,
+        ruleKey: String?,
+        pane: PaneId,
+    ) {
+        val activity = hostActivity
+        if (activity == null) {
+            latestOnOpenExternal(entry)
+            return
+        }
+        when (
+            val result = ExternalOpener.openWithComponent(
+                activity = activity,
+                entry = entry,
+                packageName = target.packageName,
+                activityName = target.activityName,
+                mimeOverride = target.mimeOverride,
+            )
+        ) {
+            ExternalOpenResult.Opened -> Unit
+            is ExternalOpenResult.TargetMissing -> {
+                if (ruleKey != null) {
+                    latestOnUpdateSettings { cur ->
+                        cur.copy(defaultOpenRules = cur.defaultOpenRules - ruleKey)
+                    }
+                    controller.showInfo(
+                        "默认应用「${target.displayLabel}」已不可用，已清除 ${BuiltInFileRouter.formatRuleKeyLabel(ruleKey)} 规则，请重新选择",
+                    )
+                } else {
+                    controller.showInfo("目标应用「${target.displayLabel}」不可用（${result.message}）")
+                }
+                controller.openOpenWithDialog(entry, pane)
+            }
+            is ExternalOpenResult.Failed -> {
+                controller.showInfo(result.message)
+            }
+        }
+    }
+
+    fun openEntryWithRouting(entry: FsEntry, pane: PaneId) {
+        controller.openEntry(
+            entry = entry,
+            pane = pane,
+            onExternalOpen = latestOnOpenExternal,
+            settings = latestSettings,
+            onExternalComponentOpen = ::launchExternalComponent,
+            useBuiltInOpenWithChooser = true,
+        )
+    }
 
     fun focusExplorerPane(pane: PaneId) {
         if (isFilterFocused || uiState.isEditingAddress) {
@@ -512,6 +569,8 @@ fun ExplorerScreen(
                 controller.openFocusedOrSelectedEntry(
                     onExternalOpen = latestOnOpenExternal,
                     settings = latestSettings,
+                    onExternalComponentOpen = ::launchExternalComponent,
+                    useBuiltInOpenWithChooser = true,
                 )
             }
         }
@@ -697,7 +756,7 @@ fun ExplorerScreen(
                                     onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
                                     onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.PRIMARY) },
                                     onClearSelection = { controller.clearSelection(PaneId.PRIMARY) },
-                                    onOpenEntry = { e -> controller.openEntry(e, PaneId.PRIMARY, onOpenExternal, settings) },
+                                    onOpenEntry = { e -> openEntryWithRouting(e, PaneId.PRIMARY) },
                                     onRequestContextMenu = { e, off ->
                                         contextMenu = ContextMenuRequest(PaneId.PRIMARY, e, off)
                                     },
@@ -763,7 +822,7 @@ fun ExplorerScreen(
                                     onSelectRange = { p -> controller.selectRange(p, PaneId.SECONDARY) },
                                     onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.SECONDARY) },
                                     onClearSelection = { controller.clearSelection(PaneId.SECONDARY) },
-                                    onOpenEntry = { e -> controller.openEntry(e, PaneId.SECONDARY, onOpenExternal, settings) },
+                                    onOpenEntry = { e -> openEntryWithRouting(e, PaneId.SECONDARY) },
                                     onRequestContextMenu = { e, off ->
                                         contextMenu = ContextMenuRequest(PaneId.SECONDARY, e, off)
                                     },
@@ -808,7 +867,7 @@ fun ExplorerScreen(
                                 onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
                                 onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.PRIMARY) },
                                 onClearSelection = { controller.clearSelection(PaneId.PRIMARY) },
-                                onOpenEntry = { e -> controller.openEntry(e, PaneId.PRIMARY, onOpenExternal, settings) },
+                                onOpenEntry = { e -> openEntryWithRouting(e, PaneId.PRIMARY) },
                                 onRequestContextMenu = { e, off ->
                                     contextMenu = ContextMenuRequest(PaneId.PRIMARY, e, off)
                                 },
@@ -850,14 +909,15 @@ fun ExplorerScreen(
                                 onDismissRequest = { contextMenu = null },
                                 offset = menuReq.offset,
                                 entries = buildList {
-                                    val defaultAction = if (menuReq.entry.isDirectory) null else {
+                                    val defaultDecision = if (menuReq.entry.isDirectory) null else {
                                         BuiltInFileRouter.resolveDefaultOpen(
                                             entry = menuReq.entry,
                                             backend = menuTab.backend,
                                             settings = settings,
                                             isRealFileSystem = controller.repository.isRealFileSystem,
-                                        ).action
+                                        )
                                     }
+                                    val defaultAction = defaultDecision?.action
                                     val openLabel = when {
                                         menuReq.entry.isDirectory -> "打开文件夹"
                                         defaultAction == FileOpenAction.TEXT_EDITOR -> "打开（内置文本编辑）"
@@ -866,17 +926,29 @@ fun ExplorerScreen(
                                         defaultAction == FileOpenAction.PRIVILEGED_APK_INSTALL ->
                                             if (menuTab.backend == AccessBackend.ROOT) "使用 Root 安装 APK" else "使用 Shizuku 安装 APK"
                                         defaultAction == FileOpenAction.READ_ONLY_VIEWER -> "打开（内置只读查看）"
-                                        else -> "使用外部应用打开"
+                                        defaultAction == FileOpenAction.EXTERNAL_COMPONENT ->
+                                            "打开（${defaultDecision.externalTarget?.displayLabel ?: "外部应用"}）"
+                                        else -> "选择打开方式…"
                                     }
                                     add(
                                         FluentMenuEntry(
                                             id = "ctx_open",
                                             label = openLabel,
                                             shortcut = "Enter",
-                                            onClick = { controller.openEntry(menuReq.entry, menuReq.pane, onOpenExternal, settings) },
+                                            onClick = { openEntryWithRouting(menuReq.entry, menuReq.pane) },
                                         ),
                                     )
                                     if (!menuReq.entry.isDirectory) {
+                                        if (defaultAction != FileOpenAction.EXTERNAL) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_open_with",
+                                                    label = "打开方式…",
+                                                    icon = FluentIcon.OpenInNew,
+                                                    onClick = { controller.openOpenWithDialog(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
                                         if (BuiltInFileRouter.isApkFileName(menuReq.entry.name) && controller.repository.isRealFileSystem) {
                                             if (privilegedState.root.isConnected &&
                                                 !(defaultAction == FileOpenAction.PRIVILEGED_APK_INSTALL && menuTab.backend == AccessBackend.ROOT)
@@ -932,15 +1004,6 @@ fun ExplorerScreen(
                                                     label = "内置图片查看",
                                                     icon = FluentIcon.Eye,
                                                     onClick = { controller.openImageViewerDialog(menuReq.entry, menuReq.pane) },
-                                                ),
-                                            )
-                                        }
-                                        if (menuTab.backend == AccessBackend.ORDINARY && defaultAction != FileOpenAction.EXTERNAL) {
-                                            add(
-                                                FluentMenuEntry(
-                                                    id = "ctx_open_external",
-                                                    label = "使用外部应用打开",
-                                                    onClick = { onOpenExternal(menuReq.entry) },
                                                 ),
                                             )
                                         }
@@ -1144,6 +1207,7 @@ fun ExplorerScreen(
                             onCopyPath = ::copyPathToSystemClipboard,
                             onRenameEntry = { entry -> controller.openRenameDialog(entry) },
                             onOpenExternal = onOpenExternal,
+                            onOpenWith = { entry -> controller.openOpenWithDialog(entry) },
                             onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
                             onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
                             onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
@@ -1392,7 +1456,7 @@ fun ExplorerScreen(
                         controller.openFileViewerDialog(dialog.targetEntry)
                     },
                     onOpenExternal = if (dialog.backend == AccessBackend.ORDINARY) {
-                        { onOpenExternal(dialog.targetEntry) }
+                        { controller.openOpenWithDialog(dialog.targetEntry) }
                     } else {
                         null
                     },
@@ -1407,7 +1471,7 @@ fun ExplorerScreen(
                     resolveOps = ::resolveOps,
                     onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
                     onOpenExternal = if (dialog.backend == AccessBackend.ORDINARY) {
-                        { entry -> onOpenExternal(entry) }
+                        { entry -> controller.openOpenWithDialog(entry) }
                     } else {
                         null
                     },
@@ -1431,6 +1495,62 @@ fun ExplorerScreen(
                     privilegedManager = privilegedManager,
                     resolveOps = ::resolveOps,
                     onCompletedToast = controller::showInfo,
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.OpenWith -> {
+                val ruleKey = BuiltInFileRouter.fileTypeRuleKey(dialog.targetEntry.name)
+                val currentSavedRule = ruleKey?.let { settings.defaultOpenRules[it] }
+                FluentOpenWithDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    isRealFileSystem = controller.repository.isRealFileSystem,
+                    currentSavedRule = currentSavedRule,
+                    onConfirmChoice = { target, rememberAsDefault, resolvedRuleKey ->
+                        if (rememberAsDefault && resolvedRuleKey != null) {
+                            onUpdateSettings { cur ->
+                                cur.copy(defaultOpenRules = cur.defaultOpenRules + (resolvedRuleKey to target))
+                            }
+                            controller.showInfo(
+                                "已将 ${BuiltInFileRouter.formatRuleKeyLabel(resolvedRuleKey)} 默认打开方式设为: ${target.displayLabel}",
+                            )
+                        }
+                        controller.dismissDialog()
+                        when (target) {
+                            is DefaultOpenTarget.BuiltIn -> when (target.target) {
+                                BuiltInOpenTarget.TEXT_EDITOR ->
+                                    controller.openTextEditorDialog(dialog.targetEntry, dialog.pane)
+                                BuiltInOpenTarget.IMAGE_VIEWER ->
+                                    controller.openImageViewerDialog(dialog.targetEntry, dialog.pane)
+                                BuiltInOpenTarget.READ_ONLY_VIEWER ->
+                                    controller.openFileViewerDialog(dialog.targetEntry, dialog.pane)
+                                BuiltInOpenTarget.ARCHIVE_BROWSER ->
+                                    controller.openArchiveBrowserDialog(dialog.targetEntry)
+                            }
+                            is DefaultOpenTarget.ExternalApp -> {
+                                launchExternalComponent(
+                                    entry = dialog.targetEntry,
+                                    target = target,
+                                    ruleKey = if (rememberAsDefault) resolvedRuleKey else null,
+                                    pane = dialog.pane,
+                                )
+                            }
+                        }
+                    },
+                    onClearSavedRule = { keyToClear ->
+                        onUpdateSettings { cur ->
+                            cur.copy(defaultOpenRules = cur.defaultOpenRules - keyToClear)
+                        }
+                        controller.showInfo("已清除 ${BuiltInFileRouter.formatRuleKeyLabel(keyToClear)} 的默认打开方式")
+                    },
+                    onFallbackSystemChooser = if (dialog.backend == AccessBackend.ORDINARY && controller.repository.isRealFileSystem) {
+                        {
+                            controller.dismissDialog()
+                            onOpenExternal(dialog.targetEntry)
+                        }
+                    } else {
+                        null
+                    },
                     onDismiss = controller::dismissDialog,
                 )
             }
