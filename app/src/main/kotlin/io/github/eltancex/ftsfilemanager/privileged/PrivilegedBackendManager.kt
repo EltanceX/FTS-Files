@@ -446,6 +446,61 @@ class PrivilegedBackendManager(
         }
     }
 
+    fun installApkViaBackend(
+        backend: AccessBackend,
+        apkPath: String,
+        options: ApkInstallOptions,
+        onProgress: (ApkInstallProgress) -> Unit,
+    ): ApkInstallResult {
+        val service = serviceFor(backend)
+            ?: return ApkInstallResult(
+                success = false,
+                exitCode = -2,
+                summary = "尚未连接 ${backend.displayLabel}，请先显式连接后重试",
+                rawOutput = "",
+            )
+        val pipe = ParcelFileDescriptor.createPipe()
+        val readEnd = pipe[0]
+        val writeEnd = pipe[1]
+        var state = ApkInstallProgress(stage = ApkInstallStage.PREPARING)
+        onProgress(state)
+        return try {
+            writeEnd.use { w ->
+                service.installApkToPipe(
+                    apkPath,
+                    options.replaceExisting,
+                    options.allowTest,
+                    options.allowDowngrade,
+                    options.grantPermissions,
+                    w,
+                )
+            }
+            ParcelFileDescriptor.AutoCloseInputStream(readEnd).bufferedReader(Charsets.UTF_8).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    state = PrivilegedApkInstaller.reducePipeLine(state, line)
+                    onProgress(state)
+                }
+            }
+            state.result ?: ApkInstallResult(
+                success = false,
+                exitCode = -2,
+                summary = "特权安装管道意外中断，未收到安装结果",
+                rawOutput = state.logLines.joinToString("\n"),
+            )
+        } catch (err: Exception) {
+            Log.w(TAG, "Privileged APK install failed for $apkPath via $backend", err)
+            runCatching { readEnd.close() }
+            runCatching { writeEnd.close() }
+            ApkInstallResult(
+                success = false,
+                exitCode = -2,
+                summary = err.message ?: "特权安装通道调用失败",
+                rawOutput = state.logLines.joinToString("\n"),
+            )
+        }
+    }
+
     private fun onConnectionLost(conn: ManagedConnection, reason: String) {
         conn.bound = false
         synchronized(lock) {

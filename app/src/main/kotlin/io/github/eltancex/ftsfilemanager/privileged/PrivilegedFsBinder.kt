@@ -226,6 +226,36 @@ open class PrivilegedFsBinder(
         NativePosixFs.cancelMeasureDirectory(measureId)
     }
 
+    override fun installApkToPipe(
+        apkPath: String,
+        replaceExisting: Boolean,
+        allowTest: Boolean,
+        allowDowngrade: Boolean,
+        grantPermissions: Boolean,
+        writePipe: ParcelFileDescriptor,
+    ) {
+        authorize()
+        val options = ApkInstallOptions(
+            replaceExisting = replaceExisting,
+            allowTest = allowTest,
+            allowDowngrade = allowDowngrade,
+            grantPermissions = grantPermissions,
+        )
+        pipeExecutor.execute {
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(writePipe).use { out ->
+                    PrivilegedApkInstaller.executeInPrivilegedProcess(
+                        apkPath = apkPath,
+                        options = options,
+                        pipeOutput = out,
+                    )
+                }
+            } catch (_: Throwable) {
+                runCatching { writePipe.close() }
+            }
+        }
+    }
+
     override fun destroy() {
         authorize()
         pipeExecutor.shutdown()

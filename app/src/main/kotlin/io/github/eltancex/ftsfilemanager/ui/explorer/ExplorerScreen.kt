@@ -80,6 +80,7 @@ import io.github.eltancex.ftsfilemanager.search.ActiveDirectoryWatcher
 import io.github.eltancex.ftsfilemanager.search.FileSearchEngine
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentApkInstallDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentArchiveBrowserDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentBatchRenameDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentChecksumDialog
@@ -862,6 +863,8 @@ fun ExplorerScreen(
                                         defaultAction == FileOpenAction.TEXT_EDITOR -> "打开（内置文本编辑）"
                                         defaultAction == FileOpenAction.IMAGE_VIEWER -> "打开（内置图片查看）"
                                         defaultAction == FileOpenAction.ARCHIVE_BROWSER -> "打开（浏览归档）"
+                                        defaultAction == FileOpenAction.PRIVILEGED_APK_INSTALL ->
+                                            if (menuTab.backend == AccessBackend.ROOT) "使用 Root 安装 APK" else "使用 Shizuku 安装 APK"
                                         defaultAction == FileOpenAction.READ_ONLY_VIEWER -> "打开（内置只读查看）"
                                         else -> "使用外部应用打开"
                                     }
@@ -874,6 +877,44 @@ fun ExplorerScreen(
                                         ),
                                     )
                                     if (!menuReq.entry.isDirectory) {
+                                        if (BuiltInFileRouter.isApkFileName(menuReq.entry.name) && controller.repository.isRealFileSystem) {
+                                            if (privilegedState.root.isConnected &&
+                                                !(defaultAction == FileOpenAction.PRIVILEGED_APK_INSTALL && menuTab.backend == AccessBackend.ROOT)
+                                            ) {
+                                                add(
+                                                    FluentMenuEntry(
+                                                        id = "ctx_install_apk_root",
+                                                        label = "使用 Root 安装 APK",
+                                                        icon = FluentIcon.Shield,
+                                                        onClick = {
+                                                            controller.openApkInstallDialog(
+                                                                menuReq.entry,
+                                                                installBackend = AccessBackend.ROOT,
+                                                                pane = menuReq.pane,
+                                                            )
+                                                        },
+                                                    ),
+                                                )
+                                            }
+                                            if (privilegedState.shizuku.isConnected &&
+                                                !(defaultAction == FileOpenAction.PRIVILEGED_APK_INSTALL && menuTab.backend == AccessBackend.SHIZUKU)
+                                            ) {
+                                                add(
+                                                    FluentMenuEntry(
+                                                        id = "ctx_install_apk_shizuku",
+                                                        label = "使用 Shizuku 安装 APK",
+                                                        icon = FluentIcon.Terminal,
+                                                        onClick = {
+                                                            controller.openApkInstallDialog(
+                                                                menuReq.entry,
+                                                                installBackend = AccessBackend.SHIZUKU,
+                                                                pane = menuReq.pane,
+                                                            )
+                                                        },
+                                                    ),
+                                                )
+                                            }
+                                        }
                                         if (BuiltInFileRouter.isTextEditableFileName(menuReq.entry.name) && defaultAction != FileOpenAction.TEXT_EDITOR) {
                                             add(
                                                 FluentMenuEntry(
@@ -1109,6 +1150,12 @@ fun ExplorerScreen(
                             onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
                             onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
                             onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
+                            privilegedState = privilegedState,
+                            onInstallApkPrivileged = if (controller.repository.isRealFileSystem) {
+                                { entry, backend -> controller.openApkInstallDialog(entry, installBackend = backend) }
+                            } else {
+                                null
+                            },
                             isPathPinned = ::isQuickPinned,
                             onTogglePinPath = ::toggleQuickAccessPin,
                             measureFolderSize = folderSizeEngine::measureDirectory,
@@ -1373,6 +1420,18 @@ fun ExplorerScreen(
                     siblingNamesInDir = dialog.siblingNames,
                     onDismiss = controller::dismissDialog,
                     onApply = controller::confirmBatchRename,
+                )
+            }
+            is ExplorerDialogState.ApkInstall -> {
+                FluentApkInstallDialog(
+                    entry = dialog.targetEntry,
+                    sourceBackend = dialog.sourceBackend,
+                    initialInstallBackend = dialog.installBackend,
+                    privilegedState = privilegedState,
+                    privilegedManager = privilegedManager,
+                    resolveOps = ::resolveOps,
+                    onCompletedToast = controller::showInfo,
+                    onDismiss = controller::dismissDialog,
                 )
             }
             ExplorerDialogState.ShortcutsHelp -> {

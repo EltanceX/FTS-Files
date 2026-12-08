@@ -12,6 +12,7 @@
 
 - [v1.2 详细实现方案与分步路线图](v1.2-plan.md)：蓝牙键盘 `Ctrl+*` 与鼠标框选根治、键盘方向键/回车导航、Issue #2 修复、Shizuku/Root APK 特权安装、内置「外部打开」选择器与默认打开方式、SFTP/SMB 远程文件系统。
 - [v1.2 Step 1：蓝牙键盘快捷键根治、鼠标空白区框选、键盘导航与 Issue #2 修复](v1.2-step1-input-issue2.md)：窗口级 `dispatchKeyEvent` 快捷键分发、`PointerEventPass.Initial` 鼠标空白区框选、方向键/`Shift+方向键`/`Enter` 导航、Root/Shizuku 通用路径路由与平板实机验收。
+- [v1.2 Step 2：Shizuku / Root 模式流式特权安装 APK](v1.2-step2-privileged-apk-install.md)：AIDL `cmd package install -S` 流式安装管道、跨后端 APK 元信息解析、Fluent 2 安装确认与进度弹窗及平板实机安装验收。
 
 ## v1.1 演进规划
 

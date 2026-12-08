@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
@@ -73,6 +74,8 @@ fun FluentDetailsPane(
     onOpenImageViewer: (FsEntry) -> Unit = {},
     onOpenArchive: (FsEntry) -> Unit = {},
     onOpenChecksum: (FsEntry) -> Unit = {},
+    privilegedState: PrivilegedConnectionsState = PrivilegedConnectionsState(),
+    onInstallApkPrivileged: ((FsEntry, AccessBackend) -> Unit)? = null,
     isPathPinned: (String, AccessBackend) -> Boolean = { _, _ -> false },
     onTogglePinPath: ((path: String, label: String, backend: AccessBackend) -> Unit)? = null,
     measureFolderSize: ((String, AccessBackend) -> Flow<FolderSizeSnapshot>)? = null,
@@ -164,6 +167,15 @@ fun FluentDetailsPane(
                 )
                 val isTextFile = !entry.isDirectory && BuiltInFileRouter.isTextEditableFileName(entry.name)
                 val isImageFile = !entry.isDirectory && BuiltInFileRouter.isImageFileName(entry.name)
+                val isApkFile = !entry.isDirectory && BuiltInFileRouter.isApkFileName(entry.name)
+                val quickInstallBackend: AccessBackend? = when {
+                    !isApkFile || onInstallApkPrivileged == null -> null
+                    tab.backend == AccessBackend.ROOT -> AccessBackend.ROOT
+                    tab.backend == AccessBackend.SHIZUKU -> AccessBackend.SHIZUKU
+                    privilegedState.root.isConnected -> AccessBackend.ROOT
+                    privilegedState.shizuku.isConnected -> AccessBackend.SHIZUKU
+                    else -> null
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -186,12 +198,29 @@ fun FluentDetailsPane(
                             onClick = { onOpenImageViewer(entry) },
                             modifier = Modifier.testTag("details_open_image_viewer"),
                         )
+                    } else if (isApkFile && tab.backend != AccessBackend.ORDINARY && quickInstallBackend != null) {
+                        FluentButton(
+                            label = if (quickInstallBackend == AccessBackend.ROOT) "Root 安装" else "Shizuku 安装",
+                            leadingIcon = FluentIcon.Shield,
+                            variant = FluentButtonVariant.ACCENT,
+                            onClick = { onInstallApkPrivileged?.invoke(entry, quickInstallBackend) },
+                            modifier = Modifier.testTag("details_install_apk_priv"),
+                        )
                     } else if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY) {
                         FluentButton(
                             label = "外部打开",
                             variant = FluentButtonVariant.ACCENT,
                             onClick = { onOpenExternal(entry) },
                             modifier = Modifier.testTag("details_open_external"),
+                        )
+                    }
+                    if (isApkFile && tab.backend == AccessBackend.ORDINARY && quickInstallBackend != null) {
+                        FluentButton(
+                            label = if (quickInstallBackend == AccessBackend.ROOT) "Root 安装" else "Shizuku 安装",
+                            leadingIcon = FluentIcon.Shield,
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = { onInstallApkPrivileged?.invoke(entry, quickInstallBackend) },
+                            modifier = Modifier.testTag("details_install_apk_priv"),
                         )
                     }
                     if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY && (isTextFile || isImageFile)) {
@@ -204,7 +233,7 @@ fun FluentDetailsPane(
                     }
                     FluentButton(
                         label = "属性/权限",
-                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && tab.backend != AccessBackend.ORDINARY)) {
+                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && !(isApkFile && tab.backend != AccessBackend.ORDINARY) && tab.backend != AccessBackend.ORDINARY)) {
                             FluentButtonVariant.ACCENT
                         } else {
                             FluentButtonVariant.STANDARD

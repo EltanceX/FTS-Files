@@ -129,8 +129,12 @@ class Step4EditorAndImageRouterTest {
             BuiltInFileRouter.resolveDefaultOpen(fakeFile("app.apk", 1024L), AccessBackend.ORDINARY, defaultSettings).action,
         )
         assertEquals(
-            FileOpenAction.READ_ONLY_VIEWER,
+            FileOpenAction.PRIVILEGED_APK_INSTALL,
             BuiltInFileRouter.resolveDefaultOpen(fakeFile("app.apk", 1024L), AccessBackend.ROOT, defaultSettings).action,
+        )
+        assertEquals(
+            FileOpenAction.READ_ONLY_VIEWER,
+            BuiltInFileRouter.resolveDefaultOpen(fakeFile("dump.bin", 1024L), AccessBackend.ROOT, defaultSettings).action,
         )
     }
 

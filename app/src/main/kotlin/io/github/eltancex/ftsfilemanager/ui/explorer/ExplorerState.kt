@@ -141,6 +141,12 @@ sealed interface ExplorerDialogState {
         val backend: AccessBackend,
     ) : ExplorerDialogState
 
+    data class ApkInstall(
+        val targetEntry: FsEntry,
+        val sourceBackend: AccessBackend,
+        val installBackend: AccessBackend,
+    ) : ExplorerDialogState
+
     data object ShortcutsHelp : ExplorerDialogState
     data object Settings : ExplorerDialogState
 }
@@ -310,6 +316,24 @@ class ExplorerController(
 
     fun openSettingsDialog() {
         setState(state.copy(activeDialog = ExplorerDialogState.Settings))
+    }
+
+    fun openApkInstallDialog(
+        entry: FsEntry,
+        installBackend: AccessBackend,
+        pane: PaneId = state.activePane,
+    ) {
+        if (entry.isDirectory) return
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.ApkInstall(
+                    targetEntry = entry,
+                    sourceBackend = tab.backend,
+                    installBackend = installBackend,
+                ),
+            ),
+        )
     }
 
     private fun buildTab(
@@ -718,6 +742,7 @@ class ExplorerController(
                 FileOpenAction.TEXT_EDITOR -> openTextEditorDialog(entry, pane)
                 FileOpenAction.IMAGE_VIEWER -> openImageViewerDialog(entry, pane)
                 FileOpenAction.READ_ONLY_VIEWER -> openFileViewerDialog(entry, pane)
+                FileOpenAction.PRIVILEGED_APK_INSTALL -> openApkInstallDialog(entry, tab.backend, pane)
                 FileOpenAction.EXTERNAL -> {
                     if (onExternalOpen != null) {
                         onExternalOpen(entry)

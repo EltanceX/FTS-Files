@@ -12,6 +12,7 @@ enum class FileOpenAction {
     READ_ONLY_VIEWER,
     IMAGE_VIEWER,
     ARCHIVE_BROWSER,
+    PRIVILEGED_APK_INSTALL,
     EXTERNAL,
 }
 
@@ -78,12 +79,18 @@ object BuiltInFileRouter {
         return lower.substring(dotIndex + 1) in imageExtensions
     }
 
+    fun isApkFileName(fileName: String): Boolean =
+        fileName.trim().endsWith(".apk", ignoreCase = true)
+
     fun resolveDefaultOpen(
         entry: FsEntry,
         backend: AccessBackend,
         settings: AppSettings,
         isRealFileSystem: Boolean = true,
     ): FileOpenDecision {
+        if (isApkFileName(entry.name) && backend != AccessBackend.ORDINARY && isRealFileSystem) {
+            return FileOpenDecision(FileOpenAction.PRIVILEGED_APK_INSTALL)
+        }
         val archiveFormat = ArchiveFormat.detect(entry.name)
         val isDirectArchive = archiveFormat != null && !entry.name.endsWith(".apk", ignoreCase = true)
         if (isDirectArchive && isRealFileSystem) {
