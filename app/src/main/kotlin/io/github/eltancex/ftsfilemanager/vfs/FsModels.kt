@@ -9,9 +9,11 @@ enum class AccessBackend(val badgeLabel: String, val displayLabel: String) {
     ROOT("ROOT", "Root (uid=0)"),
     SMB("SMB", "SMB 网络共享"),
     SFTP("SFTP", "SFTP (SSH)"),
+    FTP("FTP", "FTP 文件传输"),
+    FTPS("FTPS", "FTPS (TLS)"),
     ;
 
-    val isRemote: Boolean get() = this == SMB || this == SFTP
+    val isRemote: Boolean get() = this == SMB || this == SFTP || this == FTP || this == FTPS
     val isPrivileged: Boolean get() = this == ROOT || this == SHIZUKU
 }
 

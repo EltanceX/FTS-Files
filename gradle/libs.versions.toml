@@ -10,6 +10,7 @@ libsu = "6.0.0"
 shizuku = "13.1.5"
 smbj = "0.13.0"
 jsch = "0.2.21"
+commonsNet = "3.11.1"
 slf4j = "1.7.36"
 junit = "4.13.2"
 androidxTestExtJunit = "1.2.1"
@@ -34,6 +35,7 @@ shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuk
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 smbj = { group = "com.hierynomus", name = "smbj", version.ref = "smbj" }
 jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
+commons-net = { group = "commons-net", name = "commons-net", version.ref = "commonsNet" }
 slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4j" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }

@@ -216,7 +216,7 @@ fun FluentTreeView(
                     ) {
                         FluentGlyph(FluentIcon.Add, colors.accent, size = 13.dp)
                         BasicText(
-                            text = "添加 SMB / SFTP 服务器",
+                            text = "添加 SMB / SFTP / FTP 服务器",
                             style = typography.caption.copy(color = colors.accent),
                             modifier = Modifier.testTag("nav_add_remote_empty"),
                         )

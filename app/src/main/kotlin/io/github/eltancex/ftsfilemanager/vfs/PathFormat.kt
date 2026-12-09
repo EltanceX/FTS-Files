@@ -5,6 +5,8 @@ import java.util.Locale
 object PathFormat {
     private const val SMB_PREFIX = "smb://"
     private const val SFTP_PREFIX = "sftp://"
+    private const val FTP_PREFIX = "ftp://"
+    private const val FTPS_PREFIX = "ftps://"
 
     fun isSmbPath(path: String): Boolean =
         path.trim().startsWith(SMB_PREFIX, ignoreCase = true)
@@ -12,15 +14,30 @@ object PathFormat {
     fun isSftpPath(path: String): Boolean =
         path.trim().startsWith(SFTP_PREFIX, ignoreCase = true)
 
+    fun isFtpPath(path: String): Boolean =
+        path.trim().startsWith(FTP_PREFIX, ignoreCase = true)
+
+    fun isFtpsPath(path: String): Boolean =
+        path.trim().startsWith(FTPS_PREFIX, ignoreCase = true)
+
     fun isRemotePath(path: String): Boolean =
-        isSmbPath(path) || isSftpPath(path)
+        isSmbPath(path) || isSftpPath(path) || isFtpPath(path) || isFtpsPath(path)
+
+    private fun posixRemotePrefix(path: String): String? = when {
+        path.startsWith(SFTP_PREFIX, ignoreCase = true) -> SFTP_PREFIX
+        path.startsWith(FTPS_PREFIX, ignoreCase = true) -> FTPS_PREFIX
+        path.startsWith(FTP_PREFIX, ignoreCase = true) -> FTP_PREFIX
+        else -> null
+    }
 
     fun remoteProfileId(path: String): String? {
         val norm = normalizePosixPath(path)
         val rest = when {
             norm.startsWith(SMB_PREFIX) -> norm.removePrefix(SMB_PREFIX)
-            norm.startsWith(SFTP_PREFIX) -> norm.removePrefix(SFTP_PREFIX)
-            else -> return null
+            else -> {
+                val prefix = posixRemotePrefix(norm) ?: return null
+                norm.removePrefix(prefix)
+            }
         }
         return rest.substringBefore('/').takeIf { it.isNotEmpty() }
     }
@@ -32,12 +49,13 @@ object PathFormat {
             val rest = trimmed.substring(SMB_PREFIX.length).replace(Regex("/+"), "/").trim('/')
             return if (rest.isEmpty()) SMB_PREFIX else "$SMB_PREFIX$rest"
         }
-        if (trimmed.startsWith(SFTP_PREFIX, ignoreCase = true)) {
-            val rest = trimmed.substring(SFTP_PREFIX.length).replace(Regex("/+"), "/").trimStart('/')
-            if (rest.isEmpty()) return SFTP_PREFIX
+        val posixPrefix = posixRemotePrefix(trimmed)
+        if (posixPrefix != null) {
+            val rest = trimmed.substring(posixPrefix.length).replace(Regex("/+"), "/").trimStart('/')
+            if (rest.isEmpty()) return posixPrefix
             val profileId = rest.substringBefore('/')
             val sub = rest.substringAfter('/', "").trimEnd('/')
-            return if (sub.isEmpty()) "$SFTP_PREFIX$profileId/" else "$SFTP_PREFIX$profileId/$sub"
+            return if (sub.isEmpty()) "$posixPrefix$profileId/" else "$posixPrefix$profileId/$sub"
         }
         val withLeading = if (trimmed.startsWith('/')) trimmed else "/$trimmed"
         val collapsed = withLeading.replace(Regex("/+"), "/")
@@ -62,13 +80,14 @@ object PathFormat {
             if (parts.size <= 2) return norm
             return SMB_PREFIX + parts.dropLast(1).joinToString("/")
         }
-        if (norm.startsWith(SFTP_PREFIX)) {
-            val rest = norm.removePrefix(SFTP_PREFIX)
+        val posixPrefix = posixRemotePrefix(norm)
+        if (posixPrefix != null) {
+            val rest = norm.removePrefix(posixPrefix)
             val profileId = rest.substringBefore('/')
             val sub = rest.substringAfter('/', "").trim('/')
-            if (sub.isEmpty()) return "$SFTP_PREFIX$profileId/"
+            if (sub.isEmpty()) return "$posixPrefix$profileId/"
             val idx = sub.lastIndexOf('/')
-            return if (idx < 0) "$SFTP_PREFIX$profileId/" else "$SFTP_PREFIX$profileId/${sub.substring(0, idx)}"
+            return if (idx < 0) "$posixPrefix$profileId/" else "$posixPrefix$profileId/${sub.substring(0, idx)}"
         }
         if (norm == "/") return "/"
         val idx = norm.lastIndexOf('/')
@@ -82,8 +101,9 @@ object PathFormat {
             val parts = rest.split('/').filter { it.isNotEmpty() }
             return parts.lastOrNull() ?: "SMB"
         }
-        if (norm.startsWith(SFTP_PREFIX)) {
-            val rest = norm.removePrefix(SFTP_PREFIX)
+        val posixPrefix = posixRemotePrefix(norm)
+        if (posixPrefix != null) {
+            val rest = norm.removePrefix(posixPrefix)
             val sub = rest.substringAfter('/', "").trim('/')
             return if (sub.isEmpty()) "/" else sub.substringAfterLast('/')
         }
@@ -98,7 +118,7 @@ object PathFormat {
         if (parent.startsWith(SMB_PREFIX)) {
             return "${parent.trimEnd('/')}/$cleanChild"
         }
-        if (parent.startsWith(SFTP_PREFIX)) {
+        if (posixRemotePrefix(parent) != null) {
             return if (parent.endsWith('/')) "$parent$cleanChild" else "$parent/$cleanChild"
         }
         return if (parent == "/") "/$cleanChild" else "$parent/$cleanChild"
@@ -125,17 +145,23 @@ object PathFormat {
             }
             return result
         }
-        if (norm.startsWith(SFTP_PREFIX)) {
-            val rest = norm.removePrefix(SFTP_PREFIX)
+        val posixPrefix = posixRemotePrefix(norm)
+        if (posixPrefix != null) {
+            val rest = norm.removePrefix(posixPrefix)
             val profileId = rest.substringBefore('/')
-            val rootPath = "$SFTP_PREFIX$profileId/"
-            val rootLabel = remoteRootLabelResolver?.invoke(profileId) ?: "SFTP · /"
+            val rootPath = "$posixPrefix$profileId/"
+            val defaultProtoLabel = when (posixPrefix) {
+                SFTP_PREFIX -> "SFTP"
+                FTPS_PREFIX -> "FTPS"
+                else -> "FTP"
+            }
+            val rootLabel = remoteRootLabelResolver?.invoke(profileId) ?: "$defaultProtoLabel · /"
             val sub = rest.substringAfter('/', "").trim('/')
             if (sub.isEmpty()) return listOf(rootLabel to rootPath)
             val parts = sub.split('/').filter { it.isNotEmpty() }
             val result = ArrayList<Pair<String, String>>(parts.size + 1)
             result += rootLabel to rootPath
-            val acc = StringBuilder("$SFTP_PREFIX$profileId")
+            val acc = StringBuilder("$posixPrefix$profileId")
             for (part in parts) {
                 acc.append('/').append(part)
                 result += part to acc.toString()

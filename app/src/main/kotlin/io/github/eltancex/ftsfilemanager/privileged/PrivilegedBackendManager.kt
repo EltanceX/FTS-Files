@@ -342,7 +342,7 @@ class PrivilegedBackendManager(
         val conn = when (backend) {
             AccessBackend.ROOT -> rootConnection
             AccessBackend.SHIZUKU -> shizukuConnection
-            AccessBackend.ORDINARY, AccessBackend.SMB, AccessBackend.SFTP -> return null
+            AccessBackend.ORDINARY, AccessBackend.SMB, AccessBackend.SFTP, AccessBackend.FTP, AccessBackend.FTPS -> return null
         }
         val remote = conn?.remote ?: return null
         if (!remote.asBinder().isBinderAlive) return null

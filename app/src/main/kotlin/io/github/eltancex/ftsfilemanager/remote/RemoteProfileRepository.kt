@@ -93,6 +93,8 @@ class RemoteProfileRepository(
         put("privateKeyEnc", vault.encrypt(p.privateKeyPem))
         put("passphraseEnc", vault.encrypt(p.privateKeyPassphrase))
         put("trustedHostKeyFingerprint", p.trustedHostKeyFingerprint)
+        put("ftpsMode", p.ftpsMode.key)
+        put("ftpPassiveMode", p.ftpPassiveMode)
     }
 
     private fun decodeProfile(obj: Map<*, *>?): RemoteProfile? {
@@ -111,6 +113,8 @@ class RemoteProfileRepository(
         val privateKeyPem = vault.decrypt((obj["privateKeyEnc"] as? String).orEmpty())
         val passphrase = vault.decrypt((obj["passphraseEnc"] as? String).orEmpty())
         val fingerprint = (obj["trustedHostKeyFingerprint"] as? String)?.trim().orEmpty()
+        val ftpsMode = FtpsMode.fromKey(obj["ftpsMode"] as? String)
+        val ftpPassiveMode = (obj["ftpPassiveMode"] as? Boolean) ?: true
         return RemoteProfile(
             id = id,
             name = name,
@@ -126,6 +130,8 @@ class RemoteProfileRepository(
             privateKeyPem = privateKeyPem,
             privateKeyPassphrase = passphrase,
             trustedHostKeyFingerprint = fingerprint,
+            ftpsMode = ftpsMode,
+            ftpPassiveMode = ftpPassiveMode,
         )
     }
 

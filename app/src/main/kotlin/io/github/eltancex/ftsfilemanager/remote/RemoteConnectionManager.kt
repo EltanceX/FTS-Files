@@ -170,15 +170,20 @@ class RemoteConnectionManager(
         profile: RemoteProfile,
         persistHostKey: Boolean = true,
     ): RemoteVfsDriver {
+        val trustCallback: ((String) -> Unit)? = if (persistHostKey) {
+            { fp -> profileRepository.updateTrustedHostKey(profile.id, fp) }
+        } else {
+            null
+        }
         return when (profile.protocol) {
             RemoteProtocol.SMB -> SmbVfsDriver(profile).also { it.connect() }
             RemoteProtocol.SFTP -> SftpVfsDriver(
                 profile = profile,
-                onHostKeyTrusted = if (persistHostKey) {
-                    { fp -> profileRepository.updateTrustedHostKey(profile.id, fp) }
-                } else {
-                    null
-                },
+                onHostKeyTrusted = trustCallback,
+            ).also { it.connect() }
+            RemoteProtocol.FTP, RemoteProtocol.FTPS -> FtpVfsDriver(
+                profile = profile,
+                onCertificateTrusted = trustCallback,
             ).also { it.connect() }
         }
     }

@@ -9,9 +9,14 @@ enum class RemoteProtocol(
     val label: String,
     val defaultPort: Int,
 ) {
-    SMB("smb", "SMB (Windows 共享 / NAS)", 445),
+    SMB("smb", "SMB (Windows / NAS)", 445),
     SFTP("sftp", "SFTP (SSH)", 22),
+    FTP("ftp", "FTP", 21),
+    FTPS("ftps", "FTPS (TLS)", 21),
     ;
+
+    val isFtpFamily: Boolean
+        get() = this == FTP || this == FTPS
 
     companion object {
         fun fromKey(raw: String?): RemoteProtocol =
@@ -19,11 +24,26 @@ enum class RemoteProtocol(
     }
 }
 
+enum class FtpsMode(
+    val key: String,
+    val label: String,
+    val defaultPort: Int,
+) {
+    EXPLICIT_TLS("explicit", "显式 TLS (AUTH TLS · 21)", 21),
+    IMPLICIT_TLS("implicit", "隐式 TLS (直连 · 990)", 990),
+    ;
+
+    companion object {
+        fun fromKey(raw: String?): FtpsMode =
+            entries.firstOrNull { it.key.equals(raw, ignoreCase = true) } ?: EXPLICIT_TLS
+    }
+}
+
 enum class RemoteAuthMode(
     val key: String,
     val label: String,
 ) {
-    GUEST_OR_ANONYMOUS("guest", "访客 / 匿名 (Everyone)"),
+    GUEST_OR_ANONYMOUS("guest", "访客 / 匿名"),
     PASSWORD("password", "用户名与密码"),
     SSH_PRIVATE_KEY("ssh_key", "SSH 私钥"),
     ;
@@ -53,15 +73,30 @@ data class RemoteProfile(
     val privateKeyPem: String = "",
     val privateKeyPassphrase: String = "",
     val trustedHostKeyFingerprint: String = "",
+    val ftpsMode: FtpsMode = FtpsMode.EXPLICIT_TLS,
+    val ftpPassiveMode: Boolean = true,
 ) {
     val backend: AccessBackend
-        get() = if (protocol == RemoteProtocol.SMB) AccessBackend.SMB else AccessBackend.SFTP
+        get() = when (protocol) {
+            RemoteProtocol.SMB -> AccessBackend.SMB
+            RemoteProtocol.SFTP -> AccessBackend.SFTP
+            RemoteProtocol.FTP -> AccessBackend.FTP
+            RemoteProtocol.FTPS -> AccessBackend.FTPS
+        }
 
     val displayName: String
         get() = name.trim().ifEmpty {
             when (protocol) {
                 RemoteProtocol.SMB -> "${host.trim()}/${shareName.trim()}"
                 RemoteProtocol.SFTP -> "${username.trim().ifEmpty { "sftp" }}@${host.trim()}"
+                RemoteProtocol.FTP, RemoteProtocol.FTPS -> {
+                    val user = if (authMode == RemoteAuthMode.GUEST_OR_ANONYMOUS) {
+                        "anonymous"
+                    } else {
+                        username.trim().ifEmpty { protocol.key }
+                    }
+                    "$user@${host.trim()}"
+                }
             }
         }
 
@@ -76,6 +111,14 @@ data class RemoteProfile(
             RemoteProtocol.SFTP -> {
                 val cleanInit = PathFormat.normalizePosixPath(initialPath.ifBlank { "/" })
                 if (cleanInit == "/") "sftp://$id/" else "sftp://$id$cleanInit"
+            }
+            RemoteProtocol.FTP -> {
+                val cleanInit = PathFormat.normalizePosixPath(initialPath.ifBlank { "/" })
+                if (cleanInit == "/") "ftp://$id/" else "ftp://$id$cleanInit"
+            }
+            RemoteProtocol.FTPS -> {
+                val cleanInit = PathFormat.normalizePosixPath(initialPath.ifBlank { "/" })
+                if (cleanInit == "/") "ftps://$id/" else "ftps://$id$cleanInit"
             }
         }
 }
@@ -128,6 +171,21 @@ sealed interface ParsedRemotePath {
         }
     }
 
+    data class Ftp(
+        override val profileId: String,
+        val isFtps: Boolean,
+        /** Absolute POSIX path on the remote FTP/FTPS server (always starts with '/'). */
+        val remotePosixPath: String,
+    ) : ParsedRemotePath {
+        val scheme: String get() = if (isFtps) "ftps" else "ftp"
+
+        fun childVirtualPath(childName: String): String {
+            val clean = childName.trim().trim('/')
+            val nextRemote = if (remotePosixPath == "/") "/$clean" else "$remotePosixPath/$clean"
+            return "$scheme://$profileId$nextRemote"
+        }
+    }
+
     companion object {
         fun parse(rawPath: String): ParsedRemotePath? {
             val norm = PathFormat.normalizePosixPath(rawPath)
@@ -145,6 +203,20 @@ sealed interface ParsedRemotePath {
                 val sub = rest.substringAfter('/', "").trim('/')
                 val remotePosix = if (sub.isEmpty()) "/" else "/$sub"
                 return Sftp(profileId = profileId, remotePosixPath = remotePosix)
+            }
+            if (norm.startsWith("ftps://")) {
+                val rest = norm.removePrefix("ftps://")
+                val profileId = rest.substringBefore('/').takeIf { it.isNotEmpty() } ?: return null
+                val sub = rest.substringAfter('/', "").trim('/')
+                val remotePosix = if (sub.isEmpty()) "/" else "/$sub"
+                return Ftp(profileId = profileId, isFtps = true, remotePosixPath = remotePosix)
+            }
+            if (norm.startsWith("ftp://")) {
+                val rest = norm.removePrefix("ftp://")
+                val profileId = rest.substringBefore('/').takeIf { it.isNotEmpty() } ?: return null
+                val sub = rest.substringAfter('/', "").trim('/')
+                val remotePosix = if (sub.isEmpty()) "/" else "/$sub"
+                return Ftp(profileId = profileId, isFtps = false, remotePosixPath = remotePosix)
             }
             return null
         }

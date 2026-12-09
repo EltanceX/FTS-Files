@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.eltancex.ftsfilemanager.remote.FtpsMode
 import io.github.eltancex.ftsfilemanager.remote.RemoteAuthMode
 import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
 import io.github.eltancex.ftsfilemanager.remote.RemoteProfile
@@ -99,34 +100,65 @@ fun FluentRemoteProfileDialog(
     var trustedFingerprint by remember(existingProfile) {
         mutableStateOf(existingProfile?.trustedHostKeyFingerprint.orEmpty())
     }
+    var ftpsMode by remember(existingProfile) {
+        mutableStateOf(existingProfile?.ftpsMode ?: FtpsMode.EXPLICIT_TLS)
+    }
+    var ftpPassiveMode by remember(existingProfile) {
+        mutableStateOf(existingProfile?.ftpPassiveMode ?: true)
+    }
 
     var isTesting by remember { mutableStateOf(false) }
     var testSuccessMsg by remember { mutableStateOf<String?>(null) }
     var testErrorMsg by remember { mutableStateOf<String?>(null) }
 
+    fun currentProtocolDefaultPort(proto: RemoteProtocol, tlsMode: FtpsMode): Int =
+        if (proto == RemoteProtocol.FTPS) tlsMode.defaultPort else proto.defaultPort
+
     fun switchProtocol(next: RemoteProtocol) {
         if (protocol == next) return
-        val prevDefaultPort = protocol.defaultPort.toString()
+        val prevProtocol = protocol
+        val prevDefaultPort = currentProtocolDefaultPort(prevProtocol, ftpsMode).toString()
         protocol = next
         if (portText == prevDefaultPort || portText.isBlank()) {
-            portText = next.defaultPort.toString()
+            portText = currentProtocolDefaultPort(next, ftpsMode).toString()
         }
         authMode = when (next) {
             RemoteProtocol.SMB -> if (authMode == RemoteAuthMode.SSH_PRIVATE_KEY) RemoteAuthMode.GUEST_OR_ANONYMOUS else authMode
             RemoteProtocol.SFTP -> if (authMode == RemoteAuthMode.GUEST_OR_ANONYMOUS) RemoteAuthMode.PASSWORD else authMode
+            RemoteProtocol.FTP, RemoteProtocol.FTPS -> if (authMode == RemoteAuthMode.SSH_PRIVATE_KEY || prevProtocol == RemoteProtocol.SMB) {
+                RemoteAuthMode.PASSWORD
+            } else {
+                authMode
+            }
         }
-        if (next == RemoteProtocol.SFTP && initialPath.isBlank()) {
+        if (next != RemoteProtocol.SMB && initialPath.isBlank()) {
             initialPath = "/"
         }
         testSuccessMsg = null
         testErrorMsg = null
     }
 
+    fun switchFtpsMode(nextMode: FtpsMode) {
+        if (ftpsMode == nextMode) return
+        val prevDefaultPort = ftpsMode.defaultPort.toString()
+        ftpsMode = nextMode
+        if (portText == prevDefaultPort || portText.isBlank()) {
+            portText = nextMode.defaultPort.toString()
+        }
+        testSuccessMsg = null
+        testErrorMsg = null
+    }
+
     val parsedPort = portText.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+    val requiresUsername = when (protocol) {
+        RemoteProtocol.SFTP -> true
+        RemoteProtocol.FTP, RemoteProtocol.FTPS -> authMode != RemoteAuthMode.GUEST_OR_ANONYMOUS
+        RemoteProtocol.SMB -> authMode == RemoteAuthMode.PASSWORD
+    }
     val canSubmit = host.trim().isNotEmpty() &&
         parsedPort != null &&
         (protocol != RemoteProtocol.SMB || shareName.trim().isNotEmpty()) &&
-        (protocol != RemoteProtocol.SFTP || username.trim().isNotEmpty()) &&
+        (!requiresUsername || username.trim().isNotEmpty()) &&
         (authMode != RemoteAuthMode.SSH_PRIVATE_KEY || privateKeyPem.trim().isNotEmpty())
 
     fun buildDraftProfile(): RemoteProfile = RemoteProfile(
@@ -134,16 +166,18 @@ fun FluentRemoteProfileDialog(
         name = name.trim(),
         protocol = protocol,
         host = host.trim(),
-        port = parsedPort ?: protocol.defaultPort,
+        port = parsedPort ?: currentProtocolDefaultPort(protocol, ftpsMode),
         shareName = if (protocol == RemoteProtocol.SMB) shareName.trim() else "",
-        initialPath = initialPath.trim().ifEmpty { if (protocol == RemoteProtocol.SFTP) "/" else "" },
+        initialPath = initialPath.trim().ifEmpty { if (protocol == RemoteProtocol.SMB) "" else "/" },
         authMode = authMode,
         username = if (authMode == RemoteAuthMode.GUEST_OR_ANONYMOUS) "" else username.trim(),
         domain = if (protocol == RemoteProtocol.SMB && authMode == RemoteAuthMode.PASSWORD) domain.trim() else "",
         password = if (authMode == RemoteAuthMode.PASSWORD) password else "",
         privateKeyPem = if (protocol == RemoteProtocol.SFTP && authMode == RemoteAuthMode.SSH_PRIVATE_KEY) privateKeyPem else "",
         privateKeyPassphrase = if (protocol == RemoteProtocol.SFTP && authMode == RemoteAuthMode.SSH_PRIVATE_KEY) privateKeyPassphrase else "",
-        trustedHostKeyFingerprint = if (protocol == RemoteProtocol.SFTP) trustedFingerprint else "",
+        trustedHostKeyFingerprint = if (protocol == RemoteProtocol.SFTP || protocol == RemoteProtocol.FTPS) trustedFingerprint else "",
+        ftpsMode = ftpsMode,
+        ftpPassiveMode = ftpPassiveMode,
     )
 
     val shape = RoundedCornerShape(FluentTokens.CornerDialog)
@@ -179,7 +213,7 @@ fun FluentRemoteProfileDialog(
                 ) {
                     FluentGlyph(FluentIcon.Network, colors.remoteBadgeFg, size = 20.dp)
                     BasicText(
-                        text = if (existingProfile == null) "添加网络驱动器 (SMB / SFTP)" else "编辑网络驱动器",
+                        text = if (existingProfile == null) "添加网络驱动器 (SMB / SFTP / FTP)" else "编辑网络驱动器",
                         style = typography.title.copy(color = colors.textPrimary),
                     )
                 }
@@ -222,7 +256,12 @@ fun FluentRemoteProfileDialog(
                         FluentTextBox(
                             value = name,
                             onValueChange = { name = it },
-                            placeholder = if (protocol == RemoteProtocol.SMB) "例如：本机 Shared 共享" else "例如：开发机 SFTP",
+                            placeholder = when (protocol) {
+                                RemoteProtocol.SMB -> "例如：本机 Shared 共享"
+                                RemoteProtocol.SFTP -> "例如：开发机 SFTP"
+                                RemoteProtocol.FTP -> "例如：局域网 FTP"
+                                RemoteProtocol.FTPS -> "例如：加密 FTPS (SFTPGo)"
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             inputModifier = Modifier.testTag("remote_input_name"),
                         )
@@ -292,6 +331,79 @@ fun FluentRemoteProfileDialog(
                         }
                     }
 
+                    if (protocol == RemoteProtocol.FTPS) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BasicText(
+                                text = "FTPS 加密模式",
+                                style = typography.captionStrong.copy(color = colors.textSecondary),
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                FtpsMode.entries.forEach { mode ->
+                                    FluentButton(
+                                        label = mode.label,
+                                        variant = FluentButtonVariant.STANDARD,
+                                        active = ftpsMode == mode,
+                                        onClick = { switchFtpsMode(mode) },
+                                        modifier = Modifier.testTag("remote_ftps_mode_${mode.key}"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (protocol.isFtpFamily) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            BasicText(
+                                text = "数据传输模式",
+                                style = typography.captionStrong.copy(color = colors.textSecondary),
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                FluentButton(
+                                    label = "被动模式 PASV（推荐）",
+                                    variant = FluentButtonVariant.STANDARD,
+                                    active = ftpPassiveMode,
+                                    onClick = { ftpPassiveMode = true; testSuccessMsg = null; testErrorMsg = null },
+                                    modifier = Modifier.testTag("remote_ftp_passive"),
+                                )
+                                FluentButton(
+                                    label = "主动模式 PORT",
+                                    variant = FluentButtonVariant.STANDARD,
+                                    active = !ftpPassiveMode,
+                                    onClick = { ftpPassiveMode = false; testSuccessMsg = null; testErrorMsg = null },
+                                    modifier = Modifier.testTag("remote_ftp_active"),
+                                )
+                            }
+                            if (protocol == RemoteProtocol.FTP) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                                        .background(colors.shizukuBadgeBg)
+                                        .border(
+                                            FluentTokens.StrokeWidth,
+                                            colors.shizukuBadgeFg.copy(alpha = 0.35f),
+                                            RoundedCornerShape(FluentTokens.CornerMedium),
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FluentGlyph(FluentIcon.Info, colors.shizukuBadgeFg, size = 14.dp)
+                                    BasicText(
+                                        text = "FTP 使用明文传输账号与文件内容，仅建议在可信局域网内使用；公网环境推荐切换为 FTPS 或 SFTP。",
+                                        style = typography.caption.copy(color = colors.shizukuBadgeFg),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     FluentHorizontalDivider()
 
                     // Auth mode
@@ -300,10 +412,10 @@ fun FluentRemoteProfileDialog(
                             text = "身份验证方式（凭据经 AndroidKeyStore AES-256-GCM 加密存储）",
                             style = typography.captionStrong.copy(color = colors.textSecondary),
                         )
-                        val authOptions = if (protocol == RemoteProtocol.SMB) {
-                            listOf(RemoteAuthMode.GUEST_OR_ANONYMOUS, RemoteAuthMode.PASSWORD)
-                        } else {
-                            listOf(RemoteAuthMode.PASSWORD, RemoteAuthMode.SSH_PRIVATE_KEY)
+                        val authOptions = when (protocol) {
+                            RemoteProtocol.SMB -> listOf(RemoteAuthMode.GUEST_OR_ANONYMOUS, RemoteAuthMode.PASSWORD)
+                            RemoteProtocol.SFTP -> listOf(RemoteAuthMode.PASSWORD, RemoteAuthMode.SSH_PRIVATE_KEY)
+                            RemoteProtocol.FTP, RemoteProtocol.FTPS -> listOf(RemoteAuthMode.PASSWORD, RemoteAuthMode.GUEST_OR_ANONYMOUS)
                         }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -330,7 +442,11 @@ fun FluentRemoteProfileDialog(
                                 FluentTextBox(
                                     value = username,
                                     onValueChange = { username = it },
-                                    placeholder = if (protocol == RemoteProtocol.SMB) "Windows / NAS 用户名" else "SSH 用户名",
+                                    placeholder = when (protocol) {
+                                        RemoteProtocol.SMB -> "Windows / NAS 用户名"
+                                        RemoteProtocol.SFTP -> "SSH 用户名"
+                                        RemoteProtocol.FTP, RemoteProtocol.FTPS -> "FTP 用户名"
+                                    },
                                     monospace = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     inputModifier = Modifier.testTag("remote_input_username"),
@@ -389,7 +505,7 @@ fun FluentRemoteProfileDialog(
                         }
                     }
 
-                    if (protocol == RemoteProtocol.SFTP && trustedFingerprint.isNotEmpty()) {
+                    if ((protocol == RemoteProtocol.SFTP || protocol == RemoteProtocol.FTPS) && trustedFingerprint.isNotEmpty()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -407,7 +523,11 @@ fun FluentRemoteProfileDialog(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 BasicText(
-                                    text = "已信任的 SSH 主机密钥指纹 (TOFU)",
+                                    text = if (protocol == RemoteProtocol.FTPS) {
+                                        "已信任的 FTPS 证书指纹 (TOFU)"
+                                    } else {
+                                        "已信任的 SSH 主机密钥指纹 (TOFU)"
+                                    },
                                     style = typography.captionStrong.copy(color = colors.textPrimary),
                                 )
                                 BasicText(

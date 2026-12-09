@@ -156,7 +156,7 @@ class OrdinaryPosixVfsRepository(
         return listOf(
             NavTreeSection("quick", "快速访问", quickItems),
             NavTreeSection("volumes", "存储卷与本机目录", volumeItems),
-            NavTreeSection("remote", "网络驱动器 (SMB / SFTP)", remoteItems),
+            NavTreeSection("remote", "网络驱动器", remoteItems),
             NavTreeSection("dev", "开发者入口 (Shizuku/Root)", devItems),
             NavTreeSection("root", rootTitle, rootItems),
         )
@@ -198,6 +198,8 @@ class OrdinaryPosixVfsRepository(
             val effectiveRemoteBackend = when {
                 PathFormat.isSmbPath(norm) -> AccessBackend.SMB
                 PathFormat.isSftpPath(norm) -> AccessBackend.SFTP
+                PathFormat.isFtpsPath(norm) -> AccessBackend.FTPS
+                PathFormat.isFtpPath(norm) -> AccessBackend.FTP
                 else -> backend
             }
             val rm = remoteManager ?: return VfsListResult(

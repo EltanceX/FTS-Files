@@ -153,7 +153,7 @@ fun FluentBreadcrumbBar(
                 val (badgeBg, badgeFg) = when (backend) {
                     AccessBackend.ROOT -> colors.rootBadgeBg to colors.rootBadgeFg
                     AccessBackend.SHIZUKU -> colors.shizukuBadgeBg to colors.shizukuBadgeFg
-                    AccessBackend.SMB, AccessBackend.SFTP -> colors.remoteBadgeBg to colors.remoteBadgeFg
+                    AccessBackend.SMB, AccessBackend.SFTP, AccessBackend.FTP, AccessBackend.FTPS -> colors.remoteBadgeBg to colors.remoteBadgeFg
                     AccessBackend.ORDINARY -> colors.subtleHover to colors.textSecondary
                 }
                 FluentBadge(

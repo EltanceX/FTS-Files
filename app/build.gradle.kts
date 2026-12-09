@@ -118,6 +118,7 @@ dependencies {
     implementation(libs.shizuku.provider)
     implementation(libs.smbj)
     implementation(libs.jsch)
+    implementation(libs.commons.net)
     implementation(libs.slf4j.nop)
 
     debugImplementation(libs.androidx.compose.ui.tooling)

@@ -430,7 +430,7 @@ fun ExplorerScreen(
                 ?: controller.showInfo("当前为 Mock 模式，无法连接真实 Root 服务")
             AccessBackend.SHIZUKU -> privilegedManager?.connectShizuku()
                 ?: controller.showInfo("当前为 Mock 模式，无法连接真实 Shizuku 服务")
-            AccessBackend.ORDINARY, AccessBackend.SMB, AccessBackend.SFTP -> Unit
+            AccessBackend.ORDINARY, AccessBackend.SMB, AccessBackend.SFTP, AccessBackend.FTP, AccessBackend.FTPS -> Unit
         }
     }
 
@@ -1871,7 +1871,7 @@ private fun ExplorerPaneContainer(
                         val (paneBadgeBg, paneBadgeFg) = when (tab.backend) {
                             AccessBackend.ROOT -> colors.rootBadgeBg to colors.rootBadgeFg
                             AccessBackend.SHIZUKU -> colors.shizukuBadgeBg to colors.shizukuBadgeFg
-                            AccessBackend.SMB, AccessBackend.SFTP -> colors.remoteBadgeBg to colors.remoteBadgeFg
+                            AccessBackend.SMB, AccessBackend.SFTP, AccessBackend.FTP, AccessBackend.FTPS -> colors.remoteBadgeBg to colors.remoteBadgeFg
                             AccessBackend.ORDINARY -> colors.subtleHover to colors.textSecondary
                         }
                         FluentBadge(
