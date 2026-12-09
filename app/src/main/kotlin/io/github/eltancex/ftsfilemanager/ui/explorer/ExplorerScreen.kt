@@ -81,6 +81,7 @@ import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
 import io.github.eltancex.ftsfilemanager.search.ActiveDirectoryWatcher
 import io.github.eltancex.ftsfilemanager.search.FileSearchEngine
+import io.github.eltancex.ftsfilemanager.settings.AppBuildInfo
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.settings.BuiltInOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
@@ -96,6 +97,7 @@ import io.github.eltancex.ftsfilemanager.ui.editor.FluentTextEditorDialog
 import io.github.eltancex.ftsfilemanager.ui.open.FluentOpenWithDialog
 import io.github.eltancex.ftsfilemanager.ui.remote.FluentRemoteProfileDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
+import io.github.eltancex.ftsfilemanager.ui.settings.openExternalBrowserUrl
 import io.github.eltancex.ftsfilemanager.ui.viewer.FluentImageViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
@@ -1711,9 +1713,11 @@ fun ExplorerScreen(
                 }
             }
             ExplorerDialogState.Settings -> {
+                val buildInfo = remember(capabilities) { AppBuildInfo.fromRuntime(capabilities) }
                 FluentSettingsDialog(
                     settings = settings,
                     hasSavedSession = hasSavedSession,
+                    buildInfo = buildInfo,
                     onUpdateSettings = onUpdateSettings,
                     onClearSavedSession = {
                         onClearSavedSession()
@@ -1722,6 +1726,16 @@ fun ExplorerScreen(
                     onResetDefaults = {
                         onResetSettings()
                         controller.showInfo("已恢复默认设置")
+                    },
+                    onOpenExternalUrl = { url ->
+                        openExternalBrowserUrl(context, url).onFailure { err ->
+                            controller.showInfo(err.message ?: "无法打开外部浏览器")
+                        }
+                    },
+                    onCopyDiagnostics = { text ->
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("FTS Files Diagnostics", text))
+                        controller.showInfo("已复制版本与环境诊断信息")
                     },
                     onDismiss = controller::dismissDialog,
                 )

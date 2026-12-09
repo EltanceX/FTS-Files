@@ -1,5 +1,9 @@
 package io.github.eltancex.ftsfilemanager.ui.settings
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,16 +14,26 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.settings.AppBuildInfo
+import io.github.eltancex.ftsfilemanager.settings.AppReleaseNote
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
+import io.github.eltancex.ftsfilemanager.settings.AppVersionCatalog
 import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.StartupTabPolicy
 import io.github.eltancex.ftsfilemanager.settings.ThemePreference
@@ -33,7 +47,6 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIconButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentSwitch
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
-import androidx.compose.ui.text.style.TextOverflow
 
 private const val ONE_MIB = 1024L * 1024L
 
@@ -51,28 +64,76 @@ private val IMAGE_VIEW_LIMIT_OPTIONS: List<Pair<Long, String>> = listOf(
     Long.MAX_VALUE to "不限",
 )
 
+private enum class SettingsSubPage {
+    MAIN,
+    VERSION_DETAILS,
+}
+
+fun openExternalBrowserUrl(context: Context, url: String): Result<Unit> {
+    if (!AppVersionCatalog.isSupportedExternalUrl(url)) {
+        return Result.failure(IllegalArgumentException("不支持的外部链接协议：$url"))
+    }
+    return try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        Result.success(Unit)
+    } catch (e: ActivityNotFoundException) {
+        Result.failure(IllegalStateException("未找到可打开网页的浏览器应用", e))
+    } catch (e: SecurityException) {
+        Result.failure(IllegalStateException("系统阻止了外部浏览器跳转：${e.message}", e))
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FluentSettingsDialog(
     settings: AppSettings,
     hasSavedSession: Boolean,
+    buildInfo: AppBuildInfo,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onClearSavedSession: () -> Unit,
     onResetDefaults: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onCopyDiagnostics: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
+    var subPage by remember { mutableStateOf(SettingsSubPage.MAIN) }
+    val scrollState = rememberScrollState()
+
+    LaunchedEffect(subPage) {
+        scrollState.scrollTo(0)
+    }
 
     FluentDialog(
-        title = "设置",
+        title = if (subPage == SettingsSubPage.MAIN) "设置" else "版本详情",
         onDismissRequest = onDismiss,
-        confirmLabel = "完成",
-        dismissLabel = null,
-        onConfirm = onDismiss,
+        confirmLabel = if (subPage == SettingsSubPage.MAIN) "完成" else "返回设置",
+        dismissLabel = if (subPage == SettingsSubPage.MAIN) null else "关闭",
+        onConfirm = {
+            if (subPage == SettingsSubPage.MAIN) {
+                onDismiss()
+            } else {
+                subPage = SettingsSubPage.MAIN
+            }
+        },
         minWidth = 520.dp,
         maxWidth = 740.dp,
+        scrollState = scrollState,
     ) {
+        if (subPage == SettingsSubPage.VERSION_DETAILS) {
+            VersionDetailsSubPage(
+                buildInfo = buildInfo,
+                onBack = { subPage = SettingsSubPage.MAIN },
+                onOpenExternalUrl = onOpenExternalUrl,
+                onCopyDiagnostics = onCopyDiagnostics,
+            )
+            return@FluentDialog
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -365,34 +426,292 @@ fun FluentSettingsDialog(
                 }
             }
 
-            // 5. 关于与重置
-            Row(
+            // 5. 关于与版本
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(FluentTokens.CornerLarge))
                     .background(colors.layerCard)
                     .border(FluentTokens.StrokeWidth, colors.strokeDefault, RoundedCornerShape(FluentTokens.CornerLarge))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            BasicText(
+                                text = AppVersionCatalog.APP_NAME,
+                                style = typography.bodyStrong.copy(color = colors.textPrimary),
+                            )
+                            FluentBadge(
+                                text = buildInfo.versionDisplay,
+                                background = colors.accentSubtle,
+                                foreground = colors.accent,
+                            )
+                        }
+                        BasicText(
+                            text = "${AppVersionCatalog.APP_SUBTITLE} · ${AppVersionCatalog.LICENSE_NAME} · Ctrl+, 打开设置",
+                            style = typography.caption.copy(color = colors.textSecondary),
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FluentButton(
+                            label = "版本详情",
+                            leadingIcon = FluentIcon.Info,
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = { subPage = SettingsSubPage.VERSION_DETAILS },
+                            modifier = Modifier.testTag("settings_open_version_details"),
+                        )
+                        FluentButton(
+                            label = "恢复默认设置",
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = onResetDefaults,
+                            modifier = Modifier.testTag("settings_reset_defaults"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VersionDetailsSubPage(
+    buildInfo: AppBuildInfo,
+    onBack: () -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
+    onCopyDiagnostics: (String) -> Unit,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("version_details_root"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FluentButton(
+                label = "返回设置",
+                leadingIcon = FluentIcon.ArrowLeft,
+                variant = FluentButtonVariant.SUBTLE,
+                onClick = onBack,
+                modifier = Modifier.testTag("version_details_back"),
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    BasicText(
-                        text = "FTS Files · Fluent 2 开发者文件管理器",
-                        style = typography.bodyStrong.copy(color = colors.textPrimary),
-                    )
-                    BasicText(
-                        text = "Apache-2.0 开源协议 · 快捷键 Ctrl+, 打开设置",
-                        style = typography.caption.copy(color = colors.textSecondary),
+                FluentBadge(
+                    text = buildInfo.versionDisplay,
+                    background = colors.accentSubtle,
+                    foreground = colors.accent,
+                )
+                if (buildInfo.isDebugBuild) {
+                    FluentBadge(
+                        text = "DEBUG",
+                        background = colors.shizukuBadgeBg,
+                        foreground = colors.shizukuBadgeFg,
                     )
                 }
+            }
+        }
+
+        // 1. 构建与运行环境
+        SettingsSectionCard(title = "应用与运行环境") {
+            BasicText(
+                text = "${AppVersionCatalog.APP_NAME} · ${AppVersionCatalog.APP_SUBTITLE}",
+                style = typography.bodyStrong.copy(color = colors.textPrimary),
+            )
+            VersionKeyValueRow(
+                label = "当前版本",
+                value = "v${buildInfo.versionName} (versionCode ${buildInfo.versionCode})",
+            )
+            VersionKeyValueRow(
+                label = "构建类型",
+                value = if (buildInfo.isDebugBuild) "Debug 调试构建" else "Release 正式构建",
+            )
+            VersionKeyValueRow(
+                label = "应用包名",
+                value = buildInfo.applicationId,
+                mono = true,
+            )
+            VersionKeyValueRow(
+                label = "系统与架构",
+                value = "Android ${buildInfo.androidRelease} (API ${buildInfo.sdkInt}) · ${buildInfo.primaryAbi}",
+                mono = true,
+            )
+            VersionKeyValueRow(
+                label = "存储权限",
+                value = if (buildInfo.allFilesAccessGranted) "已授予所有文件访问权限" else "仅受限存储访问",
+            )
+            VersionKeyValueRow(
+                label = "原生引擎",
+                value = buildInfo.nativeProbeSummary,
+                mono = true,
+            )
+            VersionKeyValueRow(
+                label = "开源协议",
+                value = AppVersionCatalog.LICENSE_NAME,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
                 FluentButton(
-                    label = "恢复默认设置",
+                    label = "复制环境信息",
+                    leadingIcon = FluentIcon.Copy,
                     variant = FluentButtonVariant.STANDARD,
-                    onClick = onResetDefaults,
-                    modifier = Modifier.testTag("settings_reset_defaults"),
+                    onClick = { onCopyDiagnostics(buildInfo.formatDiagnostics()) },
+                    modifier = Modifier.testTag("version_details_copy_diagnostics"),
                 )
             }
+        }
+
+        // 2. GitHub Releases 与外部跳转
+        SettingsSectionCard(title = "GitHub 发布与开源社区") {
+            SettingsRowHeader(
+                title = "获取最新 Release 与源码",
+                subtitle = "本应用严格遵循离线优先与零后台遥测原则，不自动联网检查更新；你可以随时通过下方按钮在外部浏览器查看 GitHub Releases。",
+            )
+            BasicText(
+                text = AppVersionCatalog.GITHUB_RELEASES_URL,
+                style = typography.monoCaption.copy(color = colors.accent),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FluentButton(
+                    label = "前往 GitHub Releases",
+                    leadingIcon = FluentIcon.OpenInNew,
+                    variant = FluentButtonVariant.ACCENT,
+                    onClick = { onOpenExternalUrl(AppVersionCatalog.GITHUB_RELEASES_URL) },
+                    modifier = Modifier.testTag("version_details_open_releases"),
+                )
+                FluentButton(
+                    label = "项目主页",
+                    leadingIcon = FluentIcon.OpenInNew,
+                    variant = FluentButtonVariant.STANDARD,
+                    onClick = { onOpenExternalUrl(AppVersionCatalog.GITHUB_REPO_URL) },
+                    modifier = Modifier.testTag("version_details_open_repo"),
+                )
+                FluentButton(
+                    label = "问题反馈 (Issues)",
+                    leadingIcon = FluentIcon.OpenInNew,
+                    variant = FluentButtonVariant.STANDARD,
+                    onClick = { onOpenExternalUrl(AppVersionCatalog.GITHUB_ISSUES_URL) },
+                    modifier = Modifier.testTag("version_details_open_issues"),
+                )
+            }
+        }
+
+        // 3. 离线版本更新日志
+        SettingsSectionCard(title = "版本更新日志") {
+            AppVersionCatalog.releaseHistory.forEachIndexed { index, release ->
+                if (index > 0) {
+                    FluentHorizontalDivider()
+                }
+                ReleaseNoteBlock(
+                    release = release,
+                    isCurrent = release.version.removePrefix("v") == buildInfo.versionName,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VersionKeyValueRow(
+    label: String,
+    value: String,
+    mono: Boolean = false,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        BasicText(
+            text = label,
+            style = typography.caption.copy(color = colors.textSecondary),
+            modifier = Modifier.fillMaxWidth(0.24f),
+        )
+        BasicText(
+            text = value,
+            style = (if (mono) typography.monoCaption else typography.caption).copy(color = colors.textPrimary),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun ReleaseNoteBlock(
+    release: AppReleaseNote,
+    isCurrent: Boolean,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FluentBadge(
+                text = release.version,
+                background = if (isCurrent) colors.accentSubtle else colors.subtleSelected,
+                foreground = if (isCurrent) colors.accent else colors.textPrimary,
+            )
+            BasicText(
+                text = release.title,
+                style = typography.bodyStrong.copy(color = colors.textPrimary),
+                modifier = Modifier.weight(1f),
+            )
+            if (isCurrent) {
+                FluentBadge(
+                    text = "当前版本",
+                    background = colors.remoteBadgeBg,
+                    foreground = colors.remoteBadgeFg,
+                )
+            }
+        }
+        BasicText(
+            text = release.summary,
+            style = typography.caption.copy(color = colors.textSecondary),
+        )
+        release.highlights.forEach { bullet ->
+            BasicText(
+                text = "• $bullet",
+                style = typography.caption.copy(color = colors.textPrimary),
+            )
         }
     }
 }
