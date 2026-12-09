@@ -21,3 +21,27 @@
 # Keep foreground service and document provider components
 -keep class io.github.eltancex.ftsfilemanager.jobs.FileJobForegroundService { *; }
 -keep class io.github.eltancex.ftsfilemanager.open.SelectedDocumentsProvider { *; }
+
+# Keep SMBJ (SMB2/3), MBassador @Handler event bus, and ASN.1 / security providers
+-keepattributes *Annotation*
+-keep class com.hierynomus.** { *; }
+-keep class net.engio.mbassy.** { *; }
+-keepclassmembers class * {
+    @net.engio.mbassy.listener.Handler <methods>;
+}
+-dontwarn com.hierynomus.**
+-dontwarn net.engio.mbassy.**
+-dontwarn org.slf4j.**
+
+# Keep mwiede/jsch reflective KEX, Cipher, MAC, Signature, KeyPair, UserAuth, and Channel classes
+-keep class com.jcraft.jsch.** { *; }
+-dontwarn com.jcraft.jsch.**
+-dontwarn com.jcraft.jzlib.**
+-dontwarn org.ietf.jgss.**
+-dontwarn javax.naming.**
+-dontwarn com.sun.jna.**
+-dontwarn org.bouncycastle.**
+
+# Keep Apache Commons Net FTP/FTPS dynamic entry parsers
+-keep class org.apache.commons.net.ftp.parser.** { *; }
+-dontwarn org.apache.commons.net.**

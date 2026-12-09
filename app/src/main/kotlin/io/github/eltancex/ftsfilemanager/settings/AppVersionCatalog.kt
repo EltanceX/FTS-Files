@@ -68,7 +68,7 @@ object AppVersionCatalog {
                 "修复 Issue #2：已连接 Root 时可直接浏览 /Android/data 与 /Android/obb",
                 "新增 Shizuku / Root 流式特权安装 APK 弹窗与安装选项控制",
                 "新增内置「外部打开」应用选择器与按文件类型记忆默认打开方式",
-                "新增 SMB2/SMB3 与 SFTP (SSH) 远程文件系统，凭据采用 AndroidKeyStore AES-256-GCM 加密",
+                "新增 SMB2/SMB3、SFTP (SSH) 与 FTP / FTPS（显式与隐式 TLS + TOFU 指纹校验）远程文件系统，凭据采用 AndroidKeyStore AES-256-GCM 加密",
                 "设置页新增「版本详情」二级页，支持环境诊断信息复制与一键跳转 GitHub Releases",
             ),
         ),

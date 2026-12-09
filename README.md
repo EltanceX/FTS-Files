@@ -1,11 +1,11 @@
 # FTS Files (FTS File Manager)
 
-[![Release](https://img.shields.io/badge/release-v1.1.0-0067C0?style=flat-square)](https://github.com/EltanceX/FTS-Files/releases/tag/v1.1.0)
+[![Release](https://img.shields.io/badge/release-v1.2.0-0067C0?style=flat-square)](https://github.com/EltanceX/FTS-Files/releases/tag/v1.2.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Stack](https://img.shields.io/badge/Kotlin%20%2B%20Compose%20%2B%20C%2B%2B20-7F52FF?style=flat-square)](#核心特性)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)](LICENSE)
 
-面向开发者的 **Windows 11 Fluent 2 风格 Android 平板优先文件资源管理器**。基于原生 **Kotlin + Jetpack Compose + Android NDK C++20** 从零构建，还原 Win11 24H2 文件资源管理器的多标签、双栏与键鼠/触控交互体验，并内建普通存储、`Shizuku`（UID 2000）与 `libsu 6.0.0 RootService`（`uid=0`）三态隔离文件系统后端。
+面向开发者的 **Windows 11 Fluent 2 风格 Android 平板优先文件资源管理器**。基于原生 **Kotlin + Jetpack Compose + Android NDK C++20** 从零构建，还原 Win11 24H2 文件资源管理器的多标签、双栏与键鼠/触控交互体验，内建普通存储、`Shizuku`（UID 2000）、`libsu 6.0.0 RootService`（`uid=0`）以及 **SMB2/3、SFTP (SSH)、FTP / FTPS** 统一虚拟文件系统后端。
 
 ---
 
@@ -15,7 +15,7 @@
 | :---: | :---: |
 | ![亮色模式实机截图](docs/images/screenshot-light-explorer.png) | ![暗色模式开发者权限弹窗](docs/images/screenshot-dark-permissions.png) |
 
-> 以上截图均采自 **Xiaomi Pad（Android 16 / API 36，3048×2032，KernelSU）** 上运行的 R8 混淆 Release 版（`v1.1.0` `arm64-v8a` 为 `3.61 MB`）。
+> 以上截图均采自 **Xiaomi Pad（Android 16 / API 36，3048×2032，KernelSU）** 上运行的 R8 混淆 Release 版（`v1.2.0` `arm64-v8a` 含 SMB/SFTP/FTP/FTPS 协议栈为 `6.02 MB`）。
 
 ---
 
@@ -23,9 +23,9 @@
 
 ### 1. Win11 24H2 Fluent 2 平板优先界面与双模交互
 - **零第三方 UI 控件依赖**：自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 矢量图标集与完整桌面级控件（融合式多标签栏、分段面包屑与 `Ctrl+L` 路径编辑、命令栏、可折叠导航树、可调列宽详情表 / 紧凑列表 / 大图标网格、右侧详情预览栏、状态栏与浮层菜单）。
-- **0ms 即时响应 & 键鼠/触控双模**：桌面键鼠支持悬停高亮、0ms 单击选中 / 双击打开、`Ctrl`/`Shift` 多选、右键菜单、空白处矩形框选与完整 Win11 快捷键；触控模式支持单击直达、复选框多选与平滑滚动。
+- **0ms 即时响应 & 完整键鼠/触控双模**：窗口级硬件键盘事件分发保障蓝牙键盘 `Ctrl+*` 100% 稳定触发，支持方向键 / `Shift+方向键` / `Home` / `End` / `PageUp` / `PageDown` 焦点导航与 `Enter` 直达打开、悬停高亮、0ms 单击选中 / 双击打开、`Ctrl`/`Shift` 多选、右键菜单与鼠标空白区矩形框选；触控模式支持单击直达、复选框多选与平滑滚动。
 - **双栏 Split View、系统级拖拽与多窗口**：支持左右分栏拖拽比例、文件行/网格直接起拖（Win11 圆角计数浮卡阴影）、拖入子文件夹/侧栏导航/快速访问（拖拽即固定）/面包屑/标签栏，支持通过 `SelectedDocumentsProvider`（`DRAG_FLAG_GLOBAL_URI_READ`）与外部应用/多窗口双向拖出与拖入文件。
-- **设置中心、沉浸式状态栏与会话管理 (`Ctrl+,`)**：支持浅色/深色/跟随系统主题、沉浸式状态栏全屏铺满、启动时恢复上次标签页与双栏会话（或每次重置默认标签页），以及侧栏快速访问项固定、取消固定与上下排序。
+- **设置中心、版本详情与默认打开方式 (`Ctrl+,`)**：支持浅色/深色/跟随系统主题、沉浸式状态栏全屏铺满、启动时恢复上次标签页与双栏会话（或每次重置默认标签页）、快速访问项固定排序、按文件类型默认打开规则管理，以及二级「版本详情」页（运行环境诊断复制、离线更新日志与 GitHub Releases 外部跳转）。
 
 ### 2. C++20 高性能原生 VFS、递归统计、搜索与实时监听
 - **`FTS1` 原生目录列表协议**：通过 C++20 `opendir`/`readdir` + `fstatat(AT_SYMLINK_NOFOLLOW)` 打包紧凑小端二进制包跨 JNI 回传，万级目录流畅浏览且彻底杜绝符号链接死循环。
@@ -33,12 +33,19 @@
 - **`FTS3` 文件夹大小递归统计**：C++20 迭代式 BFS + `(st_dev, st_ino)` 硬链接去重与环路防护，经 64 字节管道流式实时回传逻辑大小、磁盘占用空间与文件/目录/链接数，支持随时中止并完整覆盖普通存储、Shizuku 与 Root 目录（集成于属性弹窗与右侧详情栏）。
 - **Linux `inotify` 活跃目录自动刷新**：底层基于 `inotify` + `eventfd` 监听当前活跃普通目录，外部（如 ADB shell）修改文件后 1 秒内自动刷新，切换目录立即释放 watch。
 
-### 3. 安全隔离的超级用户后端（Ordinary-first）
-- **永不静默提权**：应用冷启动始终以普通 UID 运行，全部缓存与 UI 状态均归属普通进程；Root（`libsu 6.0.0` + `Shell.FLAG_MOUNT_MASTER`）与 Shizuku（`13.1.5` UserService）均需显式点击连接/断开。
+### 3. 安全隔离的超级用户后端（Ordinary-first）与特权 APK 安装
+- **永不静默提权**：应用冷启动始终以普通 UID 运行，全部缓存与 UI 状态均归属普通进程；Root（`libsu 6.0.0` + `Shell.FLAG_MOUNT_MASTER`）与 Shizuku（`13.1.5` UserService）均需显式点击连接/断开；`/Android/data`、`/Android/obb` 与 `/data/local/tmp` 自动复用已连接的 Root 或 Shizuku 后端。
 - **突破 1 MB Binder 上限**：目录列表与递归搜索经 `ParcelFileDescriptor` 管道流式传输，大文件跨进程/跨后端读写经 `ParcelFileDescriptor` 零拷贝传输。
+- **Shizuku / Root 流式特权安装 APK**：在特权进程内经 stdin 管道直接执行 `cmd package install -S`（零 shell 注入），支持普通存储及 `/data/local/tmp`、`/Android/data` 内 APK 安装，附带 Fluent 2 安装确认、`-r`/`-t`/`-d`/`-g` 选项与实时日志。
 - **动态 Root 挂载视图 & 权限编辑**：实时解析 `/proc/self/mountinfo` 展示分区文件系统与 `RO` 只读徽标；支持 `3×3 rwx` + `SUID/SGID/Sticky` 矩阵、`UID:GID`（`lchown`）、`SELinux Context`（`lsetxattr`）编辑及创建符号链接。
 
-### 4. 文件任务引擎与内置开发者工具链
+### 4. 远程文件系统（SMB2/3 · SFTP · FTP / FTPS）
+- **四协议原生支持**：集成 `smbj`（SMB 2.0.2–3.1.1，兼容 Windows 共享/NAS 匿名与 NTLM）、`mwiede/jsch`（SFTP 密码/OpenSSH 私钥 + TOFU SHA-256 主机密钥校验）与 `commons-net`（FTP、显式 FTPS `AUTH TLS`、隐式 FTPS 直连 TLS + TOFU SHA-256 证书指纹校验，支持 `MLSD`/UTF-8 与 PASV/PORT 模式）。
+- **硬件级凭据加密**：网络驱动器密码与私钥口令全部使用平台原生 `AndroidKeyStore` AES-256-GCM 加密落盘，绝不明文保存。
+- **双端流式互传与工具链无缝复用**：升级双端 `(sourceOps, targetOps)` 文件任务引擎，支持 **本地 ↔ SMB ↔ SFTP ↔ FTP/FTPS ↔ Root** 任意跨端拷贝/移动/拖拽，远程文件可直接用内置文本编辑器直编直存、内置图片查看器预览或通过受控临时缓存交由外部应用打开。
+
+### 5. 文件任务引擎、内置外部打开选择器与开发者工具链
+- **内置「外部打开」应用选择器 & 默认规则**：Fluent 2 选择器聚合内置打开方式与外部已安装应用真实图标，支持 MIME 分类筛选与勾选「始终使用此方式打开 `.xxx` 文件」，记住后一键直达（卸载自动清理回退）。
 - **流式文件操作与前台服务**：支持新建、重命名、复制、剪切/移动（同卷 `renameat2` 快路径 + 跨卷流式拷贝）、删除（Root 路径二次警告）、同名冲突决策（替换/跳过/保留两者 + 应用到全部）、暂停/取消与 `dataSync` 前台任务浮窗。
 - **压缩归档虚拟浏览、解压与打包**：零额外依赖支持 `.zip` / `.apk` / `.jar` / `.tar` / `.tar.gz` / `.tgz` / `.gz` 虚拟目录浏览、单选/全量解压及 `.zip`/`.tar.gz`/`.tar` 打包（完整兼容 POSIX `ustar` + PAX 长路径/UTF-8，内置 Zip-Slip / Tar-Slip 防护）。
 - **单遍多算法校验和与比对**：单遍流式计算 `CRC32` / `MD5` / `SHA-1` / `SHA-256` / `SHA-512`，粘贴预期哈希自动识别算法并校验一致/不匹配。
@@ -50,23 +57,23 @@
 
 ---
 
-## 真机性能实测（v1.1.0）
+## 真机性能实测（v1.2.0）
 
 实测设备：Xiaomi Pad `24018RPACC`（Android 16 / API 36，`arm64-v8a`，3048×2032，KernelSU）。
 
 | 指标 | 实测结果 | 备注 |
 | --- | --- | --- |
-| Release APK 体积 (`arm64-v8a`) | **`3.61 MB`** | R8 混淆 + 资源收缩（`x86_64` `3.60 MB` / `universal` `4.65 MB`） |
-| Release 冷启动耗时（3 次中位数） | **`218 ms`** | `am start -W`（`218 / 212 / 219 ms`） |
+| Release APK 体积 (`arm64-v8a`) | **`6.02 MB`** | R8 混淆 + 资源收缩，含 SMB/SFTP/FTP/FTPS（`x86_64` `6.01 MB` / `universal` `7.05 MB`） |
+| Release 冷启动耗时（3 次中位数） | **`235 ms`** | `am start -W`（`235 / 236 / 226 ms`） |
+| Release 内存占用（Dalvik / Native Heap） | **`6.4 MiB` / `10.6 MiB`** | 3048×2032 屏 Total PSS `142.3 MiB` |
 | Release 冷启动快速滑动帧耗 | **`9 ms`（掉帧 `0.40%`）** | 250 帧 `90th=12ms` / `95th=13ms` / `99th=17ms` |
-| Release 内存占用（Dalvik / Native Heap） | **`6.7 MiB` / `10.4 MiB`** | 3048×2032 屏 Total PSS `139.8 MiB` |
 | 内置编辑器 24K XML 惯性快滑 | **`11 ms`（掉帧 `1.76%`）** | 170 帧 `90th=16ms`，原生 `DynamicLayout` + `OverScroller` |
 | 10,000 文件目录列表 (`FTS1`) | **`342 ms`** | 3 次中位数（C++20 原生协议） |
 | 10,000 文件递归通配符搜索 (`FTS2`) | **`6 ms`** | 扫描 10,000 项命中 100 项 |
 | 64 MiB 流式拷贝速率 | **`313.7 MiB/s`**（`204 ms`） | 运行堆内存仅 `16 MiB` |
 | 64 MiB 单遍 5 算法哈希 | **`247.1 MiB/s`**（`259 ms`） | CRC32 + MD5 + SHA-1/256/512 |
 
-完整压测数据与自动化测试清单（`47` 项 JVM 单元测试 + `22` 项真机仪器化测试）见 [v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md) 与 [v1.0.0 发布验收报告](docs/phase6-v1-release-acceptance.md)。
+完整压测数据与自动化测试清单（`74` 项 JVM 单元测试 + `33` 项真机仪器化测试 + SFTPGo FTP/FTPS 实测）见 [v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)、[v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md) 与 [v1.0.0 发布验收报告](docs/phase6-v1-release-acceptance.md)。
 
 ---
 
@@ -74,6 +81,7 @@
 
 | 快捷键 | 功能 |
 | --- | --- |
+| `↑/↓/←/→` / `Shift+方向键` / `Enter` | 键盘焦点选文件 / 连续扩选 / 打开文件或进入目录 |
 | `Ctrl+L` | 编辑地址栏路径 |
 | `Ctrl+F` / `Ctrl+Shift+F` | 当前目录实时过滤 / C++ 原生递归搜索 |
 | `Ctrl+T` / `Ctrl+W` / `Ctrl+Tab` | 新建 / 关闭 / 切换标签页 |
@@ -107,10 +115,10 @@
   -AndroidSdk 'I:\Software\Android\SDK' `
   -Jdk 'D:\Software Environment\java21'
 
-# 2. 构建 Debug APK、运行 JVM 单元测试（47 项）与 Android Lint
+# 2. 构建 Debug APK、运行 JVM 单元测试（74 项）与 Android Lint
 ./gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
-# 3. 构建 v1.1.0 R8 Release 分 ABI + Universal APK 并生成 SHA256SUMS.txt
+# 3. 构建 v1.2.0 R8 Release 分 ABI + Universal APK 并生成 SHA256SUMS.txt
 #    （可选配置环境变量 FTS_KEYSTORE_PATH / FTS_KEYSTORE_PASSWORD / FTS_KEY_ALIAS / FTS_KEY_PASSWORD 使用正式发布签名）
 ./tools/build-release-apks.ps1
 
@@ -128,6 +136,7 @@ adb -s '<device-id>' shell am start -W -n io.github.eltancex.ftsfilemanager/.Mai
 ## 文档索引
 
 - [文档总目录](docs/README.md)
+- [v1.2 路线图与实施文档](docs/v1.2-plan.md)：[Step 1 键鼠与 Issue #2](docs/v1.2-step1-input-issue2.md) · [Step 2 特权 APK 安装](docs/v1.2-step2-privileged-apk-install.md) · [Step 3 内置打开选择器](docs/v1.2-step3-open-with-defaults.md) · [Step 4 SMB/SFTP 远程存储](docs/v1.2-step4-sftp-smb.md) · [v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)
 - [v1.1 路线图与实施文档](docs/v1.1-plan.md)：[Step 1 设置与会话](docs/v1.1-step1-settings-session.md) · [Step 2 快速访问与文件夹统计](docs/v1.1-step2-quickaccess-folder-stats.md) · [Step 3 系统级拖拽](docs/v1.1-step3-system-drag-drop.md) · [Step 4 文本编辑器与图片查看器](docs/v1.1-step4-editor-image-viewer.md) · [v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md)
 - [首版详细实现方案](docs/v1-design.md) · [分阶段实现步骤](docs/v1-implementation-steps.md) · [开源项目参考](docs/open-source-references.md)
 - 首版阶段验证记录：[Phase 1](docs/phase1-fluent2-ui.md) · [Phase 2](docs/phase2-ordinary-vfs.md) · [Phase 3](docs/phase3-file-jobs.md) · [Phase 4](docs/phase4-privileged-backends.md) · [Phase 5](docs/phase5-devtools-search-archive.md) · [Phase 6 v1.0.0 验收报告](docs/phase6-v1-release-acceptance.md)
