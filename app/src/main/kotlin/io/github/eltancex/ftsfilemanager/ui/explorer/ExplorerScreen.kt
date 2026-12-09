@@ -78,6 +78,7 @@ import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
+import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
 import io.github.eltancex.ftsfilemanager.search.ActiveDirectoryWatcher
 import io.github.eltancex.ftsfilemanager.search.FileSearchEngine
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
@@ -93,6 +94,7 @@ import io.github.eltancex.ftsfilemanager.ui.devtools.FluentFileViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentSearchDialog
 import io.github.eltancex.ftsfilemanager.ui.editor.FluentTextEditorDialog
 import io.github.eltancex.ftsfilemanager.ui.open.FluentOpenWithDialog
+import io.github.eltancex.ftsfilemanager.ui.remote.FluentRemoteProfileDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
 import io.github.eltancex.ftsfilemanager.ui.viewer.FluentImageViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
@@ -148,6 +150,7 @@ fun ExplorerScreen(
     controller: ExplorerController = remember { ExplorerController() },
     jobManager: FileJobManager? = controller.jobManager,
     privilegedManager: PrivilegedBackendManager? = null,
+    remoteManager: RemoteConnectionManager? = null,
     onRequestAllFilesPermission: () -> Unit = {},
     onOpenNewWindow: (String) -> Unit = {},
     onOpenExternal: (FsEntry) -> Unit = {},
@@ -163,6 +166,11 @@ fun ExplorerScreen(
     val uiState by controller.uiState.collectAsState()
     val jobState = jobManager?.uiState?.collectAsState()?.value ?: JobManagerUiState()
     val privilegedState = privilegedManager?.state?.collectAsState()?.value ?: PrivilegedConnectionsState()
+    val remoteProfiles = remoteManager?.profiles?.collectAsState()?.value ?: emptyList()
+    val remoteConnStates = remoteManager?.connectionStates?.collectAsState()?.value ?: emptyMap()
+    val connectedRemoteIds = remember(remoteConnStates) {
+        remoteConnStates.filterValues { it.isConnected }.keys
+    }
     val focusedTab = uiState.focusedTab
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -181,11 +189,11 @@ fun ExplorerScreen(
     val folderSizeEngine = remember(controller.repository, privilegedManager) {
         FolderSizeEngine(controller.repository, privilegedManager)
     }
-    val opsProvider = remember(privilegedManager) {
-        privilegedManager?.let { BackendAwareOpsProvider(it) }
+    val opsProvider = remember(privilegedManager, remoteManager) {
+        privilegedManager?.let { BackendAwareOpsProvider(it, remoteManager) }
     }
     fun resolveOps(backend: AccessBackend): PosixOpsAdapter =
-        opsProvider?.resolveAdapter(backend, backend) ?: DefaultPosixOpsAdapter()
+        opsProvider?.resolveSingleAdapter(backend) ?: DefaultPosixOpsAdapter()
 
     val dirWatcher = remember(controller) {
         ActiveDirectoryWatcher {
@@ -210,8 +218,16 @@ fun ExplorerScreen(
         privilegedState.root.phase,
         privilegedState.root.mounts.size,
         privilegedState.shizuku.phase,
+        remoteProfiles,
     ) {
         controller.repository.navigationSections()
+    }
+    val remoteRootLabelResolver: (String) -> String? = remember(remoteProfiles) {
+        { profileId ->
+            remoteProfiles.firstOrNull { it.id == profileId }?.let { p ->
+                "${p.protocol.name} · ${p.displayName}"
+            }
+        }
     }
     val navSections = remember(baseNavSections, settings.pinnedQuickAccess) {
         QuickAccessManager.applyQuickAccess(baseNavSections, settings.pinnedQuickAccess)
@@ -412,7 +428,7 @@ fun ExplorerScreen(
                 ?: controller.showInfo("当前为 Mock 模式，无法连接真实 Root 服务")
             AccessBackend.SHIZUKU -> privilegedManager?.connectShizuku()
                 ?: controller.showInfo("当前为 Mock 模式，无法连接真实 Shizuku 服务")
-            AccessBackend.ORDINARY -> Unit
+            AccessBackend.ORDINARY, AccessBackend.SMB, AccessBackend.SFTP -> Unit
         }
     }
 
@@ -442,6 +458,39 @@ fun ExplorerScreen(
     val latestIsFilterFocused by rememberUpdatedState(isFilterFocused)
     val latestGridColumns by rememberUpdatedState(activeGridColumns)
 
+    fun stageRemoteIfNeededAndOpen(
+        entry: FsEntry,
+        onReadyLocalEntry: (FsEntry) -> Unit,
+    ) {
+        if (!PathFormat.isRemotePath(entry.path)) {
+            onReadyLocalEntry(entry)
+            return
+        }
+        val rm = remoteManager
+        if (rm == null) {
+            controller.showInfo("网络驱动器服务未初始化")
+            return
+        }
+        controller.showInfo("正在缓存远程文件 ${entry.name}…")
+        uiScope.launch {
+            val staged = withContext(Dispatchers.IO) {
+                rm.stageRemoteFileToCache(entry.path)
+            }
+            staged.fold(
+                onSuccess = { localFile ->
+                    val localEntry = entry.copy(
+                        path = localFile.absolutePath,
+                        sizeBytes = localFile.length(),
+                    )
+                    onReadyLocalEntry(localEntry)
+                },
+                onFailure = { err ->
+                    controller.showInfo(err.message ?: "缓存远程文件失败")
+                },
+            )
+        }
+    }
+
     fun launchExternalComponent(
         entry: FsEntry,
         target: DefaultOpenTarget.ExternalApp,
@@ -450,34 +499,36 @@ fun ExplorerScreen(
     ) {
         val activity = hostActivity
         if (activity == null) {
-            latestOnOpenExternal(entry)
+            stageRemoteIfNeededAndOpen(entry) { latestOnOpenExternal(it) }
             return
         }
-        when (
-            val result = ExternalOpener.openWithComponent(
-                activity = activity,
-                entry = entry,
-                packageName = target.packageName,
-                activityName = target.activityName,
-                mimeOverride = target.mimeOverride,
-            )
-        ) {
-            ExternalOpenResult.Opened -> Unit
-            is ExternalOpenResult.TargetMissing -> {
-                if (ruleKey != null) {
-                    latestOnUpdateSettings { cur ->
-                        cur.copy(defaultOpenRules = cur.defaultOpenRules - ruleKey)
+        stageRemoteIfNeededAndOpen(entry) { readyEntry ->
+            when (
+                val result = ExternalOpener.openWithComponent(
+                    activity = activity,
+                    entry = readyEntry,
+                    packageName = target.packageName,
+                    activityName = target.activityName,
+                    mimeOverride = target.mimeOverride,
+                )
+            ) {
+                ExternalOpenResult.Opened -> Unit
+                is ExternalOpenResult.TargetMissing -> {
+                    if (ruleKey != null) {
+                        latestOnUpdateSettings { cur ->
+                            cur.copy(defaultOpenRules = cur.defaultOpenRules - ruleKey)
+                        }
+                        controller.showInfo(
+                            "默认应用「${target.displayLabel}」已不可用，已清除 ${BuiltInFileRouter.formatRuleKeyLabel(ruleKey)} 规则，请重新选择",
+                        )
+                    } else {
+                        controller.showInfo("目标应用「${target.displayLabel}」不可用（${result.message}）")
                     }
-                    controller.showInfo(
-                        "默认应用「${target.displayLabel}」已不可用，已清除 ${BuiltInFileRouter.formatRuleKeyLabel(ruleKey)} 规则，请重新选择",
-                    )
-                } else {
-                    controller.showInfo("目标应用「${target.displayLabel}」不可用（${result.message}）")
+                    controller.openOpenWithDialog(entry, pane)
                 }
-                controller.openOpenWithDialog(entry, pane)
-            }
-            is ExternalOpenResult.Failed -> {
-                controller.showInfo(result.message)
+                is ExternalOpenResult.Failed -> {
+                    controller.showInfo(result.message)
+                }
             }
         }
     }
@@ -648,6 +699,7 @@ fun ExplorerScreen(
                 onDropOnSegment = { targetPath, dragEvent ->
                     handleSystemDrop(dragEvent, targetPath, focusedTab.backend)
                 },
+                remoteRootLabelResolver = remoteRootLabelResolver,
                 showSearchBox = isMedium,
                 filterFocusRequester = filterFocusRequester,
                 onFilterFocusChanged = { focused -> isFilterFocused = focused },
@@ -724,6 +776,21 @@ fun ExplorerScreen(
                             onUnpinQuickAccess = { loc -> toggleQuickAccessPin(loc.path, loc.title, loc.backend) },
                             onMoveQuickAccess = ::moveQuickAccessItem,
                             onResetQuickAccess = ::resetQuickAccess,
+                            connectedRemoteIds = connectedRemoteIds,
+                            onAddRemoteProfile = controller::openAddRemoteDialog,
+                            onEditRemoteProfile = { id ->
+                                remoteManager?.findProfile(id)?.let(controller::openEditRemoteDialog)
+                            },
+                            onDisconnectRemoteProfile = { id ->
+                                val label = remoteManager?.findProfile(id)?.displayName ?: id
+                                remoteManager?.disconnect(id)
+                                controller.showInfo("已断开网络驱动器: $label")
+                            },
+                            onDeleteRemoteProfile = { id ->
+                                val label = remoteManager?.findProfile(id)?.displayName ?: id
+                                remoteManager?.deleteProfile(id)
+                                controller.showInfo("已删除网络驱动器配置: $label")
+                            },
                             onDropOnLocation = { loc, dragEvent ->
                                 handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
                             },
@@ -1253,6 +1320,25 @@ fun ExplorerScreen(
                             onUnpinQuickAccess = { loc -> toggleQuickAccessPin(loc.path, loc.title, loc.backend) },
                             onMoveQuickAccess = ::moveQuickAccessItem,
                             onResetQuickAccess = ::resetQuickAccess,
+                            connectedRemoteIds = connectedRemoteIds,
+                            onAddRemoteProfile = {
+                                compactDrawerOpen = false
+                                controller.openAddRemoteDialog()
+                            },
+                            onEditRemoteProfile = { id ->
+                                compactDrawerOpen = false
+                                remoteManager?.findProfile(id)?.let(controller::openEditRemoteDialog)
+                            },
+                            onDisconnectRemoteProfile = { id ->
+                                val label = remoteManager?.findProfile(id)?.displayName ?: id
+                                remoteManager?.disconnect(id)
+                                controller.showInfo("已断开网络驱动器: $label")
+                            },
+                            onDeleteRemoteProfile = { id ->
+                                val label = remoteManager?.findProfile(id)?.displayName ?: id
+                                remoteManager?.deleteProfile(id)
+                                controller.showInfo("已删除网络驱动器配置: $label")
+                            },
                             onDropOnLocation = { loc, dragEvent ->
                                 compactDrawerOpen = false
                                 handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
@@ -1455,7 +1541,7 @@ fun ExplorerScreen(
                     onSwitchToReadOnlyViewer = {
                         controller.openFileViewerDialog(dialog.targetEntry)
                     },
-                    onOpenExternal = if (dialog.backend == AccessBackend.ORDINARY) {
+                    onOpenExternal = if (!dialog.backend.isPrivileged) {
                         { controller.openOpenWithDialog(dialog.targetEntry) }
                     } else {
                         null
@@ -1470,7 +1556,7 @@ fun ExplorerScreen(
                     backend = dialog.backend,
                     resolveOps = ::resolveOps,
                     onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
-                    onOpenExternal = if (dialog.backend == AccessBackend.ORDINARY) {
+                    onOpenExternal = if (!dialog.backend.isPrivileged) {
                         { entry -> controller.openOpenWithDialog(entry) }
                     } else {
                         null
@@ -1543,13 +1629,38 @@ fun ExplorerScreen(
                         }
                         controller.showInfo("已清除 ${BuiltInFileRouter.formatRuleKeyLabel(keyToClear)} 的默认打开方式")
                     },
-                    onFallbackSystemChooser = if (dialog.backend == AccessBackend.ORDINARY && controller.repository.isRealFileSystem) {
+                    onFallbackSystemChooser = if (!dialog.backend.isPrivileged && controller.repository.isRealFileSystem) {
                         {
                             controller.dismissDialog()
-                            onOpenExternal(dialog.targetEntry)
+                            stageRemoteIfNeededAndOpen(dialog.targetEntry) { readyEntry ->
+                                onOpenExternal(readyEntry)
+                            }
                         }
                     } else {
                         null
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.RemoteProfileEditor -> {
+                FluentRemoteProfileDialog(
+                    existingProfile = dialog.existingProfile,
+                    remoteManager = remoteManager,
+                    onSaveAndConnect = { savedProfile ->
+                        val rm = remoteManager
+                        if (rm != null) {
+                            val persisted = rm.saveProfile(savedProfile)
+                            controller.dismissDialog()
+                            controller.navigateTo(
+                                persisted.rootPath,
+                                pane = uiState.activePane,
+                                explicitBackend = persisted.backend,
+                            )
+                            controller.showInfo("已保存并连接: ${persisted.displayName}")
+                        } else {
+                            controller.dismissDialog()
+                            controller.showInfo("Mock 模式下仅预览网络配置对话框")
+                        }
                     },
                     onDismiss = controller::dismissDialog,
                 )
@@ -1743,10 +1854,16 @@ private fun ExplorerPaneContainer(
                         }
                     }
                     if (tab.backend != AccessBackend.ORDINARY) {
+                        val (paneBadgeBg, paneBadgeFg) = when (tab.backend) {
+                            AccessBackend.ROOT -> colors.rootBadgeBg to colors.rootBadgeFg
+                            AccessBackend.SHIZUKU -> colors.shizukuBadgeBg to colors.shizukuBadgeFg
+                            AccessBackend.SMB, AccessBackend.SFTP -> colors.remoteBadgeBg to colors.remoteBadgeFg
+                            AccessBackend.ORDINARY -> colors.subtleHover to colors.textSecondary
+                        }
                         FluentBadge(
                             text = tab.backend.badgeLabel,
-                            background = if (tab.backend == AccessBackend.ROOT) colors.rootBadgeBg else colors.shizukuBadgeBg,
-                            foreground = if (tab.backend == AccessBackend.ROOT) colors.rootBadgeFg else colors.shizukuBadgeFg,
+                            background = paneBadgeBg,
+                            foreground = paneBadgeFg,
                         )
                     }
                 }

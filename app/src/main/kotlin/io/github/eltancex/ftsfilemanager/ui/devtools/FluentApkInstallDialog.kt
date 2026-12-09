@@ -125,7 +125,7 @@ fun FluentApkInstallDialog(
     val backendConnected = when (selectedInstallBackend) {
         AccessBackend.ROOT -> rootReady
         AccessBackend.SHIZUKU -> shizukuReady
-        AccessBackend.ORDINARY -> false
+        else -> false
     }
 
     fun startInstall() {

@@ -32,6 +32,7 @@ import io.github.eltancex.ftsfilemanager.open.ExternalOpener
 import io.github.eltancex.ftsfilemanager.preview.MediaPreviewLoader
 import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
+import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.settings.AppSettingsRepository
 import io.github.eltancex.ftsfilemanager.settings.StartupTabPolicy
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewLoader: MediaPreviewLoader
     private var sharedJobManager: FileJobManager? = null
     private var privilegedManager: PrivilegedBackendManager? = null
+    private var remoteManager: RemoteConnectionManager? = null
     private var settingsRepository: AppSettingsRepository? = null
     private var sessionExplicitlyCleared = false
     private var capabilitiesState by mutableStateOf<CapabilitySnapshot?>(null)
@@ -85,18 +87,21 @@ class MainActivity : ComponentActivity() {
         settingsRepository = settingsRepo
         val privMgr = if (useMock) null else PrivilegedBackendManager.getShared(applicationContext)
         privilegedManager = privMgr
+        val remMgr = if (useMock) null else RemoteConnectionManager.getShared(applicationContext)
+        remoteManager = remMgr
 
         val repository = if (useMock) {
             MockVfsRepository()
         } else {
-            OrdinaryPosixVfsRepository(applicationContext, privMgr)
+            OrdinaryPosixVfsRepository(applicationContext, privMgr, remMgr)
         }
         val jobs = if (useMock) {
             null
         } else {
-            val opsProvider = privMgr?.let { BackendAwareOpsProvider(it) }
+            val opsProvider = privMgr?.let { BackendAwareOpsProvider(it, remMgr) }
             FileJobManager.getShared(
                 opsResolver = opsProvider?.let { provider -> provider::resolveAdapter },
+                dualOpsResolver = opsProvider?.let { provider -> provider::resolvePair },
                 onForegroundNeeded = { active ->
                     if (active) FileJobForegroundService.ensureStarted(applicationContext)
                 },
@@ -222,6 +227,7 @@ class MainActivity : ComponentActivity() {
                     controller = controller,
                     jobManager = sharedJobManager,
                     privilegedManager = privilegedManager,
+                    remoteManager = remoteManager,
                     onRequestAllFilesPermission = ::openAllFilesAccessSettings,
                     onOpenNewWindow = ::openNewExplorerWindow,
                     onOpenExternal = { entry ->

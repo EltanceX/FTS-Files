@@ -104,7 +104,7 @@ fun FluentOpenWithDialog(
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
     val context = LocalContext.current
-    val canOpenExternal = backend == AccessBackend.ORDINARY && isRealFileSystem
+    val canOpenExternal = !backend.isPrivileged && isRealFileSystem
     val ruleKey = remember(entry.name) { BuiltInFileRouter.fileTypeRuleKey(entry.name) }
     val detectedMime = remember(entry.name) { ExternalOpener.detectMimeType(entry.name) }
     val builtInOptions = remember(entry.name) {
@@ -397,7 +397,7 @@ fun FluentOpenWithDialog(
                         ) {
                             FluentGlyph(FluentIcon.Shield, colors.dangerFg, size = 16.dp)
                             BasicText(
-                                text = if (backend != AccessBackend.ORDINARY) {
+                                text = if (backend.isPrivileged) {
                                     "当前位于 ${backend.displayLabel} 特权上下文，出于安全隔离原则禁止将特权文件直接透传给外部应用，请使用上方内置工具打开。"
                                 } else {
                                     "Mock 预览模式不支持启动外部应用。"

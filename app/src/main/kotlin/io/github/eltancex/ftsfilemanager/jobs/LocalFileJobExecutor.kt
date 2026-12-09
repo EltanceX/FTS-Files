@@ -9,6 +9,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -49,7 +50,7 @@ interface PosixOpsAdapter {
     fun copyTimestamps(srcPath: String, dstPath: String)
     fun sameDevice(pathA: String, pathB: String): Boolean
     fun openInputStream(path: String): InputStream
-    fun openOutputStream(path: String): FileOutputStream
+    fun openOutputStream(path: String): OutputStream
 }
 
 class DefaultPosixOpsAdapter : PosixOpsAdapter {
@@ -185,12 +186,14 @@ class DefaultPosixOpsAdapter : PosixOpsAdapter {
     override fun openInputStream(path: String): InputStream =
         FileInputStream(File(toHostFilePath(path)))
 
-    override fun openOutputStream(path: String): FileOutputStream =
+    override fun openOutputStream(path: String): OutputStream =
         FileOutputStream(File(toHostFilePath(path)))
 }
 
 class LocalFileJobExecutor(
     private val ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
+    private val sourceOps: PosixOpsAdapter = ops,
+    private val targetOps: PosixOpsAdapter = ops,
     private val chunkSizeBytes: Int = 256 * 1024,
     private val progressEmitIntervalMs: Long = 80L,
 ) {
@@ -263,10 +266,10 @@ class LocalFileJobExecutor(
                 jobId = jobId,
                 sourcePath = sourcePath,
                 targetPath = targetPath,
-                sourceSizeBytes = ops.fileSizeNoFollow(sourcePath),
-                targetSizeBytes = ops.fileSizeNoFollow(targetPath),
-                sourceIsDirectory = ops.isDirectoryNoFollow(sourcePath),
-                targetIsDirectory = ops.isDirectoryNoFollow(targetPath),
+                sourceSizeBytes = sourceOps.fileSizeNoFollow(sourcePath),
+                targetSizeBytes = targetOps.fileSizeNoFollow(targetPath),
+                sourceIsDirectory = sourceOps.isDirectoryNoFollow(sourcePath),
+                targetIsDirectory = targetOps.isDirectoryNoFollow(targetPath),
             )
             val decision = onConflict(prompt)
             if (decision.applyToAll) {
@@ -283,22 +286,22 @@ class LocalFileJobExecutor(
             var idx = 1
             while (true) {
                 val candidate = PathFormat.childPath(targetDir, "$base ($idx)$ext")
-                if (!ops.existsNoFollow(candidate)) return candidate
+                if (!targetOps.existsNoFollow(candidate)) return candidate
                 idx++
             }
         }
 
-        fun preScanStats(paths: List<String>) {
+        fun preScanStats(paths: List<String>, scanOps: PosixOpsAdapter = sourceOps) {
             val stack = ArrayDeque(paths)
             while (stack.isNotEmpty()) {
                 val p = stack.removeLast()
-                if (!ops.existsNoFollow(p)) continue
+                if (!scanOps.existsNoFollow(p)) continue
                 tracker.totalItems++
-                if (ops.isSymlink(p)) continue
-                if (ops.isDirectoryNoFollow(p)) {
-                    runCatching { ops.listChildren(p) }.getOrDefault(emptyList()).forEach { stack.addLast(it) }
+                if (scanOps.isSymlink(p)) continue
+                if (scanOps.isDirectoryNoFollow(p)) {
+                    runCatching { scanOps.listChildren(p) }.getOrDefault(emptyList()).forEach { stack.addLast(it) }
                 } else {
-                    tracker.totalBytes += ops.fileSizeNoFollow(p) ?: 0L
+                    tracker.totalBytes += scanOps.fileSizeNoFollow(p) ?: 0L
                 }
             }
         }
@@ -310,8 +313,8 @@ class LocalFileJobExecutor(
             val buffer = ByteArray(chunkSizeBytes)
             var succeeded = false
             try {
-                ops.openInputStream(srcPath).use { input ->
-                    ops.openOutputStream(tempPath).use { output ->
+                sourceOps.openInputStream(srcPath).use { input ->
+                    targetOps.openOutputStream(tempPath).use { output ->
                         while (true) {
                             checkPauseCancel()
                             val n = input.read(buffer)
@@ -320,18 +323,25 @@ class LocalFileJobExecutor(
                             tracker.completedBytes += n
                             emit(itemName = fileName)
                         }
-                        output.fd.sync()
+                        output.flush()
+                        runCatching { (output as? FileOutputStream)?.fd?.sync() }
                     }
                 }
-                val renameErr = ops.rename(tempPath, dstPath, replaceExisting = replaceExisting)
+                var renameErr = targetOps.rename(tempPath, dstPath, replaceExisting = replaceExisting)
+                if (renameErr != 0 && replaceExisting && targetOps.existsNoFollow(dstPath)) {
+                    targetOps.unlinkSingle(dstPath)
+                    renameErr = targetOps.rename(tempPath, dstPath, replaceExisting = true)
+                }
                 if (renameErr != 0) {
                     throw IOException("无法落盘目标文件: $dstPath (errno=$renameErr)")
                 }
-                ops.copyTimestamps(srcPath, dstPath)
+                if (sourceOps === targetOps) {
+                    targetOps.copyTimestamps(srcPath, dstPath)
+                }
                 succeeded = true
             } finally {
-                if (!succeeded && ops.existsNoFollow(tempPath)) {
-                    ops.unlinkSingle(tempPath)
+                if (!succeeded && targetOps.existsNoFollow(tempPath)) {
+                    targetOps.unlinkSingle(tempPath)
                 }
             }
         }
@@ -343,7 +353,7 @@ class LocalFileJobExecutor(
             val name = PathFormat.fileName(normSrc)
             emit(itemName = name)
 
-            if (!ops.existsNoFollow(normSrc)) {
+            if (!sourceOps.existsNoFollow(normSrc)) {
                 tracker.failedItems += "$name (源文件不存在)"
                 return
             }
@@ -356,14 +366,14 @@ class LocalFileJobExecutor(
             var replaceExisting = false
 
             // Same path copy defaults to KEEP_BOTH (Win11 Explorer "Copy & Paste in same folder" behavior)
-            if (dstPath == normSrc) {
+            if (dstPath == normSrc && sourceOps === targetOps) {
                 if (move) {
                     tracker.completedItems++
                     emit(force = true)
                     return
                 }
                 dstPath = uniquePathFor(normTargetDir, name)
-            } else if (ops.existsNoFollow(dstPath)) {
+            } else if (targetOps.existsNoFollow(dstPath)) {
                 when (resolveConflict(normSrc, dstPath)) {
                     ConflictAction.SKIP -> {
                         tracker.completedItems++
@@ -379,22 +389,22 @@ class LocalFileJobExecutor(
                 }
             }
 
-            // Fast path: atomic same-volume move when not merging into an existing directory
-            if (move && ops.sameDevice(normSrc, normTargetDir)) {
-                val dstIsExistingDir = replaceExisting && ops.isDirectoryNoFollow(dstPath)
+            // Fast path: atomic same-volume move when source & target share the same backend ops
+            if (move && sourceOps === targetOps && sourceOps.sameDevice(normSrc, normTargetDir)) {
+                val dstIsExistingDir = replaceExisting && targetOps.isDirectoryNoFollow(dstPath)
                 if (!dstIsExistingDir) {
-                    if (replaceExisting && ops.existsNoFollow(dstPath)) {
-                        if (ops.isDirectoryNoFollow(dstPath)) {
-                            deleteRecursive(dstPath, checkPause = { checkPauseCancel() }, onItemDone = {})
+                    if (replaceExisting && targetOps.existsNoFollow(dstPath)) {
+                        if (targetOps.isDirectoryNoFollow(dstPath)) {
+                            deleteRecursive(targetOps, dstPath, checkPause = { checkPauseCancel() }, onItemDone = {})
                         } else {
-                            ops.unlinkSingle(dstPath)
+                            targetOps.unlinkSingle(dstPath)
                         }
                     }
-                    val rc = ops.rename(normSrc, dstPath, replaceExisting = replaceExisting)
+                    val rc = targetOps.rename(normSrc, dstPath, replaceExisting = replaceExisting)
                     if (rc == 0) {
                         tracker.createdPaths += dstPath
                         tracker.completedItems++
-                        tracker.completedBytes += ops.fileSizeNoFollow(dstPath) ?: 0L
+                        tracker.completedBytes += targetOps.fileSizeNoFollow(dstPath) ?: 0L
                         emit(force = true)
                         return
                     }
@@ -402,15 +412,15 @@ class LocalFileJobExecutor(
             }
 
             // Symlink preservation (never follow!)
-            if (ops.isSymlink(normSrc)) {
-                val linkTarget = ops.readSymlinkTarget(normSrc)
+            if (sourceOps.isSymlink(normSrc)) {
+                val linkTarget = sourceOps.readSymlinkTarget(normSrc)
                     ?: throw IOException("无法读取符号链接目标: $normSrc")
-                if (replaceExisting && ops.existsNoFollow(dstPath)) {
-                    ops.unlinkSingle(dstPath)
+                if (replaceExisting && targetOps.existsNoFollow(dstPath)) {
+                    targetOps.unlinkSingle(dstPath)
                 }
-                val rc = ops.createSymlink(linkTarget, dstPath)
+                val rc = targetOps.createSymlink(linkTarget, dstPath)
                 if (rc != 0) throw IOException("无法创建符号链接: $dstPath (errno=$rc)")
-                if (move) ops.unlinkSingle(normSrc)
+                if (move) sourceOps.unlinkSingle(normSrc)
                 tracker.createdPaths += dstPath
                 tracker.completedItems++
                 emit(force = true)
@@ -418,29 +428,31 @@ class LocalFileJobExecutor(
             }
 
             // Directory copy / merge
-            if (ops.isDirectoryNoFollow(normSrc)) {
-                if (!ops.existsNoFollow(dstPath)) {
-                    val mkErr = ops.createDirectory(dstPath)
+            if (sourceOps.isDirectoryNoFollow(normSrc)) {
+                if (!targetOps.existsNoFollow(dstPath)) {
+                    val mkErr = targetOps.createDirectory(dstPath)
                     if (mkErr != 0) throw IOException("无法创建目录: $dstPath (errno=$mkErr)")
-                } else if (!ops.isDirectoryNoFollow(dstPath)) {
-                    ops.unlinkSingle(dstPath)
-                    val mkErr = ops.createDirectory(dstPath)
+                } else if (!targetOps.isDirectoryNoFollow(dstPath)) {
+                    targetOps.unlinkSingle(dstPath)
+                    val mkErr = targetOps.createDirectory(dstPath)
                     if (mkErr != 0) throw IOException("无法替换文件为目录: $dstPath (errno=$mkErr)")
                 }
                 tracker.createdPaths += dstPath
                 tracker.completedItems++
                 emit()
 
-                val children = ops.listChildren(normSrc)
+                val children = sourceOps.listChildren(normSrc)
                 for (child in children) {
                     copyOrMoveRecursive(child, dstPath, move)
                 }
-                ops.copyTimestamps(normSrc, dstPath)
+                if (sourceOps === targetOps) {
+                    targetOps.copyTimestamps(normSrc, dstPath)
+                }
                 if (move) {
                     // Only remove source directory if all children moved out cleanly
-                    val remaining = runCatching { ops.listChildren(normSrc) }.getOrDefault(emptyList())
+                    val remaining = runCatching { sourceOps.listChildren(normSrc) }.getOrDefault(emptyList())
                     if (remaining.isEmpty()) {
-                        ops.unlinkSingle(normSrc)
+                        sourceOps.unlinkSingle(normSrc)
                     }
                 }
                 return
@@ -449,7 +461,7 @@ class LocalFileJobExecutor(
             // Regular file streaming copy
             streamCopyFile(normSrc, dstPath, replaceExisting = replaceExisting)
             if (move) {
-                val unlinkErr = ops.unlinkSingle(normSrc)
+                val unlinkErr = sourceOps.unlinkSingle(normSrc)
                 if (unlinkErr != 0) {
                     tracker.failedItems += "$name (已复制但无法删除源文件 errno=$unlinkErr)"
                 }
@@ -467,7 +479,7 @@ class LocalFileJobExecutor(
                     val clean = request.name.trim()
                     require(clean.isNotEmpty() && '/' !in clean) { "无效文件夹名称" }
                     val dst = PathFormat.childPath(request.targetDirPath, clean)
-                    val rc = ops.createDirectory(dst)
+                    val rc = targetOps.createDirectory(dst)
                     if (rc != 0) throw IOException("新建文件夹失败: $clean (errno=$rc)")
                     tracker.createdPaths += dst
                     tracker.completedItems = 1
@@ -477,7 +489,7 @@ class LocalFileJobExecutor(
                     val clean = request.name.trim()
                     require(clean.isNotEmpty() && '/' !in clean) { "无效文件名称" }
                     val dst = PathFormat.childPath(request.targetDirPath, clean)
-                    val rc = ops.createEmptyFile(dst)
+                    val rc = targetOps.createEmptyFile(dst)
                     if (rc != 0) throw IOException("新建文件失败: $clean (errno=$rc)")
                     tracker.createdPaths += dst
                     tracker.completedItems = 1
@@ -489,17 +501,18 @@ class LocalFileJobExecutor(
                     val normSrc = PathFormat.normalizePosixPath(request.sourcePath)
                     val parent = PathFormat.parentPath(normSrc)
                     val dst = PathFormat.childPath(parent, clean)
-                    val rc = ops.rename(normSrc, dst, replaceExisting = false)
+                    val rc = targetOps.rename(normSrc, dst, replaceExisting = false)
                     if (rc != 0) throw IOException("重命名失败: $clean (errno=$rc)")
                     tracker.createdPaths += dst
                     tracker.completedItems = 1
                 }
                 is FileJobRequest.Delete -> {
-                    preScanStats(request.targetPaths)
+                    preScanStats(request.targetPaths, targetOps)
                     emit(force = true)
                     for (path in request.targetPaths) {
                         checkPauseCancel()
                         deleteRecursive(
+                            deleteOps = targetOps,
                             path = path,
                             checkPause = { checkPauseCancel() },
                             onItemDone = { itemName ->
@@ -567,6 +580,7 @@ class LocalFileJobExecutor(
     }
 
     private suspend fun deleteRecursive(
+        deleteOps: PosixOpsAdapter,
         path: String,
         checkPause: suspend () -> Unit,
         onItemDone: (String) -> Unit,
@@ -575,26 +589,26 @@ class LocalFileJobExecutor(
         checkPause()
         val norm = PathFormat.normalizePosixPath(path)
         val name = PathFormat.fileName(norm)
-        if (!ops.existsNoFollow(norm)) return
+        if (!deleteOps.existsNoFollow(norm)) return
 
         // CRITICAL: Never descend into a symlinked directory when deleting!
-        if (ops.isSymlink(norm)) {
-            val rc = ops.unlinkSingle(norm)
+        if (deleteOps.isSymlink(norm)) {
+            val rc = deleteOps.unlinkSingle(norm)
             if (rc != 0) onError("$name (errno=$rc)")
             onItemDone(name)
             return
         }
 
-        if (ops.isDirectoryNoFollow(norm)) {
-            val children = runCatching { ops.listChildren(norm) }.getOrElse {
+        if (deleteOps.isDirectoryNoFollow(norm)) {
+            val children = runCatching { deleteOps.listChildren(norm) }.getOrElse {
                 onError("$name (无法列举子项)")
                 emptyList()
             }
             for (child in children) {
-                deleteRecursive(child, checkPause, onItemDone, onError)
+                deleteRecursive(deleteOps, child, checkPause, onItemDone, onError)
             }
         }
-        val rc = ops.unlinkSingle(norm)
+        val rc = deleteOps.unlinkSingle(norm)
         if (rc != 0) onError("$name (errno=$rc)")
         onItemDone(name)
     }

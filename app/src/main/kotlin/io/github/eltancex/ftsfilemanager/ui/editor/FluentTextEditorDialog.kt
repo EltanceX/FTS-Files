@@ -484,10 +484,16 @@ fun FluentTextEditorDialog(
                                 )
                             }
                             if (backend != AccessBackend.ORDINARY) {
+                                val (bBg, bFg) = when (backend) {
+                                    AccessBackend.ROOT -> colors.rootBadgeBg to colors.rootBadgeFg
+                                    AccessBackend.SHIZUKU -> colors.shizukuBadgeBg to colors.shizukuBadgeFg
+                                    AccessBackend.SMB, AccessBackend.SFTP -> colors.remoteBadgeBg to colors.remoteBadgeFg
+                                    AccessBackend.ORDINARY -> colors.subtleHover to colors.textSecondary
+                                }
                                 FluentBadge(
                                     text = backend.badgeLabel,
-                                    background = if (backend == AccessBackend.ROOT) colors.rootBadgeBg else colors.shizukuBadgeBg,
-                                    foreground = if (backend == AccessBackend.ROOT) colors.rootBadgeFg else colors.shizukuBadgeFg,
+                                    background = bBg,
+                                    foreground = bFg,
                                 )
                             }
                             if (isReadOnlyMount) {
@@ -926,10 +932,15 @@ fun FluentTextEditorDialog(
                         text = if (hasUtf8Bom) "UTF-8 (BOM) · ${lineEnding.label}" else "UTF-8 · ${lineEnding.label}",
                         style = typography.monoCaption.copy(color = colors.textSecondary),
                     )
-                    if (backend != AccessBackend.ORDINARY && !isReadOnlyMount) {
+                    if (backend.isPrivileged && !isReadOnlyMount) {
                         BasicText(
                             text = "原地 FD 安全保存（保留权限与 SELinux）",
                             style = typography.micro.copy(color = colors.accent),
+                        )
+                    } else if (backend.isRemote && !isReadOnlyMount) {
+                        BasicText(
+                            text = "远程流式写回 (${backend.badgeLabel})",
+                            style = typography.micro.copy(color = colors.remoteBadgeFg),
                         )
                     }
                     Spacer(modifier = Modifier.weight(1f, fill = false))

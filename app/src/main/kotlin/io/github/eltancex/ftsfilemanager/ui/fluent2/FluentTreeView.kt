@@ -62,6 +62,11 @@ fun FluentTreeView(
     onUnpinQuickAccess: ((NavTreeLocation) -> Unit)? = null,
     onMoveQuickAccess: ((index: Int, delta: Int) -> Unit)? = null,
     onResetQuickAccess: (() -> Unit)? = null,
+    connectedRemoteIds: Set<String> = emptySet(),
+    onAddRemoteProfile: (() -> Unit)? = null,
+    onEditRemoteProfile: ((profileId: String) -> Unit)? = null,
+    onDisconnectRemoteProfile: ((profileId: String) -> Unit)? = null,
+    onDeleteRemoteProfile: ((profileId: String) -> Unit)? = null,
     onDropOnLocation: ((NavTreeLocation, DragEvent) -> Boolean)? = null,
     onDropPinFolder: ((DragEvent) -> Boolean)? = null,
 ) {
@@ -177,16 +182,45 @@ fun FluentTreeView(
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
+                if (section.id == "remote" && onAddRemoteProfile != null) {
+                    FluentIconButton(
+                        icon = FluentIcon.Add,
+                        contentDescription = "添加网络驱动器",
+                        onClick = onAddRemoteProfile,
+                        iconSize = 13.dp,
+                        buttonSize = 22.dp,
+                        modifier = Modifier.testTag("nav_add_remote"),
+                    )
+                }
             }
 
             if (expanded) {
                 val isQuickSection = section.id == QuickAccessManager.QUICK_SECTION_ID
+                val isRemoteSection = section.id == "remote"
                 if (isQuickSection && section.items.isEmpty()) {
                     BasicText(
                         text = "暂无固定目录，右键或点击详情栏可固定",
                         style = typography.micro.copy(color = colors.textSecondary),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
+                }
+                if (isRemoteSection && section.items.isEmpty() && onAddRemoteProfile != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                            .clickable(onClick = onAddRemoteProfile)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FluentGlyph(FluentIcon.Add, colors.accent, size = 13.dp)
+                        BasicText(
+                            text = "添加 SMB / SFTP 服务器",
+                            style = typography.caption.copy(color = colors.accent),
+                            modifier = Modifier.testTag("nav_add_remote_empty"),
+                        )
+                    }
                 }
                 section.items.forEachIndexed { itemIdx, loc ->
                     val active = currentPath == loc.path
@@ -226,11 +260,20 @@ fun FluentTreeView(
                         else -> Color.Transparent
                     }
                     val itemShape = RoundedCornerShape(FluentTokens.CornerMedium)
+                    val remoteProfileId = if (isRemoteSection && loc.id.startsWith("remote_")) {
+                        loc.id.removePrefix("remote_")
+                    } else {
+                        null
+                    }
+                    val isRemoteConnected = remoteProfileId != null && remoteProfileId in connectedRemoteIds
                     val hasQuickActions = isQuickSection &&
                         (onUnpinQuickAccess != null || onMoveQuickAccess != null)
+                    val hasRemoteActions = remoteProfileId != null &&
+                        (onEditRemoteProfile != null || onDeleteRemoteProfile != null)
                     val hasContextActions = hasQuickActions ||
+                        hasRemoteActions ||
                         onOpenLocationInNewTab != null ||
-                        (!isQuickSection && onPinQuickAccess != null)
+                        (!isQuickSection && !isRemoteSection && onPinQuickAccess != null)
 
                     Box(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -283,12 +326,14 @@ fun FluentTreeView(
                             val icon = when {
                                 loc.backend == AccessBackend.ROOT -> FluentIcon.Shield
                                 loc.backend == AccessBackend.SHIZUKU -> FluentIcon.Terminal
+                                loc.backend.isRemote -> FluentIcon.Network
                                 loc.id == "internal" -> FluentIcon.Drive
                                 else -> FluentIcon.Pin
                             }
                             val iconTint = when {
                                 loc.backend == AccessBackend.ROOT -> colors.rootBadgeFg
                                 loc.backend == AccessBackend.SHIZUKU -> colors.shizukuBadgeFg
+                                loc.backend.isRemote -> if (isRemoteConnected) colors.remoteBadgeFg else colors.textSecondary
                                 active -> colors.accent
                                 else -> colors.textSecondary
                             }
@@ -301,17 +346,23 @@ fun FluentTreeView(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            if (loc.isReadOnly) {
+                            if (loc.backend.isRemote) {
+                                FluentBadge(
+                                    text = loc.backend.badgeLabel,
+                                    background = if (isRemoteConnected) colors.remoteBadgeBg else colors.subtleHover,
+                                    foreground = if (isRemoteConnected) colors.remoteBadgeFg else colors.textSecondary,
+                                )
+                            } else if (loc.isReadOnly) {
                                 FluentBadge(
                                     text = "RO",
                                     background = colors.readOnlyBadgeBg,
                                     foreground = colors.readOnlyBadgeFg,
                                 )
                             }
-                            if (hasQuickActions) {
+                            if (hasQuickActions || hasRemoteActions) {
                                 FluentIconButton(
                                     icon = FluentIcon.MoreVertical,
-                                    contentDescription = "管理快速访问 ${loc.title}",
+                                    contentDescription = "管理 ${loc.title}",
                                     onClick = { menuTargetKey = rowKey },
                                     iconSize = 13.dp,
                                     buttonSize = 22.dp,
@@ -377,6 +428,39 @@ fun FluentTreeView(
                                                     label = "恢复默认快速访问",
                                                     icon = FluentIcon.Refresh,
                                                     onClick = onResetQuickAccess,
+                                                ),
+                                            )
+                                        }
+                                    } else if (remoteProfileId != null) {
+                                        if (onEditRemoteProfile != null) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "nav_remote_edit",
+                                                    label = "编辑连接配置",
+                                                    icon = FluentIcon.Edit,
+                                                    onClick = { onEditRemoteProfile(remoteProfileId) },
+                                                ),
+                                            )
+                                        }
+                                        if (isRemoteConnected && onDisconnectRemoteProfile != null) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "nav_remote_disconnect",
+                                                    label = "断开连接",
+                                                    icon = FluentIcon.Dismiss,
+                                                    onClick = { onDisconnectRemoteProfile(remoteProfileId) },
+                                                ),
+                                            )
+                                        }
+                                        if (onDeleteRemoteProfile != null) {
+                                            add(FluentMenuEntry.divider("nav_div_remote_del"))
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "nav_remote_delete",
+                                                    label = "删除配置",
+                                                    icon = FluentIcon.Delete,
+                                                    danger = true,
+                                                    onClick = { onDeleteRemoteProfile(remoteProfileId) },
                                                 ),
                                             )
                                         }

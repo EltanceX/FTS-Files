@@ -7,6 +7,12 @@ enum class AccessBackend(val badgeLabel: String, val displayLabel: String) {
     ORDINARY("Ordinary", "普通存储"),
     SHIZUKU("SHIZUKU", "Shizuku (UID 2000)"),
     ROOT("ROOT", "Root (uid=0)"),
+    SMB("SMB", "SMB 网络共享"),
+    SFTP("SFTP", "SFTP (SSH)"),
+    ;
+
+    val isRemote: Boolean get() = this == SMB || this == SFTP
+    val isPrivileged: Boolean get() = this == ROOT || this == SHIZUKU
 }
 
 enum class FsEntryKind {

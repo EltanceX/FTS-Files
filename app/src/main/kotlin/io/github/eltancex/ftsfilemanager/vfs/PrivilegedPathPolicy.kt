@@ -86,6 +86,7 @@ object PrivilegedPathPolicy {
                 isRootOnlyPath(path) && rootConnected -> AccessBackend.ROOT
                 else -> null
             }
+            AccessBackend.SMB, AccessBackend.SFTP -> null
         }
     }
 
@@ -101,6 +102,8 @@ object PrivilegedPathPolicy {
         primaryStorageRoot: String = "/storage/emulated/0",
     ): AccessBackend {
         val norm = PathFormat.normalizePosixPath(path)
+        if (PathFormat.isSmbPath(norm)) return AccessBackend.SMB
+        if (PathFormat.isSftpPath(norm)) return AccessBackend.SFTP
         return when {
             isRootOnlyPath(norm) -> AccessBackend.ROOT
             isSharedPrivilegedPath(norm, primaryStorageRoot) -> when {

@@ -14,6 +14,7 @@
 - [v1.2 Step 1：蓝牙键盘快捷键根治、鼠标空白区框选、键盘导航与 Issue #2 修复](v1.2-step1-input-issue2.md)：窗口级 `dispatchKeyEvent` 快捷键分发、`PointerEventPass.Initial` 鼠标空白区框选、方向键/`Shift+方向键`/`Enter` 导航、Root/Shizuku 通用路径路由与平板实机验收。
 - [v1.2 Step 2：Shizuku / Root 模式流式特权安装 APK](v1.2-step2-privileged-apk-install.md)：AIDL `cmd package install -S` 流式安装管道、跨后端 APK 元信息解析、Fluent 2 安装确认与进度弹窗及平板实机安装验收。
 - [v1.2 Step 3：内置「外部打开」应用选择器与按文件类型默认打开方式](v1.2-step3-open-with-defaults.md)：`FluentOpenWithDialog` 真实应用图标发现与 MIME 筛选、按扩展名持久化默认规则、失效组件自动回退与设置中心规则管理。
+- [v1.2 Step 4：SFTP / SMB 远程文件系统](v1.2-step4-sftp-smb.md)：`smbj` + `mwiede/jsch` 驱动、`AndroidKeyStore` AES-256-GCM 凭据加密、双端流式 `FileJobManager`、侧栏网络驱动器管理及平板直连 `K:\Shared` 实机验收。
 
 ## v1.1 演进规划
 

@@ -161,7 +161,7 @@ object BuiltInFileRouter {
                     }
                 }
                 is DefaultOpenTarget.ExternalApp -> {
-                    if (backend == AccessBackend.ORDINARY) {
+                    if (!backend.isPrivileged) {
                         return FileOpenDecision(
                             action = FileOpenAction.EXTERNAL_COMPONENT,
                             externalTarget = savedRule,
@@ -174,7 +174,7 @@ object BuiltInFileRouter {
             }
         }
 
-        if (isApkFileName(entry.name) && backend != AccessBackend.ORDINARY && isRealFileSystem) {
+        if (isApkFileName(entry.name) && backend.isPrivileged && isRealFileSystem) {
             return FileOpenDecision(FileOpenAction.PRIVILEGED_APK_INSTALL)
         }
         val archiveFormat = ArchiveFormat.detect(entry.name)
@@ -188,7 +188,7 @@ object BuiltInFileRouter {
                 if (sizeBytes <= settings.maxInlineImageBytes) {
                     return FileOpenDecision(FileOpenAction.IMAGE_VIEWER)
                 }
-                return if (backend == AccessBackend.ORDINARY) {
+                return if (!backend.isPrivileged) {
                     FileOpenDecision(
                         action = FileOpenAction.EXTERNAL,
                         notice = "图片体积超出内置上限 (${PathFormat.formatBytes(settings.maxInlineImageBytes)})，请选择外部应用打开",
@@ -200,7 +200,7 @@ object BuiltInFileRouter {
                     )
                 }
             } else {
-                return if (backend == AccessBackend.ORDINARY) {
+                return if (!backend.isPrivileged) {
                     FileOpenDecision(FileOpenAction.EXTERNAL)
                 } else {
                     FileOpenDecision(
@@ -221,7 +221,7 @@ object BuiltInFileRouter {
                     notice = "文本体积超过编辑上限 (${PathFormat.formatBytes(settings.maxInlineTextEditBytes)})，已自动降级为只读分页查看器",
                 )
             } else {
-                return if (backend == AccessBackend.ORDINARY) {
+                return if (!backend.isPrivileged) {
                     FileOpenDecision(FileOpenAction.EXTERNAL)
                 } else {
                     FileOpenDecision(FileOpenAction.READ_ONLY_VIEWER)
@@ -229,7 +229,7 @@ object BuiltInFileRouter {
             }
         }
 
-        return if (backend == AccessBackend.ORDINARY) {
+        return if (!backend.isPrivileged) {
             FileOpenDecision(FileOpenAction.EXTERNAL)
         } else {
             FileOpenDecision(FileOpenAction.READ_ONLY_VIEWER)

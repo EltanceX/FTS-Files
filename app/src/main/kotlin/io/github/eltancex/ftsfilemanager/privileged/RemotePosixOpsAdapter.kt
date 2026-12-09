@@ -4,10 +4,12 @@ import android.os.ParcelFileDescriptor
 import io.github.eltancex.ftsfilemanager.ipc.IPrivilegedFsService
 import io.github.eltancex.ftsfilemanager.jobs.DefaultPosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
+import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
+import io.github.eltancex.ftsfilemanager.remote.RemoteNetworkOpsAdapter
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * Runs LocalFileJobExecutor operations over an IPrivilegedFsService Binder (Root or Shizuku)
@@ -78,7 +80,7 @@ class RemotePosixOpsAdapter(
         return ParcelFileDescriptor.AutoCloseInputStream(pfd)
     }
 
-    override fun openOutputStream(path: String): FileOutputStream {
+    override fun openOutputStream(path: String): OutputStream {
         val pfd = runCatching { service.openFileWrite(path, true) }.getOrElse {
             throw IOException("无法在特权后端打开写入流: $path", it)
         }
@@ -87,28 +89,53 @@ class RemotePosixOpsAdapter(
 }
 
 /**
- * Selects Ordinary, Shizuku, or Root PosixOpsAdapter on demand for a FileJobRequest.
- * When either source or destination requires Root/Shizuku, routes cleanly through that privileged service
- * (which also has read/write visibility across ordinary paths on the same device).
+ * Selects Ordinary, Shizuku, Root, SMB, or SFTP PosixOpsAdapter on demand for FileJobRequest
+ * and developer tools. Supports dual-adapter cross-backend transfers (Local <-> SMB <-> SFTP <-> Root).
  */
 class BackendAwareOpsProvider(
     private val privilegedManager: PrivilegedBackendManager,
+    private val remoteManager: RemoteConnectionManager? = null,
     private val ordinaryAdapter: PosixOpsAdapter = DefaultPosixOpsAdapter(),
 ) {
+    private val remoteAdapter: PosixOpsAdapter? =
+        remoteManager?.let { RemoteNetworkOpsAdapter(it) }
+
+    fun resolveSingleAdapter(backend: AccessBackend): PosixOpsAdapter {
+        if (backend.isRemote) {
+            return remoteAdapter ?: throw IOException("网络驱动器服务未初始化")
+        }
+        if (backend == AccessBackend.ORDINARY) return ordinaryAdapter
+        val service = privilegedManager.serviceFor(backend)
+            ?: if (backend == AccessBackend.SHIZUKU) {
+                privilegedManager.serviceFor(AccessBackend.ROOT)
+            } else {
+                null
+            }
+            ?: throw IOException("请先连接 ${backend.displayLabel} 后再执行特权文件操作")
+        return RemotePosixOpsAdapter(privilegedManager, service)
+    }
+
+    fun resolvePair(
+        sourceBackend: AccessBackend,
+        targetBackend: AccessBackend,
+    ): Pair<PosixOpsAdapter, PosixOpsAdapter> {
+        if (sourceBackend.isRemote || targetBackend.isRemote) {
+            val srcOps = resolveSingleAdapter(sourceBackend)
+            val dstOps = if (targetBackend == sourceBackend) srcOps else resolveSingleAdapter(targetBackend)
+            return srcOps to dstOps
+        }
+        val unified = resolveAdapter(sourceBackend, targetBackend)
+        return unified to unified
+    }
+
     fun resolveAdapter(sourceBackend: AccessBackend, targetBackend: AccessBackend): PosixOpsAdapter {
+        if (sourceBackend.isRemote) return resolveSingleAdapter(sourceBackend)
+        if (targetBackend.isRemote) return resolveSingleAdapter(targetBackend)
         val effective = when {
             sourceBackend == AccessBackend.ROOT || targetBackend == AccessBackend.ROOT -> AccessBackend.ROOT
             sourceBackend == AccessBackend.SHIZUKU || targetBackend == AccessBackend.SHIZUKU -> AccessBackend.SHIZUKU
             else -> AccessBackend.ORDINARY
         }
-        if (effective == AccessBackend.ORDINARY) return ordinaryAdapter
-        val service = privilegedManager.serviceFor(effective)
-            ?: if (effective == AccessBackend.SHIZUKU) {
-                privilegedManager.serviceFor(AccessBackend.ROOT)
-            } else {
-                null
-            }
-            ?: throw IOException("请先连接 ${effective.displayLabel} 后再执行特权文件操作")
-        return RemotePosixOpsAdapter(privilegedManager, service)
+        return resolveSingleAdapter(effective)
     }
 }

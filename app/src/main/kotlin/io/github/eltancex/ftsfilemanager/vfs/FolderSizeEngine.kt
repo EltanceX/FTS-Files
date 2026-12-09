@@ -53,8 +53,8 @@ class FolderSizeEngine(
         val norm = PathFormat.normalizePosixPath(path)
         val startedNs = System.nanoTime()
 
-        if (!repository.isRealFileSystem) {
-            emit(measureMockDirectory(norm, startedNs))
+        if (!repository.isRealFileSystem || backend.isRemote) {
+            emit(measureViaRepository(norm, backend, startedNs))
             return@flow
         }
 
@@ -187,16 +187,26 @@ class FolderSizeEngine(
         elapsedMs = elapsedMs,
     )
 
-    private fun measureMockDirectory(rootPath: String, startedNs: Long): FolderSizeSnapshot {
+    private suspend fun measureViaRepository(
+        rootPath: String,
+        backend: AccessBackend,
+        startedNs: Long,
+    ): FolderSizeSnapshot {
         val queue = ArrayDeque<String>()
         queue.add(rootPath)
         var logical = 0L
         var files = 0L
         var dirs = 0L
         var symlinks = 0L
+        var errors = 0L
         while (queue.isNotEmpty()) {
+            currentCoroutineContext().ensureActive()
             val cur = queue.removeFirst()
-            val listed = repository.listDirectory(cur, AccessBackend.ORDINARY)
+            val listed = repository.listDirectory(cur, backend)
+            if (listed.errorMessage != null && listed.entries.isEmpty()) {
+                errors++
+                continue
+            }
             listed.entries.forEach { entry ->
                 when (entry.kind) {
                     FsEntryKind.DIRECTORY -> {
@@ -221,6 +231,7 @@ class FolderSizeEngine(
             fileCount = files,
             dirCount = dirs,
             symlinkCount = symlinks,
+            errorCount = errors,
             isCompleted = true,
             elapsedMs = elapsedMillisSince(startedNs),
         )

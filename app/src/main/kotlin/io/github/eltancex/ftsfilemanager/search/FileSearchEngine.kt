@@ -68,7 +68,7 @@ class FileSearchEngine(
 
     suspend fun search(request: RecursiveSearchQuery, searchId: Long): RecursiveSearchResponse = withContext(Dispatchers.IO) {
         val normRoot = PathFormat.normalizePosixPath(request.rootPath)
-        if (!repository.isRealFileSystem) {
+        if (!repository.isRealFileSystem || request.backend.isRemote) {
             return@withContext searchMockRepository(request.copy(rootPath = normRoot))
         }
 

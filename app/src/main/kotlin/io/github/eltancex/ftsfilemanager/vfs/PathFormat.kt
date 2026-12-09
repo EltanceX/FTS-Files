@@ -3,9 +3,42 @@ package io.github.eltancex.ftsfilemanager.vfs
 import java.util.Locale
 
 object PathFormat {
+    private const val SMB_PREFIX = "smb://"
+    private const val SFTP_PREFIX = "sftp://"
+
+    fun isSmbPath(path: String): Boolean =
+        path.trim().startsWith(SMB_PREFIX, ignoreCase = true)
+
+    fun isSftpPath(path: String): Boolean =
+        path.trim().startsWith(SFTP_PREFIX, ignoreCase = true)
+
+    fun isRemotePath(path: String): Boolean =
+        isSmbPath(path) || isSftpPath(path)
+
+    fun remoteProfileId(path: String): String? {
+        val norm = normalizePosixPath(path)
+        val rest = when {
+            norm.startsWith(SMB_PREFIX) -> norm.removePrefix(SMB_PREFIX)
+            norm.startsWith(SFTP_PREFIX) -> norm.removePrefix(SFTP_PREFIX)
+            else -> return null
+        }
+        return rest.substringBefore('/').takeIf { it.isNotEmpty() }
+    }
+
     fun normalizePosixPath(raw: String): String {
-        val trimmed = raw.trim()
+        val trimmed = raw.trim().replace('\\', '/')
         if (trimmed.isEmpty()) return "/"
+        if (trimmed.startsWith(SMB_PREFIX, ignoreCase = true)) {
+            val rest = trimmed.substring(SMB_PREFIX.length).replace(Regex("/+"), "/").trim('/')
+            return if (rest.isEmpty()) SMB_PREFIX else "$SMB_PREFIX$rest"
+        }
+        if (trimmed.startsWith(SFTP_PREFIX, ignoreCase = true)) {
+            val rest = trimmed.substring(SFTP_PREFIX.length).replace(Regex("/+"), "/").trimStart('/')
+            if (rest.isEmpty()) return SFTP_PREFIX
+            val profileId = rest.substringBefore('/')
+            val sub = rest.substringAfter('/', "").trimEnd('/')
+            return if (sub.isEmpty()) "$SFTP_PREFIX$profileId/" else "$SFTP_PREFIX$profileId/$sub"
+        }
         val withLeading = if (trimmed.startsWith('/')) trimmed else "/$trimmed"
         val collapsed = withLeading.replace(Regex("/+"), "/")
         return if (collapsed.length > 1 && collapsed.endsWith('/')) {
@@ -15,8 +48,28 @@ object PathFormat {
         }
     }
 
+    fun canGoUp(path: String): Boolean {
+        val norm = normalizePosixPath(path)
+        return parentPath(norm) != norm
+    }
+
     fun parentPath(normalizedPath: String): String {
         val norm = normalizePosixPath(normalizedPath)
+        if (norm.startsWith(SMB_PREFIX)) {
+            val rest = norm.removePrefix(SMB_PREFIX)
+            val parts = rest.split('/').filter { it.isNotEmpty() }
+            // Share root is smb://<profileId>/<shareName> — cannot navigate above share root
+            if (parts.size <= 2) return norm
+            return SMB_PREFIX + parts.dropLast(1).joinToString("/")
+        }
+        if (norm.startsWith(SFTP_PREFIX)) {
+            val rest = norm.removePrefix(SFTP_PREFIX)
+            val profileId = rest.substringBefore('/')
+            val sub = rest.substringAfter('/', "").trim('/')
+            if (sub.isEmpty()) return "$SFTP_PREFIX$profileId/"
+            val idx = sub.lastIndexOf('/')
+            return if (idx < 0) "$SFTP_PREFIX$profileId/" else "$SFTP_PREFIX$profileId/${sub.substring(0, idx)}"
+        }
         if (norm == "/") return "/"
         val idx = norm.lastIndexOf('/')
         return if (idx <= 0) "/" else norm.substring(0, idx)
@@ -24,19 +77,71 @@ object PathFormat {
 
     fun fileName(normalizedPath: String): String {
         val norm = normalizePosixPath(normalizedPath)
+        if (norm.startsWith(SMB_PREFIX)) {
+            val rest = norm.removePrefix(SMB_PREFIX)
+            val parts = rest.split('/').filter { it.isNotEmpty() }
+            return parts.lastOrNull() ?: "SMB"
+        }
+        if (norm.startsWith(SFTP_PREFIX)) {
+            val rest = norm.removePrefix(SFTP_PREFIX)
+            val sub = rest.substringAfter('/', "").trim('/')
+            return if (sub.isEmpty()) "/" else sub.substringAfterLast('/')
+        }
         if (norm == "/") return "/"
         return norm.substringAfterLast('/')
     }
 
     fun childPath(parentNormalized: String, childName: String): String {
         val parent = normalizePosixPath(parentNormalized)
-        val cleanChild = childName.trim().trim('/')
+        val cleanChild = childName.trim().replace('\\', '/').trim('/')
         if (cleanChild.isEmpty()) return parent
+        if (parent.startsWith(SMB_PREFIX)) {
+            return "${parent.trimEnd('/')}/$cleanChild"
+        }
+        if (parent.startsWith(SFTP_PREFIX)) {
+            return if (parent.endsWith('/')) "$parent$cleanChild" else "$parent/$cleanChild"
+        }
         return if (parent == "/") "/$cleanChild" else "$parent/$cleanChild"
     }
 
-    fun breadcrumbSegments(normalizedPath: String): List<Pair<String, String>> {
+    fun breadcrumbSegments(
+        normalizedPath: String,
+        remoteRootLabelResolver: ((profileId: String) -> String?)? = null,
+    ): List<Pair<String, String>> {
         val norm = normalizePosixPath(normalizedPath)
+        if (norm.startsWith(SMB_PREFIX)) {
+            val parts = norm.removePrefix(SMB_PREFIX).split('/').filter { it.isNotEmpty() }
+            if (parts.size < 2) return listOf("SMB" to norm)
+            val profileId = parts[0]
+            val shareName = parts[1]
+            val rootPath = "$SMB_PREFIX$profileId/$shareName"
+            val rootLabel = remoteRootLabelResolver?.invoke(profileId) ?: "SMB · $shareName"
+            val result = ArrayList<Pair<String, String>>(parts.size - 1)
+            result += rootLabel to rootPath
+            val acc = StringBuilder(rootPath)
+            for (i in 2 until parts.size) {
+                acc.append('/').append(parts[i])
+                result += parts[i] to acc.toString()
+            }
+            return result
+        }
+        if (norm.startsWith(SFTP_PREFIX)) {
+            val rest = norm.removePrefix(SFTP_PREFIX)
+            val profileId = rest.substringBefore('/')
+            val rootPath = "$SFTP_PREFIX$profileId/"
+            val rootLabel = remoteRootLabelResolver?.invoke(profileId) ?: "SFTP · /"
+            val sub = rest.substringAfter('/', "").trim('/')
+            if (sub.isEmpty()) return listOf(rootLabel to rootPath)
+            val parts = sub.split('/').filter { it.isNotEmpty() }
+            val result = ArrayList<Pair<String, String>>(parts.size + 1)
+            result += rootLabel to rootPath
+            val acc = StringBuilder("$SFTP_PREFIX$profileId")
+            for (part in parts) {
+                acc.append('/').append(part)
+                result += part to acc.toString()
+            }
+            return result
+        }
         if (norm == "/") return listOf("/" to "/")
         val parts = norm.removePrefix("/").split('/')
         val result = ArrayList<Pair<String, String>>(parts.size + 1)

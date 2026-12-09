@@ -209,10 +209,13 @@ fun FluentTabStrip(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    if (tab.backend == AccessBackend.ROOT) {
-                        FluentGlyph(FluentIcon.Shield, colors.rootBadgeFg, size = 14.dp)
-                    } else {
-                        FluentFileBadgeIcon(FileIconCategory.FOLDER, size = 15.dp)
+                    when {
+                        tab.backend == AccessBackend.ROOT ->
+                            FluentGlyph(FluentIcon.Shield, colors.rootBadgeFg, size = 14.dp)
+                        tab.backend.isRemote ->
+                            FluentGlyph(FluentIcon.Network, colors.remoteBadgeFg, size = 14.dp)
+                        else ->
+                            FluentFileBadgeIcon(FileIconCategory.FOLDER, size = 15.dp)
                     }
                     BasicText(
                         text = tab.title,
@@ -223,10 +226,16 @@ fun FluentTabStrip(
                         modifier = Modifier.weight(1f),
                     )
                     if (tab.backend != AccessBackend.ORDINARY) {
+                        val (badgeBg, badgeFg) = when (tab.backend) {
+                            AccessBackend.ROOT -> colors.rootBadgeBg to colors.rootBadgeFg
+                            AccessBackend.SHIZUKU -> colors.shizukuBadgeBg to colors.shizukuBadgeFg
+                            AccessBackend.SMB, AccessBackend.SFTP -> colors.remoteBadgeBg to colors.remoteBadgeFg
+                            AccessBackend.ORDINARY -> colors.subtleHover to colors.textSecondary
+                        }
                         FluentBadge(
                             text = tab.backend.badgeLabel,
-                            background = if (tab.backend == AccessBackend.ROOT) colors.rootBadgeBg else colors.shizukuBadgeBg,
-                            foreground = if (tab.backend == AccessBackend.ROOT) colors.rootBadgeFg else colors.shizukuBadgeFg,
+                            background = badgeBg,
+                            foreground = badgeFg,
                         )
                     }
                     if (tabs.size > 1) {

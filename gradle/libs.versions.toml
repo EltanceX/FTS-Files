@@ -8,6 +8,9 @@ composeBom = "2025.08.01"
 coroutines = "1.11.0"
 libsu = "6.0.0"
 shizuku = "13.1.5"
+smbj = "0.13.0"
+jsch = "0.2.21"
+slf4j = "1.7.36"
 junit = "4.13.2"
 androidxTestExtJunit = "1.2.1"
 androidxTestRunner = "1.6.2"
@@ -29,6 +32,9 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 libsu-service = { group = "com.github.topjohnwu.libsu", name = "service", version.ref = "libsu" }
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
+smbj = { group = "com.hierynomus", name = "smbj", version.ref = "smbj" }
+jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
+slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4j" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }
 androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }

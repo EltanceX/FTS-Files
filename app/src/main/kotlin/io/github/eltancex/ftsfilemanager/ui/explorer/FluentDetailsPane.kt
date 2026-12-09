@@ -199,7 +199,7 @@ fun FluentDetailsPane(
                             onClick = { onOpenImageViewer(entry) },
                             modifier = Modifier.testTag("details_open_image_viewer"),
                         )
-                    } else if (isApkFile && tab.backend != AccessBackend.ORDINARY && quickInstallBackend != null) {
+                    } else if (isApkFile && tab.backend.isPrivileged && quickInstallBackend != null) {
                         FluentButton(
                             label = if (quickInstallBackend == AccessBackend.ROOT) "Root 安装" else "Shizuku 安装",
                             leadingIcon = FluentIcon.Shield,
@@ -207,7 +207,7 @@ fun FluentDetailsPane(
                             onClick = { onInstallApkPrivileged?.invoke(entry, quickInstallBackend) },
                             modifier = Modifier.testTag("details_install_apk_priv"),
                         )
-                    } else if (!entry.isDirectory && tab.backend == AccessBackend.ORDINARY) {
+                    } else if (!entry.isDirectory && !tab.backend.isPrivileged) {
                         FluentButton(
                             label = if (onOpenWith != null) "打开方式…" else "外部打开",
                             leadingIcon = if (onOpenWith != null) FluentIcon.OpenInNew else null,
@@ -225,7 +225,7 @@ fun FluentDetailsPane(
                             modifier = Modifier.testTag("details_install_apk_priv"),
                         )
                     }
-                    if (!entry.isDirectory && (isTextFile || isImageFile || tab.backend != AccessBackend.ORDINARY)) {
+                    if (!entry.isDirectory && (isTextFile || isImageFile || tab.backend.isPrivileged)) {
                         if (onOpenWith != null) {
                             FluentButton(
                                 label = "打开方式…",

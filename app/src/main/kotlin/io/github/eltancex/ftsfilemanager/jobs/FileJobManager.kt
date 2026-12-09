@@ -22,6 +22,7 @@ class FileJobManager(
     private val executor: LocalFileJobExecutor = LocalFileJobExecutor(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val opsResolver: ((AccessBackend, AccessBackend) -> PosixOpsAdapter)? = null,
+    private val dualOpsResolver: ((AccessBackend, AccessBackend) -> Pair<PosixOpsAdapter, PosixOpsAdapter>)? = null,
     private val onForegroundNeeded: ((Boolean) -> Unit)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -142,13 +143,17 @@ class FileJobManager(
         scope.launch {
             serialMutex.withLock {
                 try {
-                    val activeExecutor = if (
+                    val activeExecutor = when {
+                        dualOpsResolver != null &&
+                            (request.sourceBackend != AccessBackend.ORDINARY || request.targetBackend != AccessBackend.ORDINARY) -> {
+                            val (srcOps, dstOps) = dualOpsResolver.invoke(request.sourceBackend, request.targetBackend)
+                            LocalFileJobExecutor(ops = dstOps, sourceOps = srcOps, targetOps = dstOps)
+                        }
                         opsResolver != null &&
-                        (request.sourceBackend != AccessBackend.ORDINARY || request.targetBackend != AccessBackend.ORDINARY)
-                    ) {
-                        LocalFileJobExecutor(ops = opsResolver.invoke(request.sourceBackend, request.targetBackend))
-                    } else {
-                        executor
+                            (request.sourceBackend != AccessBackend.ORDINARY || request.targetBackend != AccessBackend.ORDINARY) -> {
+                            LocalFileJobExecutor(ops = opsResolver.invoke(request.sourceBackend, request.targetBackend))
+                        }
+                        else -> executor
                     }
                     val finalSnapshot = activeExecutor.execute(
                         jobId = jobId,
@@ -243,11 +248,13 @@ class FileJobManager(
 
         fun getShared(
             opsResolver: ((AccessBackend, AccessBackend) -> PosixOpsAdapter)? = null,
+            dualOpsResolver: ((AccessBackend, AccessBackend) -> Pair<PosixOpsAdapter, PosixOpsAdapter>)? = null,
             onForegroundNeeded: ((Boolean) -> Unit)? = null,
         ): FileJobManager {
             return sharedInstance ?: synchronized(this) {
                 sharedInstance ?: FileJobManager(
                     opsResolver = opsResolver,
+                    dualOpsResolver = dualOpsResolver,
                     onForegroundNeeded = onForegroundNeeded,
                 ).also {
                     sharedInstance = it

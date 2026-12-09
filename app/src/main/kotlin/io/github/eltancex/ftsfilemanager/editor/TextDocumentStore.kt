@@ -3,6 +3,7 @@ package io.github.eltancex.ftsfilemanager.editor
 import io.github.eltancex.ftsfilemanager.jobs.DefaultPosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import java.io.ByteArrayOutputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 
@@ -145,7 +146,7 @@ object TextDocumentStore {
             ops.openOutputStream(path).use { out ->
                 out.write(encoded)
                 out.flush()
-                runCatching { out.fd.sync() }
+                runCatching { (out as? FileOutputStream)?.fd?.sync() }
             }
             encoded.size.toLong()
         } catch (writeErr: IOException) {
@@ -154,7 +155,7 @@ object TextDocumentStore {
                     ops.openOutputStream(path).use { out ->
                         out.write(backup)
                         out.flush()
-                        runCatching { out.fd.sync() }
+                        runCatching { (out as? FileOutputStream)?.fd?.sync() }
                     }
                 }
             }

@@ -7,6 +7,7 @@ import io.github.eltancex.ftsfilemanager.jobs.FileJobSnapshot
 import io.github.eltancex.ftsfilemanager.jobs.FileJobStatus
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
+import io.github.eltancex.ftsfilemanager.remote.RemoteProfile
 import io.github.eltancex.ftsfilemanager.search.CompiledQueryFilter
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
@@ -66,7 +67,7 @@ data class TabState(
 ) {
     val canGoBack: Boolean get() = backStack.isNotEmpty()
     val canGoForward: Boolean get() = forwardStack.isNotEmpty()
-    val canGoUp: Boolean get() = PathFormat.normalizePosixPath(path) != "/"
+    val canGoUp: Boolean get() = PathFormat.canGoUp(path)
 
     val selectedEntries: List<FsEntry>
         get() = entries.filter { it.path in selectedPaths }
@@ -152,6 +153,10 @@ sealed interface ExplorerDialogState {
         val targetEntry: FsEntry,
         val backend: AccessBackend,
         val pane: PaneId,
+    ) : ExplorerDialogState
+
+    data class RemoteProfileEditor(
+        val existingProfile: RemoteProfile? = null,
     ) : ExplorerDialogState
 
     data object ShortcutsHelp : ExplorerDialogState
@@ -1453,6 +1458,14 @@ class ExplorerController(
                 showInfo(err.message ?: "删除失败")
             },
         )
+    }
+
+    fun openAddRemoteDialog() {
+        setState(state.copy(activeDialog = ExplorerDialogState.RemoteProfileEditor(existingProfile = null)))
+    }
+
+    fun openEditRemoteDialog(profile: RemoteProfile) {
+        setState(state.copy(activeDialog = ExplorerDialogState.RemoteProfileEditor(existingProfile = profile)))
     }
 
     fun openShortcutsDialog() {

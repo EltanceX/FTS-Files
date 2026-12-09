@@ -238,10 +238,16 @@ fun FluentImageViewerDialog(
                                 )
                             }
                             if (backend != AccessBackend.ORDINARY) {
+                                val (bBg, bFg) = when (backend) {
+                                    AccessBackend.ROOT -> colors.rootBadgeBg to colors.rootBadgeFg
+                                    AccessBackend.SHIZUKU -> colors.shizukuBadgeBg to colors.shizukuBadgeFg
+                                    AccessBackend.SMB, AccessBackend.SFTP -> colors.remoteBadgeBg to colors.remoteBadgeFg
+                                    AccessBackend.ORDINARY -> colors.subtleHover to colors.textSecondary
+                                }
                                 FluentBadge(
                                     text = backend.badgeLabel,
-                                    background = if (backend == AccessBackend.ROOT) colors.rootBadgeBg else colors.shizukuBadgeBg,
-                                    foreground = if (backend == AccessBackend.ROOT) colors.rootBadgeFg else colors.shizukuBadgeFg,
+                                    background = bBg,
+                                    foreground = bFg,
                                 )
                             }
                         }

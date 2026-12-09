@@ -8,11 +8,13 @@ import android.os.storage.StorageManager
 import android.system.OsConstants
 import io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
+import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
 import java.io.File
 
 class OrdinaryPosixVfsRepository(
     private val context: Context,
     private val privilegedManager: PrivilegedBackendManager? = null,
+    private val remoteManager: RemoteConnectionManager? = null,
 ) : VfsRepository {
     override val isRealFileSystem: Boolean = true
     override val supportsWriteMutations: Boolean = true
@@ -140,9 +142,21 @@ class OrdinaryPosixVfsRepository(
             "Root 挂载视图 (未连接)"
         }
 
+        val remoteProfiles = remoteManager?.profiles?.value.orEmpty()
+        val remoteItems = remoteProfiles.map { profile ->
+            NavTreeLocation(
+                id = "remote_${profile.id}",
+                title = profile.displayName,
+                path = profile.rootPath,
+                backend = profile.backend,
+                isReadOnly = false,
+            )
+        }
+
         return listOf(
             NavTreeSection("quick", "快速访问", quickItems),
             NavTreeSection("volumes", "存储卷与本机目录", volumeItems),
+            NavTreeSection("remote", "网络驱动器 (SMB / SFTP)", remoteItems),
             NavTreeSection("dev", "开发者入口 (Shizuku/Root)", devItems),
             NavTreeSection("root", rootTitle, rootItems),
         )
@@ -179,6 +193,28 @@ class OrdinaryPosixVfsRepository(
 
     override fun listDirectory(path: String, backend: AccessBackend): VfsListResult {
         val norm = PathFormat.normalizePosixPath(path)
+
+        if (backend.isRemote || PathFormat.isRemotePath(norm)) {
+            val effectiveRemoteBackend = when {
+                PathFormat.isSmbPath(norm) -> AccessBackend.SMB
+                PathFormat.isSftpPath(norm) -> AccessBackend.SFTP
+                else -> backend
+            }
+            val rm = remoteManager ?: return VfsListResult(
+                entries = emptyList(),
+                errorMessage = "网络驱动器模块未初始化",
+                effectiveBackend = effectiveRemoteBackend,
+            )
+            return runCatching {
+                rm.getOrConnectDriverForPath(norm).listDirectory(norm)
+            }.getOrElse { err ->
+                VfsListResult(
+                    entries = emptyList(),
+                    errorMessage = err.message ?: "无法连接远程服务器",
+                    effectiveBackend = effectiveRemoteBackend,
+                )
+            }
+        }
 
         if (backend != AccessBackend.ORDINARY) {
             val mgr = privilegedManager
@@ -279,6 +315,10 @@ class OrdinaryPosixVfsRepository(
 
     override fun isDirectory(path: String, backend: AccessBackend): Boolean {
         val norm = PathFormat.normalizePosixPath(path)
+        if (backend.isRemote || PathFormat.isRemotePath(norm)) {
+            val rm = remoteManager ?: return false
+            return runCatching { rm.getOrConnectDriverForPath(norm).stat(norm).isDirectory }.getOrDefault(false)
+        }
         if (norm == "/") return true
         if (backend != AccessBackend.ORDINARY) {
             val service = resolveConnectedPrivileged(norm, backend)?.second
@@ -295,6 +335,9 @@ class OrdinaryPosixVfsRepository(
 
     override fun isReadOnlyPath(path: String, backend: AccessBackend): Boolean {
         val norm = PathFormat.normalizePosixPath(path)
+        if (backend.isRemote || PathFormat.isRemotePath(norm)) {
+            return false
+        }
         if (backend != AccessBackend.ORDINARY) {
             val mgr = privilegedManager
             val service = resolveConnectedPrivileged(norm, backend)?.second
@@ -318,6 +361,26 @@ class OrdinaryPosixVfsRepository(
     }
 
     override fun loadEntryDetails(entry: FsEntry, backend: AccessBackend): EntryPreviewDetails {
+        if (backend.isRemote || PathFormat.isRemotePath(entry.path)) {
+            val rm = remoteManager
+            val driver = if (rm != null) runCatching { rm.getOrConnectDriverForPath(entry.path) }.getOrNull() else null
+            val textSnippet = if (driver != null && entry.kind == FsEntryKind.FILE && isTextPreviewCandidate(entry)) {
+                driver.readBoundedPreview(entry.path, 32_768)
+            } else {
+                null
+            }
+            val profile = PathFormat.remoteProfileId(entry.path)?.let { rm?.findProfile(it) }
+            val endpointDesc = if (profile != null) {
+                "${profile.protocol.name} · ${profile.host}:${profile.port}"
+            } else {
+                entry.selinuxContext
+            }
+            return EntryPreviewDetails(
+                selinuxContext = endpointDesc,
+                textSnippet = textSnippet,
+                apkInfoSummary = null,
+            )
+        }
         val service = if (backend != AccessBackend.ORDINARY) resolveConnectedPrivileged(entry.path, backend)?.second else null
         val brief = if (service != null) {
             runCatching { service.statBrief(entry.path) }.getOrNull()

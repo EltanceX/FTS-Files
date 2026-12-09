@@ -60,6 +60,7 @@ enum class FluentIcon {
     Menu,
     Settings,
     OpenInNew,
+    Network,
 }
 
 @Composable
@@ -569,6 +570,20 @@ fun FluentGlyph(
                     tint,
                     style = stroke,
                 )
+            }
+            FluentIcon.Network -> {
+                // Network drive: top server/drive box + bottom T-connector line
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.16f, h * 0.18f),
+                    size = Size(w * 0.68f, h * 0.36f),
+                    cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+                    style = stroke,
+                )
+                drawCircle(tint, radius = w * 0.045f, center = Offset(w * 0.7f, h * 0.36f))
+                drawLine(tint, Offset(w * 0.5f, h * 0.54f), Offset(w * 0.5f, h * 0.78f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.18f, h * 0.78f), Offset(w * 0.82f, h * 0.78f), stroke.width, StrokeCap.Round)
+                drawCircle(tint, radius = w * 0.06f, center = Offset(w * 0.5f, h * 0.78f))
             }
         }
     }

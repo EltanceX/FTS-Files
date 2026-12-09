@@ -73,6 +73,7 @@ fun FluentBreadcrumbBar(
     onFilterQueryChange: (String) -> Unit,
     onOpenRecursiveSearch: () -> Unit = {},
     onDropOnSegment: ((targetPath: String, DragEvent) -> Boolean)? = null,
+    remoteRootLabelResolver: ((profileId: String) -> String?)? = null,
     showSearchBox: Boolean,
     filterFocusRequester: FocusRequester,
     onFilterFocusChanged: (Boolean) -> Unit = {},
@@ -149,10 +150,16 @@ fun FluentBreadcrumbBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (backend != AccessBackend.ORDINARY) {
+                val (badgeBg, badgeFg) = when (backend) {
+                    AccessBackend.ROOT -> colors.rootBadgeBg to colors.rootBadgeFg
+                    AccessBackend.SHIZUKU -> colors.shizukuBadgeBg to colors.shizukuBadgeFg
+                    AccessBackend.SMB, AccessBackend.SFTP -> colors.remoteBadgeBg to colors.remoteBadgeFg
+                    AccessBackend.ORDINARY -> colors.subtleHover to colors.textSecondary
+                }
                 FluentBadge(
                     text = backend.badgeLabel,
-                    background = if (backend == AccessBackend.ROOT) colors.rootBadgeBg else colors.shizukuBadgeBg,
-                    foreground = if (backend == AccessBackend.ROOT) colors.rootBadgeFg else colors.shizukuBadgeFg,
+                    background = badgeBg,
+                    foreground = badgeFg,
                 )
             }
             if (isReadOnlyMount) {
@@ -213,7 +220,9 @@ fun FluentBreadcrumbBar(
                     buttonSize = 24.dp,
                 )
             } else {
-                val segments = remember(path) { PathFormat.breadcrumbSegments(path) }
+                val segments = remember(path, remoteRootLabelResolver) {
+                    PathFormat.breadcrumbSegments(path, remoteRootLabelResolver)
+                }
                 Row(
                     modifier = Modifier
                         .weight(1f)
