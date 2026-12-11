@@ -31,6 +31,33 @@ object MountInfoParser {
     )
 
     /**
+     * Filters raw /proc/self/mountinfo text down to only user-relevant mount lines so streaming
+     * over a pipe stays tiny even on Android 11/12 Magisk devices with hundreds of APEX/pseudo mounts.
+     */
+    fun filterRawMountInfoLines(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val out = StringBuilder(minOf(raw.length, 16 * 1024))
+        raw.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) return@forEach
+            val sepIdx = trimmed.indexOf(" - ")
+            if (sepIdx <= 0) return@forEach
+            val leftParts = trimmed.substring(0, sepIdx).split(' ').filter { it.isNotEmpty() }
+            val rightParts = trimmed.substring(sepIdx + 3).split(' ').filter { it.isNotEmpty() }
+            if (leftParts.size < 6 || rightParts.size < 2) return@forEach
+            val mountPoint = unescapeMountField(leftParts[4])
+            val fsType = rightParts[0]
+            if (fsType in IGNORED_FS_TYPES) return@forEach
+            if (mountPoint.startsWith("/apex/") || mountPoint.startsWith("/dev/") || mountPoint.startsWith("/proc/")) {
+                return@forEach
+            }
+            if (out.isNotEmpty()) out.append('\n')
+            out.append(trimmed)
+        }
+        return out.toString()
+    }
+
+    /**
      * Parses Linux /proc/self/mountinfo lines into curated MountPointEntry items,
      * preserving the last (top-most) mount for duplicate mount points.
      */

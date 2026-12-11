@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -692,6 +693,8 @@ fun FluentInfoBar(
     message: String,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -713,6 +716,14 @@ fun FluentInfoBar(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            FluentButton(
+                label = actionLabel,
+                variant = FluentButtonVariant.STANDARD,
+                onClick = onAction,
+                modifier = Modifier.testTag("info_bar_action"),
+            )
+        }
         FluentIconButton(
             icon = FluentIcon.Dismiss,
             contentDescription = "关闭提示",

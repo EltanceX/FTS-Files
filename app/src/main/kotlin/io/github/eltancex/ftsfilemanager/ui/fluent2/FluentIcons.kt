@@ -61,6 +61,16 @@ enum class FluentIcon {
     Settings,
     OpenInNew,
     Network,
+    MusicNote,
+    Play,
+    Pause,
+    SkipPrevious,
+    SkipNext,
+    Repeat,
+    RepeatOne,
+    Shuffle,
+    QueueList,
+    ChevronUp,
 }
 
 @Composable
@@ -585,6 +595,203 @@ fun FluentGlyph(
                 drawLine(tint, Offset(w * 0.18f, h * 0.78f), Offset(w * 0.82f, h * 0.78f), stroke.width, StrokeCap.Round)
                 drawCircle(tint, radius = w * 0.06f, center = Offset(w * 0.5f, h * 0.78f))
             }
+            FluentIcon.MusicNote -> {
+                // Beamed eighth notes
+                drawLine(tint, Offset(w * 0.38f, h * 0.68f), Offset(w * 0.38f, h * 0.24f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.78f, h * 0.60f), Offset(w * 0.78f, h * 0.18f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.38f, h * 0.24f), Offset(w * 0.78f, h * 0.18f), stroke.width * 1.25f, StrokeCap.Round)
+                drawCircle(tint, radius = w * 0.13f, center = Offset(w * 0.28f, h * 0.70f))
+                drawCircle(tint, radius = w * 0.13f, center = Offset(w * 0.68f, h * 0.62f))
+            }
+            FluentIcon.Play -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.28f, h * 0.20f)
+                        lineTo(w * 0.80f, h * 0.50f)
+                        lineTo(w * 0.28f, h * 0.80f)
+                        close()
+                    },
+                    tint,
+                )
+            }
+            FluentIcon.Pause -> {
+                val barW = w * 0.17f
+                val corner = CornerRadius(w * 0.05f, w * 0.05f)
+                drawRoundRect(tint, Offset(w * 0.24f, h * 0.20f), Size(barW, h * 0.60f), corner)
+                drawRoundRect(tint, Offset(w * 0.59f, h * 0.20f), Size(barW, h * 0.60f), corner)
+            }
+            FluentIcon.SkipPrevious -> {
+                drawLine(tint, Offset(w * 0.24f, h * 0.24f), Offset(w * 0.24f, h * 0.76f), stroke.width * 1.25f, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.78f, h * 0.24f)
+                        lineTo(w * 0.36f, h * 0.50f)
+                        lineTo(w * 0.78f, h * 0.76f)
+                        close()
+                    },
+                    tint,
+                )
+            }
+            FluentIcon.SkipNext -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.22f, h * 0.24f)
+                        lineTo(w * 0.64f, h * 0.50f)
+                        lineTo(w * 0.22f, h * 0.76f)
+                        close()
+                    },
+                    tint,
+                )
+                drawLine(tint, Offset(w * 0.76f, h * 0.24f), Offset(w * 0.76f, h * 0.76f), stroke.width * 1.25f, StrokeCap.Round)
+            }
+            FluentIcon.Repeat -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.22f, h * 0.44f)
+                        lineTo(w * 0.22f, h * 0.34f)
+                        quadraticTo(w * 0.22f, h * 0.26f, w * 0.32f, h * 0.26f)
+                        lineTo(w * 0.76f, h * 0.26f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.66f, h * 0.16f)
+                        lineTo(w * 0.78f, h * 0.26f)
+                        lineTo(w * 0.66f, h * 0.36f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.78f, h * 0.56f)
+                        lineTo(w * 0.78f, h * 0.66f)
+                        quadraticTo(w * 0.78f, h * 0.74f, w * 0.68f, h * 0.74f)
+                        lineTo(w * 0.24f, h * 0.74f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.34f, h * 0.64f)
+                        lineTo(w * 0.22f, h * 0.74f)
+                        lineTo(w * 0.34f, h * 0.84f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.RepeatOne -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.20f, h * 0.44f)
+                        lineTo(w * 0.20f, h * 0.32f)
+                        quadraticTo(w * 0.20f, h * 0.24f, w * 0.30f, h * 0.24f)
+                        lineTo(w * 0.76f, h * 0.24f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.66f, h * 0.14f)
+                        lineTo(w * 0.78f, h * 0.24f)
+                        lineTo(w * 0.66f, h * 0.34f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.80f, h * 0.56f)
+                        lineTo(w * 0.80f, h * 0.68f)
+                        quadraticTo(w * 0.80f, h * 0.76f, w * 0.70f, h * 0.76f)
+                        lineTo(w * 0.24f, h * 0.76f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.34f, h * 0.66f)
+                        lineTo(w * 0.22f, h * 0.76f)
+                        lineTo(w * 0.34f, h * 0.86f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                // Center "1" indicator
+                drawLine(tint, Offset(w * 0.50f, h * 0.39f), Offset(w * 0.50f, h * 0.61f), stroke.width * 1.15f, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.44f, h * 0.43f), Offset(w * 0.50f, h * 0.39f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Shuffle -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.16f, h * 0.30f)
+                        lineTo(w * 0.36f, h * 0.30f)
+                        lineTo(w * 0.62f, h * 0.70f)
+                        lineTo(w * 0.82f, h * 0.70f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.16f, h * 0.70f)
+                        lineTo(w * 0.36f, h * 0.70f)
+                        lineTo(w * 0.62f, h * 0.30f)
+                        lineTo(w * 0.82f, h * 0.30f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.72f, h * 0.20f)
+                        lineTo(w * 0.83f, h * 0.30f)
+                        lineTo(w * 0.72f, h * 0.40f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.72f, h * 0.60f)
+                        lineTo(w * 0.83f, h * 0.70f)
+                        lineTo(w * 0.72f, h * 0.80f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.QueueList -> {
+                drawLine(tint, Offset(w * 0.16f, h * 0.26f), Offset(w * 0.84f, h * 0.26f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.16f, h * 0.50f), Offset(w * 0.64f, h * 0.50f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.16f, h * 0.74f), Offset(w * 0.52f, h * 0.74f), stroke.width, StrokeCap.Round)
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.68f, h * 0.58f)
+                        lineTo(w * 0.88f, h * 0.70f)
+                        lineTo(w * 0.68f, h * 0.82f)
+                        close()
+                    },
+                    tint,
+                )
+            }
+            FluentIcon.ChevronUp -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.24f, h * 0.62f)
+                        lineTo(w * 0.5f, h * 0.34f)
+                        lineTo(w * 0.76f, h * 0.62f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
         }
     }
 }
@@ -596,6 +803,8 @@ enum class FileIconCategory {
     DOCUMENT,
     ARCHIVE,
     IMAGE,
+    AUDIO,
+    VIDEO,
     APK,
     BINARY,
 }
@@ -645,6 +854,65 @@ fun FluentFileBadgeIcon(
                             drawPath(back, backColor)
                             drawRoundRect(frontColor, frontTopLeft, frontSize, frontCorner)
                             drawPath(arrow, Color.White, style = stroke)
+                        }
+                    }
+                    FileIconCategory.AUDIO -> {
+                        // Distinctive rose-crimson Fluent 2 audio card with bold beamed double-note emblem
+                        val rose = colors.audioRose
+                        val fillTint = rose.copy(alpha = if (colors.isDark) 0.20f else 0.13f)
+                        val cardTopLeft = Offset(w * 0.10f, h * 0.12f)
+                        val cardSize = Size(w * 0.80f, h * 0.76f)
+                        val cardCorner = CornerRadius(w * 0.18f, w * 0.18f)
+                        val borderStroke = Stroke(width = w * 0.075f, join = StrokeJoin.Round)
+                        val stemW = w * 0.085f
+                        val beamW = w * 0.125f
+                        val leftStemBottom = Offset(w * 0.42f, h * 0.68f)
+                        val leftStemTop = Offset(w * 0.42f, h * 0.30f)
+                        val rightStemBottom = Offset(w * 0.72f, h * 0.62f)
+                        val rightStemTop = Offset(w * 0.72f, h * 0.25f)
+                        val leftHead = Offset(w * 0.34f, h * 0.70f)
+                        val rightHead = Offset(w * 0.64f, h * 0.64f)
+                        val headRadius = w * 0.105f
+                        onDrawBehind {
+                            drawRoundRect(fillTint, cardTopLeft, cardSize, cardCorner)
+                            drawRoundRect(rose, cardTopLeft, cardSize, cardCorner, style = borderStroke)
+                            drawLine(rose, leftStemBottom, leftStemTop, stemW, StrokeCap.Round)
+                            drawLine(rose, rightStemBottom, rightStemTop, stemW, StrokeCap.Round)
+                            drawLine(rose, leftStemTop, rightStemTop, beamW, StrokeCap.Round)
+                            drawCircle(rose, radius = headRadius, center = leftHead)
+                            drawCircle(rose, radius = headRadius, center = rightHead)
+                        }
+                    }
+                    FileIconCategory.VIDEO -> {
+                        // Distinctive orange Fluent 2 filmstrip frame with centered Play triangle
+                        val orange = colors.videoOrange
+                        val fillTint = orange.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+                        val frameTopLeft = Offset(w * 0.08f, h * 0.16f)
+                        val frameSize = Size(w * 0.84f, h * 0.68f)
+                        val frameCorner = CornerRadius(w * 0.14f, w * 0.14f)
+                        val borderStroke = Stroke(width = w * 0.075f, join = StrokeJoin.Round)
+                        val railLeftX = w * 0.22f
+                        val railRightX = w * 0.78f
+                        val railW = w * 0.06f
+                        val playPath = Path().apply {
+                            moveTo(w * 0.41f, h * 0.34f)
+                            lineTo(w * 0.67f, h * 0.50f)
+                            lineTo(w * 0.41f, h * 0.66f)
+                            close()
+                        }
+                        val notchYs = listOf(0.30f, 0.50f, 0.70f)
+                        val notchSize = Size(w * 0.07f, h * 0.09f)
+                        val notchCorner = CornerRadius(w * 0.02f, w * 0.02f)
+                        onDrawBehind {
+                            drawRoundRect(fillTint, frameTopLeft, frameSize, frameCorner)
+                            drawRoundRect(orange, frameTopLeft, frameSize, frameCorner, style = borderStroke)
+                            drawLine(orange.copy(alpha = 0.7f), Offset(railLeftX, h * 0.18f), Offset(railLeftX, h * 0.82f), railW)
+                            drawLine(orange.copy(alpha = 0.7f), Offset(railRightX, h * 0.18f), Offset(railRightX, h * 0.82f), railW)
+                            for (ny in notchYs) {
+                                drawRoundRect(orange, Offset(w * 0.115f, h * ny - notchSize.height * 0.5f), notchSize, notchCorner)
+                                drawRoundRect(orange, Offset(w * 0.815f, h * ny - notchSize.height * 0.5f), notchSize, notchCorner)
+                            }
+                            drawPath(playPath, orange)
                         }
                     }
                     else -> {

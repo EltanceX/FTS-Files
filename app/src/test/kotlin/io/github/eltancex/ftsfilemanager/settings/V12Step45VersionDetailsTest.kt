@@ -24,7 +24,7 @@ class V12Step45VersionDetailsTest {
     @Test
     fun releaseHistoryCoversAllPublicMilestonesWithHighlights() {
         val versions = AppVersionCatalog.releaseHistory.map { it.version }
-        assertEquals(listOf("v1.2.0", "v1.1.0", "v1.0.0"), versions)
+        assertEquals(listOf("v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0"), versions)
         assertEquals(versions.size, versions.toSet().size)
         AppVersionCatalog.releaseHistory.forEach { release ->
             assertTrue("Title must not be blank for ${release.version}", release.title.isNotBlank())
@@ -36,8 +36,8 @@ class V12Step45VersionDetailsTest {
     @Test
     fun buildInfoFormatsVersionAndDiagnosticsCleanly() {
         val info = AppBuildInfo(
-            versionName = "1.2.0",
-            versionCode = 120,
+            versionName = "1.3.0",
+            versionCode = 130,
             buildType = "release",
             applicationId = "io.github.eltancex.ftsfilemanager",
             androidRelease = "16",
@@ -47,11 +47,11 @@ class V12Step45VersionDetailsTest {
             allFilesAccessGranted = true,
         )
 
-        assertEquals("v1.2.0 (120)", info.versionDisplay)
+        assertEquals("v1.3.0 (130)", info.versionDisplay)
         assertFalse(info.isDebugBuild)
 
         val diag = info.formatDiagnostics()
-        assertTrue(diag.contains("FTS Files v1.2.0 (120) [release]"))
+        assertTrue(diag.contains("FTS Files v1.3.0 (130) [release]"))
         assertTrue(diag.contains("Package: io.github.eltancex.ftsfilemanager"))
         assertTrue(diag.contains("Android: 16 (API 36) · ABI: arm64-v8a"))
         assertTrue(diag.contains("AllFilesAccess: Granted"))

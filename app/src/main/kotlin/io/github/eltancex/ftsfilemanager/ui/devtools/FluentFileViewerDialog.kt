@@ -64,6 +64,7 @@ fun FluentFileViewerDialog(
     backend: AccessBackend,
     resolveOps: (AccessBackend) -> PosixOpsAdapter,
     onCopyText: (label: String, text: String) -> Unit,
+    onSwitchToHexEditor: ((currentOffsetBytes: Long) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -182,6 +183,15 @@ fun FluentFileViewerDialog(
                     active = wordWrap,
                     onClick = { wordWrap = !wordWrap },
                     modifier = Modifier.testTag("viewer_word_wrap"),
+                )
+            }
+            if (mode == ViewerTabMode.HEX && onSwitchToHexEditor != null) {
+                FluentButton(
+                    label = "切换到 Hex 编辑器",
+                    leadingIcon = FluentIcon.Edit,
+                    variant = FluentButtonVariant.ACCENT,
+                    onClick = { onSwitchToHexEditor(slice?.offsetBytes ?: offsetBytes) },
+                    modifier = Modifier.testTag("viewer_switch_to_hex_editor"),
                 )
             }
             if (mode != ViewerTabMode.APK && renderedBody.isNotEmpty()) {

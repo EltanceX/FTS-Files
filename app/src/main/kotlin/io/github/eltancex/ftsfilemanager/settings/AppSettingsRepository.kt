@@ -2,6 +2,7 @@ package io.github.eltancex.ftsfilemanager.settings
 
 import android.content.Context
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
+import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
@@ -122,9 +123,14 @@ class AppSettingsRepository(
                 defaultOpenRules[key] = decoded
             }
         }
+        val inputInteractionMode = runCatching {
+            val rawMode = map["inputInteractionMode"] as? String
+            if (rawMode != null) InputInteractionMode.valueOf(rawMode) else InputInteractionMode.AUTO
+        }.getOrDefault(InputInteractionMode.AUTO)
         return AppSettings(
             themePreference = ThemePreference.fromKey(map["themePreference"] as? String),
             immersiveStatusBar = map["immersiveStatusBar"] as? Boolean ?: false,
+            inputInteractionMode = inputInteractionMode,
             startupTabPolicy = StartupTabPolicy.fromKey(map["startupTabPolicy"] as? String),
             openTextWithBuiltInEditor = map["openTextWithBuiltInEditor"] as? Boolean ?: true,
             maxInlineTextEditBytes = (map["maxInlineTextEditBytes"] as? Number)?.toLong()
@@ -132,6 +138,7 @@ class AppSettingsRepository(
             openImagesWithBuiltInViewer = map["openImagesWithBuiltInViewer"] as? Boolean ?: true,
             maxInlineImageBytes = (map["maxInlineImageBytes"] as? Number)?.toLong()
                 ?: AppSettings.DEFAULT_MAX_INLINE_IMAGE_BYTES,
+            openAudioWithBuiltInPlayer = map["openAudioWithBuiltInPlayer"] as? Boolean ?: true,
             pinnedQuickAccess = pinnedList,
             defaultOpenRules = defaultOpenRules,
         )
@@ -141,11 +148,13 @@ class AppSettingsRepository(
         val map = LinkedHashMap<String, Any?>().apply {
             put("themePreference", s.themePreference.key)
             put("immersiveStatusBar", s.immersiveStatusBar)
+            put("inputInteractionMode", s.inputInteractionMode.name)
             put("startupTabPolicy", s.startupTabPolicy.key)
             put("openTextWithBuiltInEditor", s.openTextWithBuiltInEditor)
             put("maxInlineTextEditBytes", s.maxInlineTextEditBytes)
             put("openImagesWithBuiltInViewer", s.openImagesWithBuiltInViewer)
             put("maxInlineImageBytes", s.maxInlineImageBytes)
+            put("openAudioWithBuiltInPlayer", s.openAudioWithBuiltInPlayer)
             put(
                 "pinnedQuickAccess",
                 s.pinnedQuickAccess?.map { pin ->

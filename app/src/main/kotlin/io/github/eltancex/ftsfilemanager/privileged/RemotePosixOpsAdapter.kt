@@ -1,6 +1,7 @@
 package io.github.eltancex.ftsfilemanager.privileged
 
 import android.os.ParcelFileDescriptor
+import android.system.Os
 import io.github.eltancex.ftsfilemanager.ipc.IPrivilegedFsService
 import io.github.eltancex.ftsfilemanager.jobs.DefaultPosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
@@ -85,6 +86,39 @@ class RemotePosixOpsAdapter(
             throw IOException("无法在特权后端打开写入流: $path", it)
         }
         return ParcelFileDescriptor.AutoCloseOutputStream(pfd)
+    }
+
+    override fun writeInPlacePatches(path: String, runs: List<Pair<Long, ByteArray>>) {
+        if (runs.isEmpty()) return
+        val pfd = runCatching { service.openFileReadWrite(path) }.getOrElse {
+            throw IOException("无法在特权后端打开原地读写 FD: $path", it)
+        }
+        pfd.use { parcelFd ->
+            val fd = parcelFd.fileDescriptor
+            val fileLen = runCatching { Os.fstat(fd).st_size }.getOrElse { err ->
+                throw IOException("无法获取特权文件长度: $path", err)
+            }
+            for ((offset, data) in runs) {
+                if (offset < 0L || offset + data.size.toLong() > fileLen) {
+                    throw IOException("原地补丁偏移越界: offset=$offset, len=${data.size}, fileSize=$fileLen")
+                }
+            }
+            for ((offset, data) in runs) {
+                var written = 0
+                while (written < data.size) {
+                    val n = try {
+                        Os.pwrite(fd, data, written, data.size - written, offset + written.toLong())
+                    } catch (err: Exception) {
+                        throw IOException("特权原地写入失败 (offset=${offset + written}): ${err.message}", err)
+                    }
+                    if (n <= 0) {
+                        throw IOException("特权原地写入提前终止 (offset=${offset + written})")
+                    }
+                    written += n
+                }
+            }
+            runCatching { fd.sync() }
+        }
     }
 }
 

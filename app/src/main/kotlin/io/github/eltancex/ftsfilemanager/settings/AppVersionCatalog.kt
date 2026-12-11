@@ -60,6 +60,19 @@ object AppVersionCatalog {
 
     val releaseHistory: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            version = "v1.3.0",
+            title = "内置 Hex 编辑器、音乐播放器、APK 提取与 Root 管道加固",
+            summary = "新增内置大文件原地 Hex 编辑器、音乐播放器与底部迷你条、用户/系统安装包提取，全面加固 Android 11/12 Root 稳定性并持久化交互模式。",
+            highlights = listOf(
+                "修复 Android 11/12 Root 授权 Binder 缓冲区溢出：精简 inspect() 握手、挂载表管道化传输与 FLAG_MOUNT_MASTER 自动兼容回退",
+                "新增离线脱敏错误诊断报告弹窗与一键导出（应用日志 + 设备/SELinux/特权链路状态），便于定位特定机型问题",
+                "触控模式与键鼠模式切换正式持久化，应用重启后自动恢复上次偏好的交互模式",
+                "新增用户与系统安装包提取器：支持单 APK 及 Split .apks 零重压缩批量提取，并兼容国产 ROM GET_INSTALLED_APPS 权限引导",
+                "新增内置原地覆写 Hex 编辑器：64 位连续虚拟滚动 + Canvas.drawGlyphs 120Hz 批量渲染，支持大文件稀疏补丁、Root 原地保权保存、跨块查找与 LE/BE Data Inspector",
+                "新增内置基础音乐播放器（播放弹窗 + 底部可收起迷你条，切目录续播、音频焦点与拔耳机暂停），并为音视频文件提供高辨识度专属图标",
+            ),
+        ),
+        AppReleaseNote(
             version = "v1.2.0",
             title = "远程存储、内置打开选择器与键鼠体验升级",
             summary = "完善桌面级键鼠操作、特权安装、内置应用选择器、SMB/SFTP/FTP 远程文件系统与版本详情页。",

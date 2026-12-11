@@ -8,6 +8,15 @@
 - [首版实现步骤与验收标准](v1-implementation-steps.md)：从 Phase 0 基线到 Phase 6 开发者增强的分阶段交付计划、本机工具链及调试平板基线。
 - [开源项目与本地参考基线](open-source-references.md)：Android VFS/Root/Shizuku、Win11 Fluent 2 交互标杆、Compose Fluent 组件库以及 `disksize-android` / `rtpath` 可复用资产对照。
 
+## v1.3 演进规划
+
+- [v1.3 详细实现方案与分步路线图](v1.3-plan.md)：Android 11/12 Root `inspect()` 管道化与兼容加固、详细错误诊断报告导出、触控/键鼠模式持久化、用户与系统安装包提取（APK / Split `.apks`）、内置原地覆写 Hex 编辑器与内置基础音乐播放器。
+- [v1.3 Step 1：Android 11/12 Root `inspect()` 管道化加固、错误诊断报告导出与交互模式持久化](v1.3-step1-root-diagnostics-input.md)：轻量握手 + `readMountInfoToPipe`、`FLAG_MOUNT_MASTER` 自动兼容回退、脱敏诊断报告导出弹窗及交互模式重启持久化实机验收。
+- [v1.3 Step 2：用户与系统安装包提取器（APK / Split `.apks` 批量提取）](v1.3-step2-app-extractor.md)：`QUERY_ALL_PACKAGES` + 国产 ROM `GET_INSTALLED_APPS` 运行时权限引导、单包与 Split `.apks` 零重压缩打包、侧栏固定入口及 HyperOS 真机实测。
+- [v1.3 Step 3：内置 Hex 编辑器（原地覆写、大文件稀疏补丁、Root 保权保存与 Data Inspector）](v1.3-step3-hex-editor.md)：AIDL `openFileReadWrite` + `Os.pwrite` 原地保权保存、64 KiB 滑动块连续虚拟滚动、`Canvas.drawGlyphs` 批量渲染、跨块流式查找、LE/BE Data Inspector 及 52 MiB / Root / 120Hz 真机实测。
+- [v1.3 Step 4：内置基础音乐播放器（弹窗 + 底部可收起迷你条）与音视频专属图标](v1.3-step4-music-player.md)：零重依赖原生 `MediaPlayer` 多后端播放、同目录队列/倍速/循环/焦点与拔耳机处理、底部可收起迷你条、全新音视频特征图标及 `/storage/emulated/0/MainFiles/Music/` 实机验证。
+- [v1.3 Step 5：v1.3.0 全量验收与 R8 Release 发布报告](v1.3-release-acceptance.md)：`93` 项 JVM 单测 + `44` 项真机全量回归、`lintDebug`/`lintVitalRelease` 零错误、R8 实机冷启动 `215 ms` / `6.31 MB` APK 与 SHA-256 校验清单。
+
 ## v1.2 演进规划
 
 - [v1.2 详细实现方案与分步路线图](v1.2-plan.md)：蓝牙键盘 `Ctrl+*` 与鼠标框选根治、键盘方向键/回车导航、Issue #2 修复、Shizuku/Root APK 特权安装、内置「外部打开」选择器与默认打开方式、SMB/SFTP/FTP/FTPS 远程文件系统与版本详情页。

@@ -27,20 +27,65 @@ open class PrivilegedFsBinder(
         }
     }
 
+    private fun readMountInfoRawSafe(): String {
+        val nativeRaw = NativePosixFs.readMountInfoRaw()
+        if (nativeRaw.isNotEmpty()) return nativeRaw
+        return runCatching {
+            File("/proc/self/mountinfo").readText(Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+
+    private fun countMountInfoRawBytesSafe(): Long = runCatching {
+        File("/proc/self/mountinfo").inputStream().use { input ->
+            val buf = ByteArray(8 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+            }
+            total
+        }
+    }.getOrDefault(-1L)
+
     override fun inspect(): Bundle {
         authorize()
         val mntNs = runCatching { Os.readlink("/proc/self/ns/mnt") }.getOrDefault("unknown")
         val selinux = runCatching {
             File("/proc/self/attr/current").readText().trim().trimEnd('\u0000')
         }.getOrDefault("unknown")
-        val rawMounts = NativePosixFs.readMountInfoRaw()
+        val nativeLoaded = NativePosixFs.isNativeLoaded
+        val nativeLoadError = NativePosixFs.nativeLoadError
+        val rawMountBytes = countMountInfoRawBytesSafe()
         return Bundle().apply {
             putInt("uid", Os.getuid())
             putInt("euid", Os.geteuid())
             putInt("pid", Process.myPid())
             putString("namespace", mntNs)
             putString("selinux", selinux)
-            putString("mountinfo", rawMounts)
+            putBoolean("nativeLoaded", nativeLoaded)
+            if (!nativeLoadError.isNullOrBlank()) {
+                putString("nativeLoadError", nativeLoadError.take(512))
+            }
+            putLong("mountInfoRawBytes", rawMountBytes)
+            putBoolean("is64Bit", Process.is64Bit())
+        }
+    }
+
+    override fun readMountInfoToPipe(writePipe: ParcelFileDescriptor) {
+        authorize()
+        pipeExecutor.execute {
+            runCatching {
+                ParcelFileDescriptor.AutoCloseOutputStream(writePipe).use { out ->
+                    val filtered = MountInfoParser.filterRawMountInfoLines(readMountInfoRawSafe())
+                    if (filtered.isNotEmpty()) {
+                        out.write(filtered.toByteArray(Charsets.UTF_8))
+                    }
+                    out.flush()
+                }
+            }.onFailure {
+                runCatching { writePipe.close() }
+            }
         }
     }
 
@@ -113,6 +158,16 @@ open class PrivilegedFsBinder(
             ParcelFileDescriptor.open(file, flags)
         }.getOrElse { err ->
             throw IllegalStateException("无法打开写入文件 $path: ${err.message}")
+        }
+    }
+
+    override fun openFileReadWrite(path: String): ParcelFileDescriptor {
+        authorize()
+        val file = File(path)
+        return runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)
+        }.getOrElse { err ->
+            throw IllegalStateException("无法打开原地读写文件 $path: ${err.message}")
         }
     }
 

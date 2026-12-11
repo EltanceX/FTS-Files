@@ -75,7 +75,9 @@ import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.open.ExternalOpenResult
 import io.github.eltancex.ftsfilemanager.open.ExternalOpener
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
+import io.github.eltancex.ftsfilemanager.player.BuiltInAudioController
 import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
+import io.github.eltancex.ftsfilemanager.privileged.ConnectionPhase
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
@@ -87,14 +89,19 @@ import io.github.eltancex.ftsfilemanager.settings.BuiltInOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentApkInstallDialog
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentAppExtractorDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentArchiveBrowserDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentBatchRenameDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentChecksumDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentCreateArchiveDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentFileViewerDialog
+import io.github.eltancex.ftsfilemanager.ui.devtools.FluentHexEditorDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentSearchDialog
+import io.github.eltancex.ftsfilemanager.ui.diagnostics.FluentErrorReportDialog
 import io.github.eltancex.ftsfilemanager.ui.editor.FluentTextEditorDialog
 import io.github.eltancex.ftsfilemanager.ui.open.FluentOpenWithDialog
+import io.github.eltancex.ftsfilemanager.ui.player.FluentMiniAudioBar
+import io.github.eltancex.ftsfilemanager.ui.player.FluentMusicPlayerDialog
 import io.github.eltancex.ftsfilemanager.ui.remote.FluentRemoteProfileDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.openExternalBrowserUrl
@@ -196,6 +203,33 @@ fun ExplorerScreen(
     }
     fun resolveOps(backend: AccessBackend): PosixOpsAdapter =
         opsProvider?.resolveSingleAdapter(backend) ?: DefaultPosixOpsAdapter()
+
+    val audioController = remember(context, privilegedManager, remoteManager) {
+        BuiltInAudioController(
+            context = context,
+            privilegedManager = privilegedManager,
+            resolveOps = ::resolveOps,
+        )
+    }
+    DisposableEffect(audioController) {
+        onDispose { audioController.dispose() }
+    }
+    val audioState by audioController.state.collectAsState()
+
+    fun openAudioInBuiltInPlayer(entry: FsEntry, pane: PaneId = uiState.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && uiState.isSplitView) {
+            uiState.secondaryTab
+        } else {
+            uiState.activePrimaryTab
+        }
+        audioController.playTrack(
+            entry = entry,
+            siblingEntries = tab.entries,
+            backend = tab.backend,
+            directoryPath = tab.path,
+            expandDialog = true,
+        )
+    }
 
     val dirWatcher = remember(controller) {
         ActiveDirectoryWatcher {
@@ -413,6 +447,10 @@ fun ExplorerScreen(
         }
     }
 
+    LaunchedEffect(settings.inputInteractionMode) {
+        controller.setInputMode(settings.inputInteractionMode)
+    }
+
     LaunchedEffect(privilegedState.root.phase, privilegedState.shizuku.phase) {
         if (privilegedState.root.isConnected || privilegedState.shizuku.isConnected) {
             controller.refreshAllSilent()
@@ -434,9 +472,11 @@ fun ExplorerScreen(
         }
     }
 
-    LaunchedEffect(uiState.infoMessage) {
+    LaunchedEffect(uiState.infoMessage, privilegedState.root.phase, privilegedState.shizuku.phase) {
         if (uiState.infoMessage != null) {
-            delay(4_000L)
+            val hasPrivError = privilegedState.root.phase == ConnectionPhase.ERROR ||
+                privilegedState.shizuku.phase == ConnectionPhase.ERROR
+            delay(if (hasPrivError) 9_000L else 4_000L)
             controller.dismissInfo()
         }
     }
@@ -542,6 +582,15 @@ fun ExplorerScreen(
             onExternalOpen = latestOnOpenExternal,
             settings = latestSettings,
             onExternalComponentOpen = ::launchExternalComponent,
+            onOpenAudioPlayer = { target, siblings, backend, dirPath ->
+                audioController.playTrack(
+                    entry = target,
+                    siblingEntries = siblings,
+                    backend = backend,
+                    directoryPath = dirPath,
+                    expandDialog = true,
+                )
+            },
             useBuiltInOpenWithChooser = true,
         )
     }
@@ -737,6 +786,8 @@ fun ExplorerScreen(
                 onOpenCreateArchive = { controller.openCreateArchiveDialog() },
                 onOpenChecksum = { controller.openChecksumDialog() },
                 onOpenFileViewer = { controller.openFileViewerDialog() },
+                onOpenHexEditor = { controller.openHexEditorDialog() },
+                onOpenAppExtractor = controller::openAppExtractorDialog,
                 onSelectSortField = { field -> controller.setSortField(field) },
                 onToggleSortDirection = controller::toggleSortDirection,
                 onSelectViewMode = controller::setViewMode,
@@ -756,6 +807,7 @@ fun ExplorerScreen(
                     privilegedManager?.disconnectShizuku()
                     controller.refreshAllSilent()
                 },
+                onOpenErrorReport = controller::openErrorReportDialog,
             )
 
             FluentHorizontalDivider()
@@ -797,6 +849,7 @@ fun ExplorerScreen(
                                 handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
                             },
                             onDropPinFolder = ::handleDropPinToQuickAccess,
+                            onOpenAppExtractor = controller::openAppExtractorDialog,
                             modifier = Modifier.width(if (isExpanded) 216.dp else 188.dp),
                         )
                         FluentVerticalDivider()
@@ -991,10 +1044,12 @@ fun ExplorerScreen(
                                         menuReq.entry.isDirectory -> "打开文件夹"
                                         defaultAction == FileOpenAction.TEXT_EDITOR -> "打开（内置文本编辑）"
                                         defaultAction == FileOpenAction.IMAGE_VIEWER -> "打开（内置图片查看）"
+                                        defaultAction == FileOpenAction.AUDIO_PLAYER -> "打开（内置音乐播放）"
                                         defaultAction == FileOpenAction.ARCHIVE_BROWSER -> "打开（浏览归档）"
                                         defaultAction == FileOpenAction.PRIVILEGED_APK_INSTALL ->
                                             if (menuTab.backend == AccessBackend.ROOT) "使用 Root 安装 APK" else "使用 Shizuku 安装 APK"
                                         defaultAction == FileOpenAction.READ_ONLY_VIEWER -> "打开（内置只读查看）"
+                                        defaultAction == FileOpenAction.HEX_EDITOR -> "打开（内置 Hex 编辑器）"
                                         defaultAction == FileOpenAction.EXTERNAL_COMPONENT ->
                                             "打开（${defaultDecision.externalTarget?.displayLabel ?: "外部应用"}）"
                                         else -> "选择打开方式…"
@@ -1076,6 +1131,16 @@ fun ExplorerScreen(
                                                 ),
                                             )
                                         }
+                                        if (BuiltInFileRouter.isAudioFileName(menuReq.entry.name) && defaultAction != FileOpenAction.AUDIO_PLAYER) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_audio_player",
+                                                    label = "内置音乐播放",
+                                                    icon = FluentIcon.MusicNote,
+                                                    onClick = { openAudioInBuiltInPlayer(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
                                         add(
                                             FluentMenuEntry(
                                                 id = "ctx_viewer",
@@ -1084,6 +1149,16 @@ fun ExplorerScreen(
                                                 onClick = { controller.openFileViewerDialog(menuReq.entry, menuReq.pane) },
                                             ),
                                         )
+                                        if (defaultAction != FileOpenAction.HEX_EDITOR) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_hex_editor",
+                                                    label = "内置 Hex 编辑器",
+                                                    icon = FluentIcon.Edit,
+                                                    onClick = { controller.openHexEditorDialog(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
                                         if (ArchiveFormat.isSupportedArchive(menuReq.entry.name)) {
                                             add(
                                                 FluentMenuEntry(
@@ -1246,9 +1321,20 @@ fun ExplorerScreen(
                         ) {
                             val message = uiState.infoMessage
                             if (message != null) {
+                                val privError = when {
+                                    privilegedState.root.phase == ConnectionPhase.ERROR -> privilegedState.root.lastError
+                                    privilegedState.shizuku.phase == ConnectionPhase.ERROR -> privilegedState.shizuku.lastError
+                                    else -> null
+                                }
                                 FluentInfoBar(
                                     message = message,
                                     onDismiss = controller::dismissInfo,
+                                    actionLabel = if (privError != null) "导出报告" else null,
+                                    onAction = if (privError != null) {
+                                        { controller.openErrorReportDialog(privError) }
+                                    } else {
+                                        null
+                                    },
                                     modifier = Modifier.testTag("info_bar"),
                                 )
                             }
@@ -1279,8 +1365,10 @@ fun ExplorerScreen(
                             onOpenWith = { entry -> controller.openOpenWithDialog(entry) },
                             onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
                             onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
+                            onOpenHexEditor = { entry -> controller.openHexEditorDialog(entry) },
                             onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
                             onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
+                            onOpenAudioPlayer = { entry -> openAudioInBuiltInPlayer(entry, uiState.activePane) },
                             onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
                             onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
                             privilegedState = privilegedState,
@@ -1346,12 +1434,28 @@ fun ExplorerScreen(
                                 handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
                             },
                             onDropPinFolder = ::handleDropPinToQuickAccess,
+                            onOpenAppExtractor = {
+                                compactDrawerOpen = false
+                                controller.openAppExtractorDialog()
+                            },
                             modifier = Modifier
                                 .width(248.dp)
                                 .clickable(enabled = false, onClick = {}),
                         )
                     }
                 }
+            }
+
+            if (audioState.isActive && !audioState.isDialogExpanded) {
+                FluentHorizontalDivider()
+                FluentMiniAudioBar(
+                    state = audioState,
+                    onTogglePlayPause = audioController::togglePlayPause,
+                    onPrevious = audioController::previousTrack,
+                    onNext = audioController::nextTrack,
+                    onExpand = audioController::expand,
+                    onStopAndClose = audioController::stopAndRelease,
+                )
             }
 
             FluentHorizontalDivider()
@@ -1362,7 +1466,10 @@ fun ExplorerScreen(
                 viewMode = uiState.viewMode,
                 inputMode = uiState.inputMode,
                 effectiveDesktop = uiState.effectiveDesktopInteraction,
-                onCycleInputMode = controller::cycleInputMode,
+                onCycleInputMode = {
+                    val next = controller.cycleInputMode()
+                    onUpdateSettings { it.copy(inputInteractionMode = next) }
+                },
                 onSelectViewMode = controller::setViewMode,
             )
         }
@@ -1525,6 +1632,30 @@ fun ExplorerScreen(
                     backend = dialog.backend,
                     resolveOps = ::resolveOps,
                     onCopyText = ::copyTextToSystemClipboard,
+                    onSwitchToHexEditor = { currentOffset ->
+                        controller.openHexEditorDialog(
+                            entry = dialog.targetEntry,
+                            initialOffsetBytes = currentOffset,
+                        )
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.HexEditor -> {
+                FluentHexEditorDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    isReadOnlyMount = dialog.isReadOnlyMount,
+                    isDesktopInteraction = uiState.effectiveDesktopInteraction,
+                    initialOffsetBytes = dialog.initialOffsetBytes,
+                    resolveOps = ::resolveOps,
+                    onCopyText = ::copyTextToSystemClipboard,
+                    onSaved = { savedPath, patchedBytes, fileSizeBytes ->
+                        controller.refreshAllSilent()
+                        controller.showInfo(
+                            "Hex 原地保存完成: ${PathFormat.fileName(savedPath)} (修补 $patchedBytes 字节 · 共 ${PathFormat.formatBytes(fileSizeBytes)})",
+                        )
+                    },
                     onDismiss = controller::dismissDialog,
                 )
             }
@@ -1610,8 +1741,12 @@ fun ExplorerScreen(
                                     controller.openTextEditorDialog(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.IMAGE_VIEWER ->
                                     controller.openImageViewerDialog(dialog.targetEntry, dialog.pane)
+                                BuiltInOpenTarget.AUDIO_PLAYER ->
+                                    openAudioInBuiltInPlayer(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.READ_ONLY_VIEWER ->
                                     controller.openFileViewerDialog(dialog.targetEntry, dialog.pane)
+                                BuiltInOpenTarget.HEX_EDITOR ->
+                                    controller.openHexEditorDialog(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.ARCHIVE_BROWSER ->
                                     controller.openArchiveBrowserDialog(dialog.targetEntry)
                             }
@@ -1690,6 +1825,7 @@ fun ExplorerScreen(
                         "Ctrl+," to "打开设置",
                         "编辑器: Ctrl+S / Z / Y / F" to "保存 / 撤销 / 重做 / 查找替换",
                         "图片查看: ←/→ / +/- / 0 / R" to "切换上下张 / 缩放 / 适应 / 旋转 90°",
+                        "音乐播放: Space / ←/→ / Esc" to "播放暂停 / 快退快进 5 秒 / 收起至迷你条",
                         "长按 / 鼠标拖拽条目" to "系统级拖放（文件夹 / 侧栏 / 面包屑 / 标签 / 跨应用）",
                         "鼠标拖拽空白处" to "矩形框选多个文件",
                     )
@@ -1737,10 +1873,67 @@ fun ExplorerScreen(
                         clipboard?.setPrimaryClip(ClipData.newPlainText("FTS Files Diagnostics", text))
                         controller.showInfo("已复制版本与环境诊断信息")
                     },
+                    onOpenErrorReport = {
+                        val err = privilegedState.root.lastError ?: privilegedState.shizuku.lastError
+                        controller.openErrorReportDialog(err)
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.ErrorReport -> {
+                FluentErrorReportDialog(
+                    capabilities = capabilities,
+                    privilegedManager = privilegedManager,
+                    focusError = dialog.focusError,
+                    onCopyReport = { text ->
+                        copyTextToSystemClipboard("FTS Files 诊断报告", text)
+                    },
+                    onSavedReport = { savedPath ->
+                        controller.showInfo("诊断报告已保存至: $savedPath")
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            ExplorerDialogState.AppExtractor -> {
+                val currentOrdinaryDir = focusedTab.path.takeIf { focusedTab.backend == AccessBackend.ORDINARY }
+                FluentAppExtractorDialog(
+                    currentOrdinaryDir = currentOrdinaryDir,
+                    privilegedOpsProvider = {
+                        when {
+                            privilegedState.root.isConnected -> runCatching { resolveOps(AccessBackend.ROOT) }.getOrNull()
+                            privilegedState.shizuku.isConnected -> runCatching { resolveOps(AccessBackend.SHIZUKU) }.getOrNull()
+                            else -> null
+                        }
+                    },
+                    onNavigateToOutputDir = { outDir ->
+                        controller.navigateTo(outDir, explicitBackend = AccessBackend.ORDINARY)
+                        controller.refreshAllSilent()
+                    },
+                    onCompletedToast = { msg ->
+                        controller.refreshAllSilent()
+                        controller.showInfo(msg)
+                    },
                     onDismiss = controller::dismissDialog,
                 )
             }
             null -> Unit
+        }
+
+        if (audioState.isActive && audioState.isDialogExpanded) {
+            FluentMusicPlayerDialog(
+                state = audioState,
+                onTogglePlayPause = audioController::togglePlayPause,
+                onPrevious = audioController::previousTrack,
+                onNext = audioController::nextTrack,
+                onSeekTo = audioController::seekTo,
+                onSeekRelative = audioController::seekRelative,
+                onCycleRepeat = audioController::cycleRepeatMode,
+                onCycleSpeed = audioController::cyclePlaybackSpeed,
+                onSelectQueueIndex = audioController::playQueueIndex,
+                onClearStatusNote = audioController::clearStatusNote,
+                onMinimize = audioController::minimize,
+                onStopAndClose = audioController::stopAndRelease,
+            )
         }
     }
 }

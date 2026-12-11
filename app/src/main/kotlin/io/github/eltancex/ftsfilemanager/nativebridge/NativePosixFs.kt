@@ -55,10 +55,15 @@ object NativePosixFs {
     private val dateFormatter: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US).withZone(ZoneId.systemDefault())
 
-    private val loaded: Boolean = runCatching {
+    private val loadOutcome: Pair<Boolean, String?> = try {
         System.loadLibrary("fts_native_core")
-        true
-    }.getOrDefault(false)
+        true to null
+    } catch (err: Throwable) {
+        false to "${err.javaClass.name}: ${err.message.orEmpty()}"
+    }
+
+    private val loaded: Boolean get() = loadOutcome.first
+    val nativeLoadError: String? get() = loadOutcome.second
 
     private external fun listDirectoryPackedNative(path: String, maxEntries: Int): ByteArray?
     private external fun statMountAndSpaceNative(path: String): LongArray?

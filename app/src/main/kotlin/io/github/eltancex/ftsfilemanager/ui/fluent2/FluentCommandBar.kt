@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.diagnostics.DiagnosticErrorSnapshot
 import io.github.eltancex.ftsfilemanager.privileged.ConnectionPhase
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
@@ -51,6 +52,8 @@ fun FluentCommandBar(
     onOpenCreateArchive: () -> Unit = {},
     onOpenChecksum: () -> Unit = {},
     onOpenFileViewer: () -> Unit = {},
+    onOpenHexEditor: () -> Unit = {},
+    onOpenAppExtractor: () -> Unit = {},
     onSelectSortField: (SortField) -> Unit,
     onToggleSortDirection: () -> Unit,
     onSelectViewMode: (ViewLayoutMode) -> Unit,
@@ -64,6 +67,7 @@ fun FluentCommandBar(
     onDisconnectRoot: () -> Unit,
     onConnectShizuku: () -> Unit,
     onDisconnectShizuku: () -> Unit,
+    onOpenErrorReport: ((DiagnosticErrorSnapshot?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -322,6 +326,26 @@ fun FluentCommandBar(
                             label = privilegedState.shizuku.message ?: "Shizuku 状态: ${privilegedState.shizuku.phase.label}",
                             enabled = false,
                         ),
+                        FluentMenuEntry.divider("priv_diag_div"),
+                        FluentMenuEntry(
+                            id = "priv_error_report",
+                            label = if (
+                                privilegedState.root.phase == ConnectionPhase.ERROR ||
+                                privilegedState.shizuku.phase == ConnectionPhase.ERROR
+                            ) {
+                                "查看 / 导出错误诊断报告"
+                            } else {
+                                "导出特权诊断报告"
+                            },
+                            icon = FluentIcon.Info,
+                            danger = privilegedState.root.phase == ConnectionPhase.ERROR ||
+                                privilegedState.shizuku.phase == ConnectionPhase.ERROR,
+                            enabled = onOpenErrorReport != null,
+                            onClick = {
+                                val err = privilegedState.root.lastError ?: privilegedState.shizuku.lastError
+                                onOpenErrorReport?.invoke(err)
+                            },
+                        ),
                     ),
                 )
             }
@@ -369,11 +393,24 @@ fun FluentCommandBar(
                             onClick = onOpenFileViewer,
                         ),
                         FluentMenuEntry(
+                            id = "dev_hex_editor",
+                            label = "内置 Hex 编辑器 (原地覆写)",
+                            icon = FluentIcon.Edit,
+                            enabled = singleFileSelection,
+                            onClick = onOpenHexEditor,
+                        ),
+                        FluentMenuEntry(
                             id = "dev_checksum",
                             label = "计算校验和 (MD5/SHA-256)",
                             icon = FluentIcon.Shield,
                             enabled = singleFileSelection,
                             onClick = onOpenChecksum,
+                        ),
+                        FluentMenuEntry(
+                            id = "dev_app_extractor",
+                            label = "应用安装包提取 (APK)",
+                            icon = FluentIcon.FileAdd,
+                            onClick = onOpenAppExtractor,
                         ),
                         FluentMenuEntry.divider("dev_tools_div"),
                         FluentMenuEntry(

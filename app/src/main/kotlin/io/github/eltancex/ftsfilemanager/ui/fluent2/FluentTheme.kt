@@ -57,6 +57,8 @@ data class FluentColors(
     val codeBlue: Color,
     val archivePurple: Color,
     val imageGreen: Color,
+    val audioRose: Color,
+    val videoOrange: Color,
     val apkTeal: Color,
 )
 
@@ -126,6 +128,8 @@ object FluentTokens {
         codeBlue = Color(0xFF2563EB),
         archivePurple = Color(0xFF7C3AED),
         imageGreen = Color(0xFF16A34A),
+        audioRose = Color(0xFFE11D48),
+        videoOrange = Color(0xFFEA580C),
         apkTeal = Color(0xFF0D9488),
     )
 
@@ -173,6 +177,8 @@ object FluentTokens {
         codeBlue = Color(0xFF60A5FA),
         archivePurple = Color(0xFFA78BFA),
         imageGreen = Color(0xFF4ADE80),
+        audioRose = Color(0xFFFB7185),
+        videoOrange = Color(0xFFFB923C),
         apkTeal = Color(0xFF2DD4BF),
     )
 

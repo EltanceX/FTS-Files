@@ -69,6 +69,7 @@ fun FluentTreeView(
     onDeleteRemoteProfile: ((profileId: String) -> Unit)? = null,
     onDropOnLocation: ((NavTreeLocation, DragEvent) -> Boolean)? = null,
     onDropPinFolder: ((DragEvent) -> Boolean)? = null,
+    onOpenAppExtractor: (() -> Unit)? = null,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -82,11 +83,16 @@ fun FluentTreeView(
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .background(colors.layerChrome)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .background(colors.layerChrome),
     ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
         sections.forEachIndexed { idx, section ->
             if (idx > 0) {
                 FluentHorizontalDivider(modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp))
@@ -482,5 +488,38 @@ fun FluentTreeView(
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
+        }
+        if (onOpenAppExtractor != null) {
+            FluentHorizontalDivider()
+            val toolInteraction = remember { MutableInteractionSource() }
+            val toolHovered by toolInteraction.collectIsHoveredAsState()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tree_open_app_extractor")
+                        .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                        .background(if (toolHovered) colors.subtleHover else Color.Transparent)
+                        .hoverable(toolInteraction)
+                        .clickable(onClick = onOpenAppExtractor)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentFileBadgeIcon(category = FileIconCategory.APK, size = 16.dp)
+                    BasicText(
+                        text = "提取应用安装包 (APK)",
+                        style = typography.captionStrong.copy(color = colors.textPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
     }
 }

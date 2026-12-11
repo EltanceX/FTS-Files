@@ -47,6 +47,7 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIconButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentSwitch
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
+import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 
 private const val ONE_MIB = 1024L * 1024L
 
@@ -98,6 +99,7 @@ fun FluentSettingsDialog(
     onResetDefaults: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onCopyDiagnostics: (String) -> Unit,
+    onOpenErrorReport: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -131,6 +133,7 @@ fun FluentSettingsDialog(
                 onBack = { subPage = SettingsSubPage.MAIN },
                 onOpenExternalUrl = onOpenExternalUrl,
                 onCopyDiagnostics = onCopyDiagnostics,
+                onOpenErrorReport = onOpenErrorReport,
             )
             return@FluentDialog
         }
@@ -247,6 +250,36 @@ fun FluentSettingsDialog(
                         onUpdateSettings { it.copy(immersiveStatusBar = enabled) }
                     },
                 )
+
+                FluentHorizontalDivider()
+
+                SettingsRowHeader(
+                    title = "交互模式（触控 / 键鼠）",
+                    subtitle = "状态栏切换与此处双向同步，应用重启后持续生效。",
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    ThemeOptionButton(
+                        label = InputInteractionMode.AUTO.label,
+                        selected = settings.inputInteractionMode == InputInteractionMode.AUTO,
+                        tag = "settings_input_mode_auto",
+                        onClick = { onUpdateSettings { it.copy(inputInteractionMode = InputInteractionMode.AUTO) } },
+                    )
+                    ThemeOptionButton(
+                        label = InputInteractionMode.DESKTOP.label,
+                        selected = settings.inputInteractionMode == InputInteractionMode.DESKTOP,
+                        tag = "settings_input_mode_desktop",
+                        onClick = { onUpdateSettings { it.copy(inputInteractionMode = InputInteractionMode.DESKTOP) } },
+                    )
+                    ThemeOptionButton(
+                        label = InputInteractionMode.TOUCH.label,
+                        selected = settings.inputInteractionMode == InputInteractionMode.TOUCH,
+                        tag = "settings_input_mode_touch",
+                        onClick = { onUpdateSettings { it.copy(inputInteractionMode = InputInteractionMode.TOUCH) } },
+                    )
+                }
             }
 
             // 3. 内置默认打开方式（Step 4 默认打开开关与上限配置）
@@ -326,6 +359,18 @@ fun FluentSettingsDialog(
                         }
                     }
                 }
+
+                FluentHorizontalDivider()
+
+                SettingsSwitchRow(
+                    title = "音频文件默认启动内置音乐播放器",
+                    subtitle = "打开 MP3 / FLAC / M4A / AAC / OGG / WAV / OPUS 等音频时直接使用内置播放器，支持收起至底部迷你条边浏览边播。",
+                    checked = settings.openAudioWithBuiltInPlayer,
+                    switchTag = "settings_switch_audio_player",
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(openAudioWithBuiltInPlayer = enabled) }
+                    },
+                )
             }
 
             // 4. 按文件类型记忆的默认打开方式
@@ -497,6 +542,7 @@ private fun VersionDetailsSubPage(
     onBack: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onCopyDiagnostics: (String) -> Unit,
+    onOpenErrorReport: () -> Unit,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -575,10 +621,18 @@ private fun VersionDetailsSubPage(
                 label = "开源协议",
                 value = AppVersionCatalog.LICENSE_NAME,
             )
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                FluentButton(
+                    label = "查看 / 导出完整诊断报告",
+                    leadingIcon = FluentIcon.Info,
+                    variant = FluentButtonVariant.STANDARD,
+                    onClick = onOpenErrorReport,
+                    modifier = Modifier.testTag("version_details_open_error_report"),
+                )
                 FluentButton(
                     label = "复制环境信息",
                     leadingIcon = FluentIcon.Copy,

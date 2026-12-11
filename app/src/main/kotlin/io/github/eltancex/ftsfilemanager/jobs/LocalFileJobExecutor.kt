@@ -10,6 +10,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -51,6 +52,55 @@ interface PosixOpsAdapter {
     fun sameDevice(pathA: String, pathB: String): Boolean
     fun openInputStream(path: String): InputStream
     fun openOutputStream(path: String): OutputStream
+
+    /**
+     * Applies contiguous in-place byte patches without changing file length.
+     * Local and Root/Shizuku adapters perform true seek/pwrite in-place overwrites
+     * preserving inode, POSIX mode, UID:GID, and SELinux context.
+     * Fallback stages via a bounded temporary file so remote/virtual backends remain OOM-safe.
+     */
+    fun writeInPlacePatches(path: String, runs: List<Pair<Long, ByteArray>>) {
+        if (runs.isEmpty()) return
+        val tmp = File.createTempFile("fts-hex-patch-", ".tmp")
+        try {
+            openInputStream(path).use { input ->
+                FileOutputStream(tmp).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            }
+            val fileLen = tmp.length()
+            RandomAccessFile(tmp, "rw").use { raf ->
+                for ((offset, data) in runs) {
+                    if (offset < 0L || offset + data.size.toLong() > fileLen) {
+                        throw IOException("原地补丁偏移越界: offset=$offset, len=${data.size}, fileSize=$fileLen")
+                    }
+                    raf.seek(offset)
+                    raf.write(data)
+                }
+                raf.fd.sync()
+            }
+            FileInputStream(tmp).use { input ->
+                openOutputStream(path).use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                    runCatching { (out as? FileOutputStream)?.fd?.sync() }
+                }
+            }
+        } finally {
+            runCatching { tmp.delete() }
+        }
+    }
 }
 
 class DefaultPosixOpsAdapter : PosixOpsAdapter {
@@ -188,6 +238,27 @@ class DefaultPosixOpsAdapter : PosixOpsAdapter {
 
     override fun openOutputStream(path: String): OutputStream =
         FileOutputStream(File(toHostFilePath(path)))
+
+    override fun writeInPlacePatches(path: String, runs: List<Pair<Long, ByteArray>>) {
+        if (runs.isEmpty()) return
+        val file = File(toHostFilePath(path))
+        if (!file.exists() || !file.isFile) {
+            throw IOException("目标文件不存在或不是常规文件: $path")
+        }
+        RandomAccessFile(file, "rw").use { raf ->
+            val fileLen = raf.length()
+            for ((offset, data) in runs) {
+                if (offset < 0L || offset + data.size.toLong() > fileLen) {
+                    throw IOException("原地补丁偏移越界: offset=$offset, len=${data.size}, fileSize=$fileLen")
+                }
+            }
+            for ((offset, data) in runs) {
+                raf.seek(offset)
+                raf.write(data)
+            }
+            raf.fd.sync()
+        }
+    }
 }
 
 class LocalFileJobExecutor(

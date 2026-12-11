@@ -12,7 +12,9 @@ import java.util.Locale
 enum class FileOpenAction {
     TEXT_EDITOR,
     READ_ONLY_VIEWER,
+    HEX_EDITOR,
     IMAGE_VIEWER,
+    AUDIO_PLAYER,
     ARCHIVE_BROWSER,
     PRIVILEGED_APK_INSTALL,
     EXTERNAL_COMPONENT,
@@ -59,6 +61,10 @@ object BuiltInFileRouter {
         "jpg", "jpeg", "jfif", "png", "webp", "gif", "bmp", "heic", "heif", "avif", "ico",
     )
 
+    private val audioExtensions: Set<String> = setOf(
+        "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr", "mid", "midi", "mka", "weba", "aiff", "aif",
+    )
+
     fun isTextEditableFileName(fileName: String): Boolean {
         val trimmed = fileName.trim()
         if (trimmed.isEmpty()) return false
@@ -82,6 +88,13 @@ object BuiltInFileRouter {
         val dotIndex = lower.lastIndexOf('.')
         if (dotIndex <= 0 || dotIndex >= lower.lastIndex) return false
         return lower.substring(dotIndex + 1) in imageExtensions
+    }
+
+    fun isAudioFileName(fileName: String): Boolean {
+        val lower = fileName.trim().lowercase(Locale.ROOT)
+        val dotIndex = lower.lastIndexOf('.')
+        if (dotIndex <= 0 || dotIndex >= lower.lastIndex) return false
+        return lower.substring(dotIndex + 1) in audioExtensions
     }
 
     fun isApkFileName(fileName: String): Boolean =
@@ -144,9 +157,21 @@ object BuiltInFileRouter {
                                 matchedRuleKey = ruleKey,
                             )
                         }
+                        BuiltInOpenTarget.AUDIO_PLAYER -> {
+                            return FileOpenDecision(
+                                action = FileOpenAction.AUDIO_PLAYER,
+                                matchedRuleKey = ruleKey,
+                            )
+                        }
                         BuiltInOpenTarget.READ_ONLY_VIEWER -> {
                             return FileOpenDecision(
                                 action = FileOpenAction.READ_ONLY_VIEWER,
+                                matchedRuleKey = ruleKey,
+                            )
+                        }
+                        BuiltInOpenTarget.HEX_EDITOR -> {
+                            return FileOpenDecision(
+                                action = FileOpenAction.HEX_EDITOR,
                                 matchedRuleKey = ruleKey,
                             )
                         }
@@ -211,6 +236,19 @@ object BuiltInFileRouter {
             }
         }
 
+        if (isAudioFileName(entry.name)) {
+            return if (settings.openAudioWithBuiltInPlayer) {
+                FileOpenDecision(FileOpenAction.AUDIO_PLAYER)
+            } else if (!backend.isPrivileged) {
+                FileOpenDecision(FileOpenAction.EXTERNAL)
+            } else {
+                FileOpenDecision(
+                    action = FileOpenAction.AUDIO_PLAYER,
+                    notice = "特权目录文件无法直接外开，已使用内置音乐播放器打开",
+                )
+            }
+        }
+
         if (isTextEditableFileName(entry.name)) {
             if (settings.openTextWithBuiltInEditor) {
                 if (sizeBytes <= settings.maxInlineTextEditBytes) {
@@ -259,6 +297,12 @@ object BuiltInFileRouter {
             return FileOpenDecision(
                 action = FileOpenAction.IMAGE_VIEWER,
                 notice = "特权目录文件无法直接外开，已改用内置图片查看器",
+            )
+        }
+        if (isAudioFileName(entry.name)) {
+            return FileOpenDecision(
+                action = FileOpenAction.AUDIO_PLAYER,
+                notice = "特权目录文件无法直接外开，已改用内置音乐播放器",
             )
         }
         if (isTextEditableFileName(entry.name) && sizeBytes <= settings.maxInlineTextEditBytes) {

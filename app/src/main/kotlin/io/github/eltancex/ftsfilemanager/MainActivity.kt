@@ -40,6 +40,7 @@ import io.github.eltancex.ftsfilemanager.settings.ThemePreference
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerController
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerScreen
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTheme
+import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 import io.github.eltancex.ftsfilemanager.vfs.MockVfsRepository
 import io.github.eltancex.ftsfilemanager.vfs.OrdinaryPosixVfsRepository
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
             asyncScope = if (useMock) null else lifecycleScope,
             jobManager = jobs,
             initialSession = restoredSession,
+            initialInputMode = settingsRepo?.current?.inputInteractionMode ?: InputInteractionMode.AUTO,
         )
         if (!initialPath.isNullOrBlank()) {
             controller.navigateTo(initialPath)

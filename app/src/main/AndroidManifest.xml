@@ -17,6 +17,12 @@
     <!-- Strictly used only for user-configured SMB / SFTP connections (zero telemetry) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Used strictly for local user & system APK extraction tool -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <!-- Standard Chinese OEM (HyperOS / MIUI / ColorOS / OriginOS) runtime permission for installed app list -->
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
 
     <queries>
         <intent>

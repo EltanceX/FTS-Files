@@ -47,5 +47,7 @@ interface IPrivilegedFsService {
         boolean grantPermissions,
         in ParcelFileDescriptor writePipe
     ) = 23;
+    void readMountInfoToPipe(in ParcelFileDescriptor writePipe) = 24;
+    ParcelFileDescriptor openFileReadWrite(String path) = 25;
     void destroy() = 16777114;
 }

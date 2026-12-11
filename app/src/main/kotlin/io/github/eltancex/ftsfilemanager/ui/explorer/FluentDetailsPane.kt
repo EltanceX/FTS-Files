@@ -71,8 +71,10 @@ fun FluentDetailsPane(
     onOpenWith: ((FsEntry) -> Unit)? = null,
     onOpenProperties: (FsEntry) -> Unit = {},
     onOpenViewer: (FsEntry) -> Unit = {},
+    onOpenHexEditor: (FsEntry) -> Unit = {},
     onOpenTextEditor: (FsEntry) -> Unit = {},
     onOpenImageViewer: (FsEntry) -> Unit = {},
+    onOpenAudioPlayer: (FsEntry) -> Unit = {},
     onOpenArchive: (FsEntry) -> Unit = {},
     onOpenChecksum: (FsEntry) -> Unit = {},
     privilegedState: PrivilegedConnectionsState = PrivilegedConnectionsState(),
@@ -168,6 +170,7 @@ fun FluentDetailsPane(
                 )
                 val isTextFile = !entry.isDirectory && BuiltInFileRouter.isTextEditableFileName(entry.name)
                 val isImageFile = !entry.isDirectory && BuiltInFileRouter.isImageFileName(entry.name)
+                val isAudioFile = !entry.isDirectory && BuiltInFileRouter.isAudioFileName(entry.name)
                 val isApkFile = !entry.isDirectory && BuiltInFileRouter.isApkFileName(entry.name)
                 val quickInstallBackend: AccessBackend? = when {
                     !isApkFile || onInstallApkPrivileged == null -> null
@@ -199,6 +202,14 @@ fun FluentDetailsPane(
                             onClick = { onOpenImageViewer(entry) },
                             modifier = Modifier.testTag("details_open_image_viewer"),
                         )
+                    } else if (isAudioFile) {
+                        FluentButton(
+                            label = "内置播放",
+                            leadingIcon = FluentIcon.MusicNote,
+                            variant = FluentButtonVariant.ACCENT,
+                            onClick = { onOpenAudioPlayer(entry) },
+                            modifier = Modifier.testTag("details_open_audio_player"),
+                        )
                     } else if (isApkFile && tab.backend.isPrivileged && quickInstallBackend != null) {
                         FluentButton(
                             label = if (quickInstallBackend == AccessBackend.ROOT) "Root 安装" else "Shizuku 安装",
@@ -225,7 +236,7 @@ fun FluentDetailsPane(
                             modifier = Modifier.testTag("details_install_apk_priv"),
                         )
                     }
-                    if (!entry.isDirectory && (isTextFile || isImageFile || tab.backend.isPrivileged)) {
+                    if (!entry.isDirectory && (isTextFile || isImageFile || isAudioFile || tab.backend.isPrivileged)) {
                         if (onOpenWith != null) {
                             FluentButton(
                                 label = "打开方式…",
@@ -245,7 +256,7 @@ fun FluentDetailsPane(
                     }
                     FluentButton(
                         label = "属性/权限",
-                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && !(isApkFile && tab.backend != AccessBackend.ORDINARY) && tab.backend != AccessBackend.ORDINARY)) {
+                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && !isAudioFile && !(isApkFile && tab.backend != AccessBackend.ORDINARY) && tab.backend != AccessBackend.ORDINARY)) {
                             FluentButtonVariant.ACCENT
                         } else {
                             FluentButtonVariant.STANDARD
@@ -272,6 +283,12 @@ fun FluentDetailsPane(
                             variant = FluentButtonVariant.STANDARD,
                             onClick = { onOpenViewer(entry) },
                             modifier = Modifier.testTag("details_open_viewer"),
+                        )
+                        FluentButton(
+                            label = "Hex 编辑",
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = { onOpenHexEditor(entry) },
+                            modifier = Modifier.testTag("details_open_hex_editor"),
                         )
                         if (ArchiveFormat.isSupportedArchive(entry.name)) {
                             FluentButton(

@@ -1,6 +1,7 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
+import io.github.eltancex.ftsfilemanager.diagnostics.DiagnosticErrorSnapshot
 import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.FileJobSnapshot
@@ -125,6 +126,13 @@ sealed interface ExplorerDialogState {
         val backend: AccessBackend,
     ) : ExplorerDialogState
 
+    data class HexEditor(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+        val isReadOnlyMount: Boolean,
+        val initialOffsetBytes: Long = 0L,
+    ) : ExplorerDialogState
+
     data class TextEditor(
         val targetEntry: FsEntry,
         val backend: AccessBackend,
@@ -161,6 +169,11 @@ sealed interface ExplorerDialogState {
 
     data object ShortcutsHelp : ExplorerDialogState
     data object Settings : ExplorerDialogState
+    data class ErrorReport(
+        val focusError: DiagnosticErrorSnapshot? = null,
+    ) : ExplorerDialogState
+
+    data object AppExtractor : ExplorerDialogState
 }
 
 data class ExplorerUiState(
@@ -200,13 +213,14 @@ class ExplorerController(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     val jobManager: FileJobManager? = null,
     initialSession: ExplorerSessionSnapshot? = null,
+    initialInputMode: InputInteractionMode = InputInteractionMode.AUTO,
 ) {
     private var nextTabSeq = 1
     private val loadGeneration = HashMap<String, Long>()
     private val loadedTabIds = HashSet<String>()
     private val pendingSelectPath = HashMap<String, String>()
 
-    private val _uiState = MutableStateFlow(createInitialState(initialSession))
+    private val _uiState = MutableStateFlow(createInitialState(initialSession, initialInputMode))
     val uiState: StateFlow<ExplorerUiState> = _uiState.asStateFlow()
 
     val state: ExplorerUiState
@@ -245,7 +259,10 @@ class ExplorerController(
         _uiState.value = newState
     }
 
-    private fun createInitialState(initialSession: ExplorerSessionSnapshot?): ExplorerUiState {
+    private fun createInitialState(
+        initialSession: ExplorerSessionSnapshot?,
+        initialInputMode: InputInteractionMode,
+    ): ExplorerUiState {
         if (initialSession != null && initialSession.primaryTabs.isNotEmpty()) {
             val restoredPrimary = initialSession.primaryTabs.map { saved ->
                 val id = "tab-${nextTabSeq++}"
@@ -280,6 +297,7 @@ class ExplorerController(
                 secondaryTab = secondary,
                 isSplitView = initialSession.isSplitView,
                 viewMode = initialSession.viewMode,
+                inputMode = initialInputMode,
             )
         }
         val specs = repository.initialPrimaryTabs()
@@ -293,6 +311,7 @@ class ExplorerController(
             primaryTabs = tabs,
             activePrimaryTabId = tabs.first().id,
             secondaryTab = secondary,
+            inputMode = initialInputMode,
         )
     }
 
@@ -725,6 +744,7 @@ class ExplorerController(
         onExternalOpen: ((FsEntry) -> Unit)? = null,
         settings: AppSettings = AppSettings(),
         onExternalComponentOpen: ((FsEntry, DefaultOpenTarget.ExternalApp, String?, PaneId) -> Unit)? = null,
+        onOpenAudioPlayer: ((FsEntry, List<FsEntry>, AccessBackend, String) -> Unit)? = null,
         useBuiltInOpenWithChooser: Boolean = false,
     ) {
         if (entry.isDirectory) {
@@ -755,7 +775,15 @@ class ExplorerController(
                 FileOpenAction.ARCHIVE_BROWSER -> openArchiveBrowserDialog(entry)
                 FileOpenAction.TEXT_EDITOR -> openTextEditorDialog(entry, pane)
                 FileOpenAction.IMAGE_VIEWER -> openImageViewerDialog(entry, pane)
+                FileOpenAction.AUDIO_PLAYER -> {
+                    if (onOpenAudioPlayer != null) {
+                        onOpenAudioPlayer(entry, tab.entries, tab.backend, tab.path)
+                    } else {
+                        openFileViewerDialog(entry, pane)
+                    }
+                }
                 FileOpenAction.READ_ONLY_VIEWER -> openFileViewerDialog(entry, pane)
+                FileOpenAction.HEX_EDITOR -> openHexEditorDialog(entry, pane)
                 FileOpenAction.PRIVILEGED_APK_INSTALL -> openApkInstallDialog(entry, tab.backend, pane)
                 FileOpenAction.EXTERNAL_COMPONENT -> {
                     val target = decision.externalTarget
@@ -915,11 +943,26 @@ class ExplorerController(
         setState(state.copy(viewMode = mode))
     }
 
-    fun cycleInputMode() {
+    fun cycleInputMode(): InputInteractionMode {
         val modes = InputInteractionMode.entries
         val next = modes[(modes.indexOf(state.inputMode) + 1) % modes.size]
         setState(state.copy(inputMode = next))
-        showInfo("交互模式已切换为: ${next.label}")
+        showInfo("交互模式已切换为: ${next.label}（已保存）")
+        return next
+    }
+
+    fun setInputMode(mode: InputInteractionMode) {
+        if (state.inputMode != mode) {
+            setState(state.copy(inputMode = mode))
+        }
+    }
+
+    fun openErrorReportDialog(focusError: DiagnosticErrorSnapshot? = null) {
+        setState(state.copy(activeDialog = ExplorerDialogState.ErrorReport(focusError)))
+    }
+
+    fun openAppExtractorDialog() {
+        setState(state.copy(activeDialog = ExplorerDialogState.AppExtractor))
     }
 
     fun reportPointerDesktop(isDesktopPointer: Boolean) {
@@ -1590,6 +1633,29 @@ class ExplorerController(
                 activeDialog = ExplorerDialogState.FileViewer(
                     targetEntry = target,
                     backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openHexEditorDialog(
+        entry: FsEntry? = null,
+        pane: PaneId = state.activePane,
+        initialOffsetBytes: Long = 0L,
+    ) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory) {
+            showInfo("内置 Hex 编辑器仅支持文件")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.HexEditor(
+                    targetEntry = target,
+                    backend = tab.backend,
+                    isReadOnlyMount = tab.isReadOnlyMount || !repository.supportsWriteMutations,
+                    initialOffsetBytes = initialOffsetBytes.coerceAtLeast(0L),
                 ),
             ),
         )

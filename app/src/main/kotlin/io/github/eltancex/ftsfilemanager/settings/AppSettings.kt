@@ -1,6 +1,7 @@
 package io.github.eltancex.ftsfilemanager.settings
 
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
+import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
@@ -50,7 +51,9 @@ enum class BuiltInOpenTarget(
 ) {
     TEXT_EDITOR("text_editor", "内置文本编辑器"),
     IMAGE_VIEWER("image_viewer", "内置图片查看器"),
+    AUDIO_PLAYER("audio_player", "内置音乐播放器"),
     READ_ONLY_VIEWER("read_only_viewer", "内置只读 / Hex 查看器"),
+    HEX_EDITOR("hex_editor", "内置 Hex 编辑器"),
     ARCHIVE_BROWSER("archive_browser", "内置归档浏览器");
 
     companion object {
@@ -81,11 +84,13 @@ sealed interface DefaultOpenTarget {
 data class AppSettings(
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val immersiveStatusBar: Boolean = false,
+    val inputInteractionMode: InputInteractionMode = InputInteractionMode.AUTO,
     val startupTabPolicy: StartupTabPolicy = StartupTabPolicy.RESTORE_HISTORY,
     val openTextWithBuiltInEditor: Boolean = true,
     val maxInlineTextEditBytes: Long = DEFAULT_MAX_INLINE_TEXT_BYTES,
     val openImagesWithBuiltInViewer: Boolean = true,
     val maxInlineImageBytes: Long = DEFAULT_MAX_INLINE_IMAGE_BYTES,
+    val openAudioWithBuiltInPlayer: Boolean = true,
     val pinnedQuickAccess: List<PinnedQuickAccessItem>? = null,
     val defaultOpenRules: Map<String, DefaultOpenTarget> = emptyMap(),
 ) {

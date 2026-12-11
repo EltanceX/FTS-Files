@@ -129,6 +129,16 @@ fun FluentOpenWithDialog(
                     ),
                 )
             }
+            if (BuiltInFileRouter.isAudioFileName(entry.name)) {
+                add(
+                    BuiltInOptionUi(
+                        target = BuiltInOpenTarget.AUDIO_PLAYER,
+                        title = "内置音乐播放器",
+                        subtitle = "同目录队列切歌、倍速、循环模式与底部迷你条后台续播",
+                        icon = FluentIcon.MusicNote,
+                    ),
+                )
+            }
             if (ArchiveFormat.isSupportedArchive(entry.name)) {
                 add(
                     BuiltInOptionUi(
@@ -151,10 +161,18 @@ fun FluentOpenWithDialog(
             }
             add(
                 BuiltInOptionUi(
+                    target = BuiltInOpenTarget.HEX_EDITOR,
+                    title = "内置 Hex 编辑器",
+                    subtitle = "原地覆写二进制补丁、字节查找与 Data Inspector",
+                    icon = FluentIcon.Terminal,
+                ),
+            )
+            add(
+                BuiltInOptionUi(
                     target = BuiltInOpenTarget.READ_ONLY_VIEWER,
                     title = "内置只读 / Hex 查看器",
                     subtitle = "大文件分页安全预览、JSON 格式化与十六进制查看",
-                    icon = FluentIcon.Terminal,
+                    icon = FluentIcon.Eye,
                 ),
             )
         }

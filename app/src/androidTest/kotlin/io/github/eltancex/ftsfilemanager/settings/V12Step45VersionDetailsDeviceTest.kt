@@ -113,6 +113,7 @@ class V12Step45VersionDetailsDeviceTest {
         composeRule.onNodeWithTag("version_details_open_issues").performScrollTo().assertIsDisplayed()
 
         // 3. Offline changelog milestones are rendered
+        composeRule.onNodeWithText("v1.3.0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("v1.2.0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("v1.1.0").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("v1.0.0").performScrollTo().assertIsDisplayed()
