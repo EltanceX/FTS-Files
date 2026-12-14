@@ -49,6 +49,146 @@ class FolderSizeEngine(
         private val localPipeExecutor = Executors.newCachedThreadPool()
     }
 
+    fun measureEntries(
+        entries: List<FsEntry>,
+        backend: AccessBackend,
+    ): Flow<FolderSizeSnapshot> = flow {
+        val startedNs = System.nanoTime()
+        if (entries.isEmpty()) {
+            emit(FolderSizeSnapshot(isCompleted = true, elapsedMs = 0L))
+            return@flow
+        }
+
+        if (entries.size == 1 && entries[0].isDirectory) {
+            measureDirectory(entries[0].path, backend).collect { snap ->
+                emit(snap)
+            }
+            return@flow
+        }
+
+        var accLogical = 0L
+        var accAllocated = 0L
+        var accFiles = 0L
+        var accDirs = 0L
+        var accSymlinks = 0L
+        var accErrors = 0L
+        val dirs = ArrayList<FsEntry>()
+
+        for (entry in entries) {
+            when (entry.kind) {
+                FsEntryKind.DIRECTORY -> {
+                    dirs.add(entry)
+                    accDirs++
+                }
+                FsEntryKind.SYMLINK -> {
+                    accSymlinks++
+                    val sz = (entry.sizeBytes ?: 0L).coerceAtLeast(0L)
+                    accLogical += sz
+                    accAllocated += align4k(sz)
+                }
+                else -> {
+                    accFiles++
+                    val sz = (entry.sizeBytes ?: 0L).coerceAtLeast(0L)
+                    accLogical += sz
+                    accAllocated += align4k(sz)
+                }
+            }
+        }
+
+        if (dirs.isEmpty()) {
+            emit(
+                FolderSizeSnapshot(
+                    logicalBytes = accLogical,
+                    allocatedBytes = accAllocated,
+                    fileCount = accFiles,
+                    dirCount = 0L,
+                    symlinkCount = accSymlinks,
+                    errorCount = 0L,
+                    isCompleted = true,
+                    elapsedMs = elapsedMillisSince(startedNs),
+                ),
+            )
+            return@flow
+        }
+
+        emit(
+            FolderSizeSnapshot(
+                logicalBytes = accLogical,
+                allocatedBytes = accAllocated,
+                fileCount = accFiles,
+                dirCount = accDirs,
+                symlinkCount = accSymlinks,
+                errorCount = 0L,
+                isCompleted = false,
+                elapsedMs = elapsedMillisSince(startedNs),
+            ),
+        )
+
+        for (dir in dirs) {
+            currentCoroutineContext().ensureActive()
+            var lastDirSnap: FolderSizeSnapshot? = null
+            var disconnectedError: String? = null
+            measureDirectory(dir.path, backend).collect { snap ->
+                lastDirSnap = snap
+                if (snap.errorMessage != null && backend.isPrivileged && privilegedManager?.serviceFor(backend) == null) {
+                    disconnectedError = snap.errorMessage
+                    return@collect
+                }
+                val dirErrors = snap.errorCount + if (snap.errorMessage != null && snap.errorCount == 0L) 1L else 0L
+                emit(
+                    FolderSizeSnapshot(
+                        logicalBytes = accLogical + snap.logicalBytes,
+                        allocatedBytes = accAllocated + snap.allocatedBytes,
+                        fileCount = accFiles + snap.fileCount,
+                        dirCount = accDirs + snap.dirCount,
+                        symlinkCount = accSymlinks + snap.symlinkCount,
+                        errorCount = accErrors + dirErrors,
+                        isCompleted = false,
+                        elapsedMs = elapsedMillisSince(startedNs),
+                    ),
+                )
+            }
+            if (disconnectedError != null) {
+                emit(
+                    FolderSizeSnapshot(
+                        logicalBytes = accLogical,
+                        allocatedBytes = accAllocated,
+                        fileCount = accFiles,
+                        dirCount = accDirs,
+                        symlinkCount = accSymlinks,
+                        errorCount = accErrors,
+                        isCompleted = true,
+                        errorMessage = disconnectedError,
+                        elapsedMs = elapsedMillisSince(startedNs),
+                    ),
+                )
+                return@flow
+            }
+            val done = lastDirSnap
+            if (done != null) {
+                accLogical += done.logicalBytes
+                accAllocated += done.allocatedBytes
+                accFiles += done.fileCount
+                accDirs += done.dirCount
+                accSymlinks += done.symlinkCount
+                accErrors += done.errorCount + if (done.errorMessage != null && done.errorCount == 0L) 1L else 0L
+            }
+        }
+
+        emit(
+            FolderSizeSnapshot(
+                logicalBytes = accLogical,
+                allocatedBytes = accAllocated,
+                fileCount = accFiles,
+                dirCount = accDirs,
+                symlinkCount = accSymlinks,
+                errorCount = accErrors,
+                isCompleted = true,
+                elapsedMs = elapsedMillisSince(startedNs),
+            ),
+        )
+    }.flowOn(Dispatchers.IO)
+
     fun measureDirectory(path: String, backend: AccessBackend): Flow<FolderSizeSnapshot> = flow {
         val norm = PathFormat.normalizePosixPath(path)
         val startedNs = System.nanoTime()
@@ -291,6 +431,9 @@ class FolderSizeEngine(
             elapsedMs = elapsedMillisSince(startedNs),
         )
     }
+
+    private fun align4k(sizeBytes: Long): Long =
+        if (sizeBytes <= 0L) 0L else ((sizeBytes + 4095L) / 4096L) * 4096L
 
     private fun elapsedMillisSince(startedNs: Long): Long =
         ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)

@@ -550,15 +550,19 @@ object NativePosixFs {
                 "json" -> "JSON 文件"
                 "xml" -> "XML 文件"
                 "toml", "yaml", "yml" -> "配置文件"
-                "apk", "apks", "xapk" -> "Android 安装包"
-                "zip", "tar", "gz", "xz", "zst", "7z", "rar" -> "压缩归档"
+                "apk", "apks", "xapk", "apkm", "aab" -> "Android 安装包"
+                "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "zst", "7z", "rar", "jar" -> "压缩归档"
                 "png", "jpg", "jpeg", "webp", "gif", "svg" -> "图像文件"
                 "mp4", "mkv", "mov", "webm" -> "视频文件"
                 "mp3", "flac", "ogg", "wav", "m4a" -> "音频文件"
                 "pdf" -> "PDF 文档"
                 "sh", "ps1" -> "脚本文件"
                 "so", "bin", "dex" -> "二进制文件"
-                else -> if ('.' in name && ext.isNotEmpty() && ext.length <= 8) "${ext.uppercase(Locale.ROOT)} 文件" else "文件"
+                else -> when {
+                    ext.length == 3 && ext[0] == 'z' && ext[1].isDigit() && ext[2].isDigit() -> "分卷压缩归档"
+                    '.' in name && ext.isNotEmpty() && ext.length <= 8 -> "${ext.uppercase(Locale.ROOT)} 文件"
+                    else -> "文件"
+                }
             }
         }
     }

@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs
 import io.github.eltancex.ftsfilemanager.privileged.MountInfoParser
@@ -30,6 +31,7 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentCheckbox
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentDialog
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentFileBadgeIcon
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentHorizontalDivider
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTextBox
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
@@ -369,11 +371,159 @@ private fun PermissionMatrixRow(
 }
 
 @Composable
+fun FluentMultiPropertiesDialog(
+    targets: List<FsEntry>,
+    parentDir: String,
+    backend: AccessBackend,
+    measureEntries: (List<FsEntry>, AccessBackend) -> Flow<FolderSizeSnapshot>,
+    onCopySummary: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+
+    val selectedDirs = remember(targets) { targets.count { it.isDirectory } }
+    val selectedFiles = targets.size - selectedDirs
+    val targetKey = remember(targets, backend) {
+        targets.joinToString("\u0000") { "${it.path}:${it.sizeBytes}:${it.modifiedEpochMs}" } + "|" + backend.name
+    }
+
+    var stats by remember(targetKey) { mutableStateOf<FolderSizeSnapshot?>(null) }
+    var running by remember(targetKey) { mutableStateOf(true) }
+    var runSeq by remember(targetKey) { mutableIntStateOf(0) }
+
+    LaunchedEffect(targetKey, runSeq, running) {
+        if (!running) return@LaunchedEffect
+        measureEntries(targets, backend).collect { snap ->
+            stats = snap
+            if (snap.isCompleted) {
+                running = false
+            }
+        }
+        running = false
+    }
+
+    val typeSummary = remember(targets) {
+        val types = targets.map { it.typeLabel }.distinct()
+        when (types.size) {
+            0 -> "无"
+            1 -> "全部为 ${types.first()}"
+            2 -> types.joinToString("、")
+            else -> "多种类型 (${types.take(2).joinToString("、")} 等)"
+        }
+    }
+
+    val copyableSummary = remember(targets, parentDir, backend, stats) {
+        val s = stats
+        if (s != null) {
+            buildString {
+                append("位置: $parentDir (${backend.displayLabel})\n")
+                append("已选: ${targets.size} 项 ($selectedDirs 个文件夹，$selectedFiles 个文件)\n")
+                append("总大小: ${PathFormat.formatBytes(s.logicalBytes)} (${numFmt.format(s.logicalBytes)} 字节)\n")
+                append("占用空间: ${PathFormat.formatBytes(s.allocatedBytes)} (${numFmt.format(s.allocatedBytes)} 字节)\n")
+                append("递归包含: ${numFmt.format(s.fileCount)} 个文件，${numFmt.format(s.dirCount)} 个文件夹")
+                if (s.symlinkCount > 0L) append("，${numFmt.format(s.symlinkCount)} 个符号链接")
+            }
+        } else {
+            "位置: $parentDir · 已选 ${targets.size} 项"
+        }
+    }
+
+    FluentDialog(
+        title = "多选属性与总大小 · ${targets.size} 个项目",
+        onDismissRequest = onDismiss,
+        confirmLabel = "复制统计摘要",
+        dismissLabel = "关闭",
+        confirmEnabled = stats != null,
+        onConfirm = { onCopySummary(copyableSummary) },
+    ) {
+        BasicText(
+            text = "$parentDir  (${backend.displayLabel})",
+            style = typography.monoCaption.copy(color = colors.textSecondary),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        StatsKeyValueRow(
+            label = "选中项目",
+            value = "${targets.size} 项（$selectedDirs 个文件夹，$selectedFiles 个文件）",
+        )
+        StatsKeyValueRow(
+            label = "类型汇总",
+            value = typeSummary,
+        )
+
+        FolderSizeStatsCard(
+            title = "所选项目总大小统计",
+            stats = stats,
+            running = running,
+            onCancel = {
+                running = false
+                stats = (stats ?: FolderSizeSnapshot()).copy(isCancelled = true, isCompleted = true)
+            },
+            onRestart = {
+                stats = null
+                runSeq++
+                running = true
+            },
+        )
+
+        FluentHorizontalDivider()
+
+        BasicText(
+            text = "已选清单 (${targets.size})",
+            style = typography.captionStrong.copy(color = colors.textPrimary),
+        )
+        val previewItems = remember(targets) { targets.take(6) }
+        val cardShape = RoundedCornerShape(FluentTokens.CornerMedium)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("multi_props_items_list")
+                .clip(cardShape)
+                .background(colors.layerCard)
+                .border(FluentTokens.StrokeWidth, colors.strokeDefault, cardShape)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            previewItems.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FluentFileBadgeIcon(category = item.iconCategory, size = 16.dp)
+                    BasicText(
+                        text = item.name,
+                        style = typography.caption.copy(color = colors.textPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    BasicText(
+                        text = if (item.isDirectory) "文件夹" else PathFormat.formatBytes(item.sizeBytes),
+                        style = typography.monoCaption.copy(color = colors.textSecondary),
+                    )
+                }
+            }
+            if (targets.size > previewItems.size) {
+                BasicText(
+                    text = "…以及其余 ${targets.size - previewItems.size} 个项目",
+                    style = typography.micro.copy(color = colors.textSecondary),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun FolderSizeStatsCard(
     stats: FolderSizeSnapshot?,
     running: Boolean,
     onCancel: () -> Unit,
     onRestart: () -> Unit,
+    title: String = "文件夹大小统计",
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -397,7 +547,7 @@ private fun FolderSizeStatsCard(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 BasicText(
-                    text = "文件夹大小统计",
+                    text = title,
                     style = typography.captionStrong.copy(color = colors.textPrimary),
                 )
                 val statusText = when {

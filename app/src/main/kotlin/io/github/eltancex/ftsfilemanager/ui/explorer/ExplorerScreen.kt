@@ -127,6 +127,7 @@ import io.github.eltancex.ftsfilemanager.ui.jobs.FluentConflictDialog
 import io.github.eltancex.ftsfilemanager.ui.jobs.FluentJobProgressCard
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FolderSizeEngine
+import io.github.eltancex.ftsfilemanager.vfs.FolderSizeSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import io.github.eltancex.ftsfilemanager.vfs.SortField
@@ -199,6 +200,84 @@ fun ExplorerScreen(
     }
     val folderSizeEngine = remember(controller.repository, privilegedManager) {
         FolderSizeEngine(controller.repository, privilegedManager)
+    }
+
+    val focusedSelectionKey = buildSelectionSizeKey(focusedTab)
+    var selectionSizeState by remember { mutableStateOf(SelectionSizeState()) }
+    LaunchedEffect(
+        focusedSelectionKey,
+        privilegedState.root.phase,
+        privilegedState.shizuku.phase,
+    ) {
+        val selected = focusedTab.selectedEntries
+        if (selected.isEmpty() || focusedSelectionKey.isEmpty()) {
+            selectionSizeState = SelectionSizeState()
+            return@LaunchedEffect
+        }
+        val dirCount = selected.count { it.isDirectory }
+        val fileCount = selected.size - dirCount
+        val directFileBytes = selected.asSequence()
+            .filter { !it.isDirectory }
+            .mapNotNull { it.sizeBytes }
+            .sum()
+        if (dirCount == 0) {
+            selectionSizeState = SelectionSizeState(
+                selectionKey = focusedSelectionKey,
+                itemCount = selected.size,
+                selectedFileCount = fileCount,
+                selectedDirCount = 0,
+                directFileBytes = directFileBytes,
+                snapshot = FolderSizeSnapshot(
+                    logicalBytes = directFileBytes,
+                    fileCount = fileCount.toLong(),
+                    dirCount = 0L,
+                    isCompleted = true,
+                ),
+                isMeasuring = false,
+                isRemoteDeferred = false,
+            )
+            return@LaunchedEffect
+        }
+        val backend = focusedTab.backend
+        val privDisconnected = (backend == AccessBackend.ROOT && !privilegedState.root.isConnected) ||
+            (backend == AccessBackend.SHIZUKU && !privilegedState.shizuku.isConnected)
+        if (backend.isRemote || privDisconnected) {
+            selectionSizeState = SelectionSizeState(
+                selectionKey = focusedSelectionKey,
+                itemCount = selected.size,
+                selectedFileCount = fileCount,
+                selectedDirCount = dirCount,
+                directFileBytes = directFileBytes,
+                snapshot = null,
+                isMeasuring = false,
+                isRemoteDeferred = true,
+            )
+            return@LaunchedEffect
+        }
+
+        selectionSizeState = SelectionSizeState(
+            selectionKey = focusedSelectionKey,
+            itemCount = selected.size,
+            selectedFileCount = fileCount,
+            selectedDirCount = dirCount,
+            directFileBytes = directFileBytes,
+            snapshot = null,
+            isMeasuring = true,
+            isRemoteDeferred = false,
+        )
+        delay(150L)
+        folderSizeEngine.measureEntries(selected, backend).collect { snap ->
+            selectionSizeState = SelectionSizeState(
+                selectionKey = focusedSelectionKey,
+                itemCount = selected.size,
+                selectedFileCount = fileCount,
+                selectedDirCount = dirCount,
+                directFileBytes = directFileBytes,
+                snapshot = snap,
+                isMeasuring = !snap.isCompleted,
+                isRemoteDeferred = false,
+            )
+        }
     }
     val opsProvider = remember(privilegedManager, remoteManager) {
         privilegedManager?.let { BackendAwareOpsProvider(it, remoteManager) }
@@ -1290,7 +1369,11 @@ fun ExplorerScreen(
                                     add(
                                         FluentMenuEntry(
                                             id = "ctx_properties",
-                                            label = "属性与权限",
+                                            label = if (transferPaths.size > 1) {
+                                                "属性与总大小 (${transferPaths.size} 项)"
+                                            } else {
+                                                "属性与权限"
+                                            },
                                             icon = FluentIcon.Info,
                                             shortcut = "Alt+Enter",
                                             onClick = { controller.openPropertiesDialog(menuReq.entry) },
@@ -1379,6 +1462,7 @@ fun ExplorerScreen(
                             onOpenExternal = onOpenExternal,
                             onOpenWith = { entry -> controller.openOpenWithDialog(entry) },
                             onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
+                            onOpenMultiProperties = { controller.openPropertiesDialog() },
                             onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
                             onOpenHexEditor = { entry -> controller.openHexEditorDialog(entry) },
                             onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
@@ -1395,6 +1479,8 @@ fun ExplorerScreen(
                             isPathPinned = ::isQuickPinned,
                             onTogglePinPath = ::toggleQuickAccessPin,
                             measureFolderSize = folderSizeEngine::measureDirectory,
+                            measureEntriesSize = folderSizeEngine::measureEntries,
+                            selectionSize = selectionSizeState,
                             loadEntryDetails = controller.repository::loadEntryDetails,
                             loadThumbnail = loadThumbnail,
                             modifier = Modifier.width(292.dp),
@@ -1486,6 +1572,8 @@ fun ExplorerScreen(
                     onUpdateSettings { it.copy(inputInteractionMode = next) }
                 },
                 onSelectViewMode = controller::setViewMode,
+                selectionSize = selectionSizeState,
+                onClickSelectionStats = { controller.openPropertiesDialog() },
             )
         }
 
@@ -1549,6 +1637,19 @@ fun ExplorerScreen(
                             selinuxContext = selinux,
                         )
                     },
+                )
+            }
+            is ExplorerDialogState.MultiProperties -> {
+                FluentMultiPropertiesDialog(
+                    targets = dialog.targets,
+                    parentDir = dialog.parentDir,
+                    backend = dialog.backend,
+                    measureEntries = folderSizeEngine::measureEntries,
+                    onCopySummary = { summary ->
+                        copyTextToSystemClipboard("多选大小统计", summary)
+                        controller.dismissDialog()
+                    },
+                    onDismiss = controller::dismissDialog,
                 )
             }
             is ExplorerDialogState.Rename -> {

@@ -25,9 +25,92 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentVerticalDivider
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardState
+import io.github.eltancex.ftsfilemanager.vfs.FolderSizeSnapshot
+import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
+
+data class SelectionSizeState(
+    val selectionKey: String = "",
+    val itemCount: Int = 0,
+    val selectedFileCount: Int = 0,
+    val selectedDirCount: Int = 0,
+    val directFileBytes: Long = 0L,
+    val snapshot: FolderSizeSnapshot? = null,
+    val isMeasuring: Boolean = false,
+    val isRemoteDeferred: Boolean = false,
+)
+
+fun buildSelectionSizeKey(tab: TabState): String {
+    val selected = tab.selectedEntries
+    if (selected.isEmpty()) return ""
+    return buildString {
+        append(tab.id)
+        append('|')
+        append(tab.backend.name)
+        append('|')
+        for (entry in selected) {
+            append(entry.path)
+            append('#')
+            append(entry.kind.ordinal)
+            append('#')
+            append(entry.sizeBytes ?: -1L)
+            append('#')
+            append(entry.modifiedEpochMs)
+            append('\u0000')
+        }
+    }
+}
+
+fun formatSelectionStatusSegment(
+    selected: List<FsEntry>,
+    selectionSize: SelectionSizeState?,
+    currentKey: String,
+): String {
+    if (selected.isEmpty()) return ""
+    val dirCount = selected.count { it.isDirectory }
+    val directFileBytes = selected.asSequence()
+        .filter { !it.isDirectory }
+        .mapNotNull { it.sizeBytes }
+        .sum()
+    if (dirCount == 0) {
+        return "  |  已选中 ${selected.size} 项 (${PathFormat.formatBytes(directFileBytes)})"
+    }
+    val matched = selectionSize?.takeIf { it.selectionKey == currentKey && currentKey.isNotEmpty() }
+    if (matched == null) {
+        return if (directFileBytes > 0L) {
+            "  |  已选中 ${selected.size} 项 (${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹)"
+        } else {
+            "  |  已选中 ${selected.size} 项 ($dirCount 个文件夹)"
+        }
+    }
+    if (matched.isRemoteDeferred) {
+        return if (directFileBytes > 0L) {
+            "  |  已选中 ${selected.size} 项 (${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹，点击统计)"
+        } else {
+            "  |  已选中 ${selected.size} 项 ($dirCount 个文件夹，点击统计)"
+        }
+    }
+    if (matched.isMeasuring) {
+        val currentBytes = matched.snapshot?.logicalBytes ?: directFileBytes
+        return if (currentBytes > 0L) {
+            "  |  已选中 ${selected.size} 项 (统计中 ${PathFormat.formatBytes(currentBytes)}…)"
+        } else {
+            "  |  已选中 ${selected.size} 项 (正在统计大小…)"
+        }
+    }
+    val snap = matched.snapshot
+    if (snap == null || snap.errorMessage != null) {
+        return if (directFileBytes > 0L) {
+            "  |  已选中 ${selected.size} 项 (${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹)"
+        } else {
+            "  |  已选中 ${selected.size} 项 ($dirCount 个文件夹)"
+        }
+    }
+    val plus = if (snap.errorCount > 0L) "+" else ""
+    return "  |  已选中 ${selected.size} 项 (共 ${PathFormat.formatBytes(snap.logicalBytes)}$plus)"
+}
 
 @Composable
 fun FluentStatusBar(
@@ -38,19 +121,16 @@ fun FluentStatusBar(
     effectiveDesktop: Boolean,
     onCycleInputMode: () -> Unit,
     onSelectViewMode: (ViewLayoutMode) -> Unit,
+    selectionSize: SelectionSizeState? = null,
+    onClickSelectionStats: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
 
     val selected = tab.selectedEntries
-    val selectedSummary = when {
-        selected.isEmpty() -> ""
-        else -> {
-            val totalBytes = selected.mapNotNull { it.sizeBytes }.sum()
-            "  |  已选中 ${selected.size} 项 (${PathFormat.formatBytes(totalBytes)})"
-        }
-    }
+    val selectionKey = buildSelectionSizeKey(tab)
+    val selectedSummary = formatSelectionStatusSegment(selected, selectionSize, selectionKey)
     val clipSummary = clipboard?.let { "  |  剪贴板(${it.mode.label}): ${it.sourcePaths.size} 项" }.orEmpty()
     val spaceSummary = if (tab.totalSpaceBytes > 0L) {
         "  |  可用 ${PathFormat.formatBytes(tab.availableSpaceBytes)} / ${PathFormat.formatBytes(tab.totalSpaceBytes)}"
@@ -67,6 +147,8 @@ fun FluentStatusBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        val summaryClick = onClickSelectionStats
+        val summaryClickable = selected.isNotEmpty() && summaryClick != null
         BasicText(
             text = "${tab.entries.size} 个项目$selectedSummary$clipSummary$spaceSummary",
             style = typography.caption.copy(color = colors.textSecondary),
@@ -74,6 +156,15 @@ fun FluentStatusBar(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
+                .clip(RoundedCornerShape(FluentTokens.CornerSmall))
+                .then(
+                    if (summaryClickable) {
+                        Modifier.clickable(onClick = summaryClick)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(vertical = 2.dp)
                 .testTag("status_summary"),
         )
 

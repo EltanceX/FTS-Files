@@ -974,13 +974,99 @@ fun FluentFileBadgeIcon(
                             drawPath(playPath, orange)
                         }
                     }
+                    FileIconCategory.ARCHIVE -> {
+                        // Distinctive purple Fluent 2 zippered archive parcel with staggered zipper teeth and pull tab
+                        val purple = colors.archivePurple
+                        val fillTint = purple.copy(alpha = if (colors.isDark) 0.24f else 0.14f)
+                        val bandTint = purple.copy(alpha = if (colors.isDark) 0.34f else 0.22f)
+                        val holeColor = colors.layerContent
+                        val boxTopLeft = Offset(w * 0.11f, h * 0.12f)
+                        val boxSize = Size(w * 0.78f, h * 0.76f)
+                        val boxCorner = CornerRadius(w * 0.15f, w * 0.15f)
+                        val borderStroke = Stroke(width = w * 0.075f, join = StrokeJoin.Round)
+                        val flapLineStart = Offset(w * 0.13f, h * 0.30f)
+                        val flapLineEnd = Offset(w * 0.87f, h * 0.30f)
+                        val flapStrokeW = w * 0.055f
+                        val toothSize = Size(w * 0.115f, h * 0.068f)
+                        val toothCorner = CornerRadius(w * 0.025f, w * 0.025f)
+                        val toothOffsets = listOf(
+                            Offset(w * 0.375f, h * 0.185f),
+                            Offset(w * 0.510f, h * 0.270f),
+                            Offset(w * 0.375f, h * 0.355f),
+                            Offset(w * 0.510f, h * 0.440f),
+                        )
+                        val sliderTopLeft = Offset(w * 0.39f, h * 0.54f)
+                        val sliderSize = Size(w * 0.22f, h * 0.24f)
+                        val sliderCorner = CornerRadius(w * 0.07f, w * 0.07f)
+                        val eyeletCenter = Offset(w * 0.50f, h * 0.69f)
+                        val eyeletRadius = w * 0.042f
+                        val spineStart = Offset(w * 0.50f, h * 0.15f)
+                        val spineEnd = Offset(w * 0.50f, h * 0.55f)
+                        val spineW = w * 0.05f
+                        onDrawBehind {
+                            drawRoundRect(fillTint, boxTopLeft, boxSize, boxCorner)
+                            drawRoundRect(
+                                bandTint,
+                                topLeft = Offset(w * 0.12f, h * 0.13f),
+                                size = Size(w * 0.76f, h * 0.17f),
+                                cornerRadius = CornerRadius(w * 0.13f, w * 0.13f),
+                            )
+                            drawLine(purple.copy(alpha = 0.55f), flapLineStart, flapLineEnd, flapStrokeW)
+                            drawRoundRect(purple, boxTopLeft, boxSize, boxCorner, style = borderStroke)
+                            drawLine(purple.copy(alpha = 0.75f), spineStart, spineEnd, spineW, StrokeCap.Round)
+                            for (tooth in toothOffsets) {
+                                drawRoundRect(purple, tooth, toothSize, toothCorner)
+                            }
+                            drawRoundRect(purple, sliderTopLeft, sliderSize, sliderCorner)
+                            drawCircle(holeColor, radius = eyeletRadius, center = eyeletCenter)
+                        }
+                    }
+                    FileIconCategory.APK -> {
+                        // Distinctive teal Fluent 2 Android installer package badge with Android dome, antennae & tray base
+                        val teal = colors.apkTeal
+                        val fillTint = teal.copy(alpha = if (colors.isDark) 0.22f else 0.14f)
+                        val eyeColor = colors.layerContent
+                        val cardTopLeft = Offset(w * 0.10f, h * 0.10f)
+                        val cardSize = Size(w * 0.80f, h * 0.80f)
+                        val cardCorner = CornerRadius(w * 0.20f, w * 0.20f)
+                        val borderStroke = Stroke(width = w * 0.075f, join = StrokeJoin.Round)
+                        val antennaW = w * 0.068f
+                        val leftAntennaStart = Offset(w * 0.37f, h * 0.43f)
+                        val leftAntennaEnd = Offset(w * 0.27f, h * 0.26f)
+                        val rightAntennaStart = Offset(w * 0.63f, h * 0.43f)
+                        val rightAntennaEnd = Offset(w * 0.73f, h * 0.26f)
+                        val domeTopLeft = Offset(w * 0.24f, h * 0.36f)
+                        val domeSize = Size(w * 0.52f, h * 0.52f)
+                        val leftEye = Offset(w * 0.405f, h * 0.515f)
+                        val rightEye = Offset(w * 0.595f, h * 0.515f)
+                        val eyeRadius = w * 0.044f
+                        val trayTopLeft = Offset(w * 0.24f, h * 0.675f)
+                        val traySize = Size(w * 0.52f, h * 0.115f)
+                        val trayCorner = CornerRadius(w * 0.055f, w * 0.055f)
+                        val trayColor = teal.copy(alpha = 0.86f)
+                        onDrawBehind {
+                            drawRoundRect(fillTint, cardTopLeft, cardSize, cardCorner)
+                            drawRoundRect(teal, cardTopLeft, cardSize, cardCorner, style = borderStroke)
+                            drawLine(teal, leftAntennaStart, leftAntennaEnd, antennaW, StrokeCap.Round)
+                            drawLine(teal, rightAntennaStart, rightAntennaEnd, antennaW, StrokeCap.Round)
+                            drawArc(
+                                color = teal,
+                                startAngle = 180f,
+                                sweepAngle = 180f,
+                                useCenter = true,
+                                topLeft = domeTopLeft,
+                                size = domeSize,
+                            )
+                            drawCircle(eyeColor, radius = eyeRadius, center = leftEye)
+                            drawCircle(eyeColor, radius = eyeRadius, center = rightEye)
+                            drawRoundRect(trayColor, trayTopLeft, traySize, trayCorner)
+                        }
+                    }
                     else -> {
                         val accent = when (category) {
                             FileIconCategory.CODE -> colors.codeBlue
                             FileIconCategory.DOCUMENT -> colors.accent
-                            FileIconCategory.ARCHIVE -> colors.archivePurple
                             FileIconCategory.IMAGE -> colors.imageGreen
-                            FileIconCategory.APK -> colors.apkTeal
                             else -> colors.textSecondary
                         }
                         val pageFill = colors.layerContent

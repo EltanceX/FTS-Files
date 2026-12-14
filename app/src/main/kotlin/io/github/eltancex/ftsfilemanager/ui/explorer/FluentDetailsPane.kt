@@ -70,6 +70,7 @@ fun FluentDetailsPane(
     onOpenExternal: (FsEntry) -> Unit,
     onOpenWith: ((FsEntry) -> Unit)? = null,
     onOpenProperties: (FsEntry) -> Unit = {},
+    onOpenMultiProperties: (() -> Unit)? = null,
     onOpenViewer: (FsEntry) -> Unit = {},
     onOpenHexEditor: (FsEntry) -> Unit = {},
     onOpenTextEditor: (FsEntry) -> Unit = {},
@@ -82,6 +83,8 @@ fun FluentDetailsPane(
     isPathPinned: (String, AccessBackend) -> Boolean = { _, _ -> false },
     onTogglePinPath: ((path: String, label: String, backend: AccessBackend) -> Unit)? = null,
     measureFolderSize: ((String, AccessBackend) -> Flow<FolderSizeSnapshot>)? = null,
+    measureEntriesSize: ((List<FsEntry>, AccessBackend) -> Flow<FolderSizeSnapshot>)? = null,
+    selectionSize: SelectionSizeState? = null,
     loadEntryDetails: suspend (FsEntry, AccessBackend) -> EntryPreviewDetails,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
@@ -394,16 +397,41 @@ fun FluentDetailsPane(
                 }
             }
             else -> {
-                val totalBytes = selected.mapNotNull { it.sizeBytes }.sum()
+                val totalFileBytes = selected.asSequence()
+                    .filter { !it.isDirectory }
+                    .mapNotNull { it.sizeBytes }
+                    .sum()
                 val dirCount = selected.count { it.isDirectory }
                 val fileCount = selected.size - dirCount
+                val headerCategory = when {
+                    selected.all { it.isDirectory } -> FileIconCategory.FOLDER
+                    selected.all { it.iconCategory == FileIconCategory.ARCHIVE } -> FileIconCategory.ARCHIVE
+                    selected.all { it.iconCategory == FileIconCategory.APK } -> FileIconCategory.APK
+                    else -> FileIconCategory.DOCUMENT
+                }
                 PreviewHeaderCard(
-                    category = FileIconCategory.DOCUMENT,
+                    category = headerCategory,
                     thumbnail = null,
                     title = "已选中 ${selected.size} 个项目",
                     subtitle = "$dirCount 个文件夹 · $fileCount 个文件",
                 )
-                DetailMetaBlock("文件大小合计", PathFormat.formatBytes(totalBytes), monospace = true)
+                if (onOpenMultiProperties != null) {
+                    FluentButton(
+                        label = "属性与总大小",
+                        leadingIcon = FluentIcon.Info,
+                        variant = FluentButtonVariant.ACCENT,
+                        onClick = onOpenMultiProperties,
+                        modifier = Modifier.testTag("details_multi_properties"),
+                    )
+                }
+                DetailsMultiSelectionSizeSection(
+                    tab = tab,
+                    selected = selected,
+                    dirCount = dirCount,
+                    directFileBytes = totalFileBytes,
+                    selectionSize = selectionSize,
+                    measureEntriesSize = measureEntriesSize,
+                )
                 DetailMetaBlock("所在目录", tab.path, monospace = true)
             }
         }
@@ -443,6 +471,152 @@ fun FluentDetailsPane(
             DetailMetaBlock("窗口尺寸", "${windowWidthDp}×${windowHeightDp} dp", monospace = true)
             DetailMetaBlock("全部文件访问", if (capabilities.allFilesAccessGranted) "已授权" else "未授权")
             DetailMetaBlock("C++ JNI 探针", capabilities.nativeProbeSummary, monospace = true)
+        }
+    }
+}
+
+@Composable
+private fun DetailsMultiSelectionSizeSection(
+    tab: TabState,
+    selected: List<FsEntry>,
+    dirCount: Int,
+    directFileBytes: Long,
+    selectionSize: SelectionSizeState?,
+    measureEntriesSize: ((List<FsEntry>, AccessBackend) -> Flow<FolderSizeSnapshot>)?,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    val shape = RoundedCornerShape(FluentTokens.CornerMedium)
+    val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    val currentKey = buildSelectionSizeKey(tab)
+
+    var manualRunning by remember(currentKey) { mutableStateOf(false) }
+    var manualRunSeq by remember(currentKey) { mutableIntStateOf(0) }
+    var manualStats by remember(currentKey) { mutableStateOf<FolderSizeSnapshot?>(null) }
+
+    if (measureEntriesSize != null) {
+        LaunchedEffect(currentKey, manualRunSeq, manualRunning) {
+            if (!manualRunning) return@LaunchedEffect
+            measureEntriesSize(selected, tab.backend).collect { snap ->
+                manualStats = snap
+                if (snap.isCompleted) {
+                    manualRunning = false
+                }
+            }
+            manualRunning = false
+        }
+    }
+
+    val matchedShared = selectionSize?.takeIf { it.selectionKey == currentKey && currentKey.isNotEmpty() }
+    val activeStats = manualStats ?: matchedShared?.snapshot
+    val isMeasuring = manualRunning || (manualStats == null && matchedShared?.isMeasuring == true)
+    val isRemoteDeferred = manualStats == null && !manualRunning && matchedShared?.isRemoteDeferred == true
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("details_multi_size_card")
+            .clip(shape)
+            .background(colors.layerCard)
+            .border(FluentTokens.StrokeWidth, colors.strokeDefault, shape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                text = "所选总大小",
+                style = typography.captionStrong.copy(color = colors.textPrimary),
+            )
+            if (dirCount > 0 && measureEntriesSize != null) {
+                if (manualRunning) {
+                    FluentButton(
+                        label = "取消",
+                        variant = FluentButtonVariant.STANDARD,
+                        onClick = {
+                            manualRunning = false
+                            manualStats = (manualStats ?: FolderSizeSnapshot()).copy(isCancelled = true, isCompleted = true)
+                        },
+                        modifier = Modifier.testTag("details_multi_stats_cancel"),
+                    )
+                } else if (!isMeasuring) {
+                    FluentButton(
+                        label = if (activeStats == null) "统计大小" else "重新统计",
+                        variant = FluentButtonVariant.STANDARD,
+                        onClick = {
+                            manualStats = null
+                            manualRunSeq++
+                            manualRunning = true
+                        },
+                        modifier = Modifier.testTag("details_multi_stats_start"),
+                    )
+                }
+            }
+        }
+
+        when {
+            dirCount == 0 -> {
+                BasicText(
+                    text = "${PathFormat.formatBytes(directFileBytes)} (${numFmt.format(directFileBytes)} 字节)",
+                    style = typography.monoCaption.copy(color = colors.textPrimary),
+                )
+                BasicText(
+                    text = "${numFmt.format(selected.size)} 个文件（实时汇总）",
+                    style = typography.micro.copy(color = colors.textSecondary),
+                )
+            }
+            activeStats?.errorMessage != null -> {
+                BasicText(
+                    text = activeStats.errorMessage,
+                    style = typography.micro.copy(color = colors.dangerFg),
+                )
+            }
+            activeStats != null -> {
+                val prefix = if (isMeasuring) "统计中… " else if (activeStats.isCancelled) "已取消 · " else ""
+                BasicText(
+                    text = "$prefix${PathFormat.formatBytes(activeStats.logicalBytes)} (占用 ${PathFormat.formatBytes(activeStats.allocatedBytes)})",
+                    style = typography.monoCaption.copy(color = colors.textPrimary),
+                )
+                BasicText(
+                    text = "${numFmt.format(activeStats.fileCount)} 个文件 · ${numFmt.format(activeStats.dirCount)} 个文件夹" +
+                        if (activeStats.symlinkCount > 0L) " · ${numFmt.format(activeStats.symlinkCount)} 个链接" else "",
+                    style = typography.micro.copy(color = colors.textSecondary),
+                )
+                if (activeStats.errorCount > 0L) {
+                    BasicText(
+                        text = "已跳过 ${numFmt.format(activeStats.errorCount)} 个无访问权限项目",
+                        style = typography.micro.copy(color = colors.textSecondary),
+                    )
+                }
+            }
+            isMeasuring -> {
+                val baseText = if (directFileBytes > 0L) "（文件 ${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹）" else ""
+                BasicText(
+                    text = "正在递归统计文件夹大小…$baseText",
+                    style = typography.micro.copy(color = colors.accent),
+                )
+            }
+            isRemoteDeferred -> {
+                if (directFileBytes > 0L) {
+                    BasicText(
+                        text = "已选文件 ${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹",
+                        style = typography.monoCaption.copy(color = colors.textPrimary),
+                    )
+                }
+                BasicText(
+                    text = "远程或未连接特权目录不自动递归遍历，点击“统计大小”按需计算",
+                    style = typography.micro.copy(color = colors.textSecondary),
+                )
+            }
+            else -> {
+                BasicText(
+                    text = "已选文件 ${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹",
+                    style = typography.monoCaption.copy(color = colors.textPrimary),
+                )
+            }
         }
     }
 }

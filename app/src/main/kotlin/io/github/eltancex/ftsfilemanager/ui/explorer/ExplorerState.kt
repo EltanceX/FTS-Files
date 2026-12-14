@@ -100,6 +100,12 @@ sealed interface ExplorerDialogState {
         val isReadOnlyMount: Boolean,
     ) : ExplorerDialogState
 
+    data class MultiProperties(
+        val targets: List<FsEntry>,
+        val parentDir: String,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
+
     data class DeleteConfirm(
         val targets: List<FsEntry>,
         val isRootContext: Boolean,
@@ -1430,16 +1436,52 @@ class ExplorerController(
 
     fun openPropertiesDialog(entry: FsEntry? = null) {
         val tab = state.focusedTab
-        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
-        setState(
-            state.copy(
-                activeDialog = ExplorerDialogState.Properties(
-                    targetEntry = target,
-                    backend = tab.backend,
-                    isReadOnlyMount = tab.isReadOnlyMount,
+        val selected = tab.selectedEntries
+        if (entry != null) {
+            if (selected.size > 1 && entry.path in tab.selectedPaths) {
+                setState(
+                    state.copy(
+                        activeDialog = ExplorerDialogState.MultiProperties(
+                            targets = selected,
+                            parentDir = tab.path,
+                            backend = tab.backend,
+                        ),
+                    ),
+                )
+            } else {
+                setState(
+                    state.copy(
+                        activeDialog = ExplorerDialogState.Properties(
+                            targetEntry = entry,
+                            backend = tab.backend,
+                            isReadOnlyMount = tab.isReadOnlyMount,
+                        ),
+                    ),
+                )
+            }
+            return
+        }
+        when (selected.size) {
+            0 -> return
+            1 -> setState(
+                state.copy(
+                    activeDialog = ExplorerDialogState.Properties(
+                        targetEntry = selected.first(),
+                        backend = tab.backend,
+                        isReadOnlyMount = tab.isReadOnlyMount,
+                    ),
                 ),
-            ),
-        )
+            )
+            else -> setState(
+                state.copy(
+                    activeDialog = ExplorerDialogState.MultiProperties(
+                        targets = selected,
+                        parentDir = tab.path,
+                        backend = tab.backend,
+                    ),
+                ),
+            )
+        }
     }
 
     fun confirmApplyAttributes(

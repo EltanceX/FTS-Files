@@ -57,19 +57,27 @@ data class FsEntry(
                 "kt", "kts", "java", "cpp", "cc", "h", "hpp", "c", "py", "rs", "sh", "ps1", "xml", "json", "toml", "yaml", "yml" ->
                     FileIconCategory.CODE
                 "md", "txt", "log", "csv", "conf", "prop" -> FileIconCategory.DOCUMENT
-                "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "zst", "7z", "rar", "z01" -> FileIconCategory.ARCHIVE
+                "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "zst", "7z", "rar", "jar" ->
+                    FileIconCategory.ARCHIVE
                 "png", "jpg", "jpeg", "jfif", "webp", "svg", "gif", "bmp", "heic", "heif", "avif", "ico" ->
                     FileIconCategory.IMAGE
                 "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr", "mid", "midi", "mka", "weba", "wma", "alac", "ape", "aiff", "aif" ->
                     FileIconCategory.AUDIO
                 "mp4", "mkv", "mov", "webm", "avi", "flv", "wmv", "m4v", "ts", "m2ts", "3gp", "3gpp", "mpg", "mpeg", "rmvb", "vob" ->
                     FileIconCategory.VIDEO
-                "apk", "apks", "xapk" -> FileIconCategory.APK
-                else -> FileIconCategory.BINARY
+                "apk", "apks", "xapk", "apkm", "aab" -> FileIconCategory.APK
+                else -> if (isSplitZipPartExtension(extensionLower)) {
+                    FileIconCategory.ARCHIVE
+                } else {
+                    FileIconCategory.BINARY
+                }
             }
         }
 
     companion object {
+        private fun isSplitZipPartExtension(ext: String): Boolean =
+            ext.length == 3 && ext[0] == 'z' && ext[1].isDigit() && ext[2].isDigit()
+
         private val THUMBNAIL_EXTENSIONS = setOf(
             "png", "jpg", "jpeg", "webp", "gif", "bmp",
             "mp4", "mkv", "mov", "webm",

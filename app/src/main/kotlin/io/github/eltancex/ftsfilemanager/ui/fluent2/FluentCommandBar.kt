@@ -178,8 +178,8 @@ fun FluentCommandBar(
             )
             FluentIconButton(
                 icon = FluentIcon.Info,
-                contentDescription = "属性与权限",
-                enabled = singleSelection,
+                contentDescription = if (singleSelection) "属性与权限" else "属性与总大小",
+                enabled = hasSelection,
                 onClick = onOpenProperties,
                 modifier = Modifier.testTag("cmd_properties"),
             )
