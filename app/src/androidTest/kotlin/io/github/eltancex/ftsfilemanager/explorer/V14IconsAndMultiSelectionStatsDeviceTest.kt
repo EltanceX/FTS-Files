@@ -131,14 +131,23 @@ class V14IconsAndMultiSelectionStatsDeviceTest {
             )
         }
 
-        // 1. Status bar automatically computes recursive total size (52.0 KiB) for mixed files + folders
+        // 1. Before manual click, status bar shows pending prompt without auto-scanning folders
+        composeRule.waitUntil(timeoutMillis = 6_000L) {
+            composeRule.onAllNodesWithText("已选中 4 项 (16.0 KiB + 2 个文件夹，点击统计)", substring = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("已选中 4 项 (16.0 KiB + 2 个文件夹，点击统计)", substring = true).assertIsDisplayed()
+
+        // 2. Click status summary to trigger recursive calculation on demand
+        composeRule.onNodeWithTag("status_summary").performClick()
+
         composeRule.waitUntil(timeoutMillis = 6_000L) {
             composeRule.onAllNodesWithText("已选中 4 项 (共 52.0 KiB)", substring = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("已选中 4 项 (共 52.0 KiB)", substring = true).assertIsDisplayed()
 
-        // 2. Details pane (on tablet landscape) shows total size card + recursive counts
+        // 3. Details pane (on tablet landscape) shows total size card + recursive counts
         if (composeRule.onAllNodesWithText("所选总大小").fetchSemanticsNodes().isNotEmpty()) {
             composeRule.onNodeWithTag("details_multi_size_card").assertIsDisplayed()
             composeRule.onNodeWithText("6 个文件 · 3 个文件夹", substring = true).assertIsDisplayed()

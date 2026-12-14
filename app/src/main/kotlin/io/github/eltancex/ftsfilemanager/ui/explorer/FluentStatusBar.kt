@@ -39,7 +39,7 @@ data class SelectionSizeState(
     val directFileBytes: Long = 0L,
     val snapshot: FolderSizeSnapshot? = null,
     val isMeasuring: Boolean = false,
-    val isRemoteDeferred: Boolean = false,
+    val isManualPending: Boolean = false,
 )
 
 fun buildSelectionSizeKey(tab: TabState): String {
@@ -85,7 +85,7 @@ fun formatSelectionStatusSegment(
             "  |  已选中 ${selected.size} 项 ($dirCount 个文件夹)"
         }
     }
-    if (matched.isRemoteDeferred) {
+    if (matched.isManualPending) {
         return if (directFileBytes > 0L) {
             "  |  已选中 ${selected.size} 项 (${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹，点击统计)"
         } else {
@@ -103,13 +103,14 @@ fun formatSelectionStatusSegment(
     val snap = matched.snapshot
     if (snap == null || snap.errorMessage != null) {
         return if (directFileBytes > 0L) {
-            "  |  已选中 ${selected.size} 项 (${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹)"
+            "  |  已选中 ${selected.size} 项 (${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹，点击统计)"
         } else {
-            "  |  已选中 ${selected.size} 项 ($dirCount 个文件夹)"
+            "  |  已选中 ${selected.size} 项 ($dirCount 个文件夹，点击统计)"
         }
     }
+    val prefix = if (snap.isCancelled) "已取消 " else "共 "
     val plus = if (snap.errorCount > 0L) "+" else ""
-    return "  |  已选中 ${selected.size} 项 (共 ${PathFormat.formatBytes(snap.logicalBytes)}$plus)"
+    return "  |  已选中 ${selected.size} 项 ($prefix${PathFormat.formatBytes(snap.logicalBytes)}$plus)"
 }
 
 @Composable

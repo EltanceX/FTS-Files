@@ -204,13 +204,32 @@ fun ExplorerScreen(
 
     val focusedSelectionKey = buildSelectionSizeKey(focusedTab)
     var selectionSizeState by remember { mutableStateOf(SelectionSizeState()) }
-    LaunchedEffect(
-        focusedSelectionKey,
-        privilegedState.root.phase,
-        privilegedState.shizuku.phase,
-    ) {
+    var selectionMeasureRequestedKey by remember { mutableStateOf("") }
+    var selectionMeasureRunSeq by remember { mutableIntStateOf(0) }
+
+    fun startManualSelectionSizeMeasure() {
+        val selected = focusedTab.selectedEntries
+        if (selected.isEmpty() || focusedSelectionKey.isEmpty()) return
+        selectionMeasureRequestedKey = focusedSelectionKey
+        selectionMeasureRunSeq++
+    }
+
+    fun cancelManualSelectionSizeMeasure() {
+        selectionMeasureRequestedKey = ""
+        val cur = selectionSizeState
+        if (cur.selectionKey == focusedSelectionKey && cur.isMeasuring) {
+            selectionSizeState = cur.copy(
+                snapshot = (cur.snapshot ?: FolderSizeSnapshot()).copy(isCancelled = true, isCompleted = true),
+                isMeasuring = false,
+                isManualPending = false,
+            )
+        }
+    }
+
+    LaunchedEffect(focusedSelectionKey) {
         val selected = focusedTab.selectedEntries
         if (selected.isEmpty() || focusedSelectionKey.isEmpty()) {
+            selectionMeasureRequestedKey = ""
             selectionSizeState = SelectionSizeState()
             return@LaunchedEffect
         }
@@ -221,6 +240,7 @@ fun ExplorerScreen(
             .mapNotNull { it.sizeBytes }
             .sum()
         if (dirCount == 0) {
+            selectionMeasureRequestedKey = ""
             selectionSizeState = SelectionSizeState(
                 selectionKey = focusedSelectionKey,
                 itemCount = selected.size,
@@ -234,14 +254,11 @@ fun ExplorerScreen(
                     isCompleted = true,
                 ),
                 isMeasuring = false,
-                isRemoteDeferred = false,
+                isManualPending = false,
             )
-            return@LaunchedEffect
-        }
-        val backend = focusedTab.backend
-        val privDisconnected = (backend == AccessBackend.ROOT && !privilegedState.root.isConnected) ||
-            (backend == AccessBackend.SHIZUKU && !privilegedState.shizuku.isConnected)
-        if (backend.isRemote || privDisconnected) {
+        } else {
+            // Never auto-crawl folders on selection; wait for explicit user click
+            selectionMeasureRequestedKey = ""
             selectionSizeState = SelectionSizeState(
                 selectionKey = focusedSelectionKey,
                 itemCount = selected.size,
@@ -250,10 +267,24 @@ fun ExplorerScreen(
                 directFileBytes = directFileBytes,
                 snapshot = null,
                 isMeasuring = false,
-                isRemoteDeferred = true,
+                isManualPending = true,
             )
+        }
+    }
+
+    LaunchedEffect(focusedSelectionKey, selectionMeasureRequestedKey, selectionMeasureRunSeq) {
+        if (selectionMeasureRunSeq == 0 || selectionMeasureRequestedKey != focusedSelectionKey || focusedSelectionKey.isEmpty()) {
             return@LaunchedEffect
         }
+        val selected = focusedTab.selectedEntries
+        if (selected.isEmpty()) return@LaunchedEffect
+        val dirCount = selected.count { it.isDirectory }
+        val fileCount = selected.size - dirCount
+        val directFileBytes = selected.asSequence()
+            .filter { !it.isDirectory }
+            .mapNotNull { it.sizeBytes }
+            .sum()
+        val backend = focusedTab.backend
 
         selectionSizeState = SelectionSizeState(
             selectionKey = focusedSelectionKey,
@@ -263,9 +294,8 @@ fun ExplorerScreen(
             directFileBytes = directFileBytes,
             snapshot = null,
             isMeasuring = true,
-            isRemoteDeferred = false,
+            isManualPending = false,
         )
-        delay(150L)
         folderSizeEngine.measureEntries(selected, backend).collect { snap ->
             selectionSizeState = SelectionSizeState(
                 selectionKey = focusedSelectionKey,
@@ -275,7 +305,7 @@ fun ExplorerScreen(
                 directFileBytes = directFileBytes,
                 snapshot = snap,
                 isMeasuring = !snap.isCompleted,
-                isRemoteDeferred = false,
+                isManualPending = false,
             )
         }
     }
@@ -1479,8 +1509,9 @@ fun ExplorerScreen(
                             isPathPinned = ::isQuickPinned,
                             onTogglePinPath = ::toggleQuickAccessPin,
                             measureFolderSize = folderSizeEngine::measureDirectory,
-                            measureEntriesSize = folderSizeEngine::measureEntries,
                             selectionSize = selectionSizeState,
+                            onStartSelectionSizeMeasure = ::startManualSelectionSizeMeasure,
+                            onCancelSelectionSizeMeasure = ::cancelManualSelectionSizeMeasure,
                             loadEntryDetails = controller.repository::loadEntryDetails,
                             loadThumbnail = loadThumbnail,
                             modifier = Modifier.width(292.dp),
@@ -1573,7 +1604,14 @@ fun ExplorerScreen(
                 },
                 onSelectViewMode = controller::setViewMode,
                 selectionSize = selectionSizeState,
-                onClickSelectionStats = { controller.openPropertiesDialog() },
+                onClickSelectionStats = {
+                    val cur = selectionSizeState
+                    if (cur.selectionKey == focusedSelectionKey && (cur.isManualPending || cur.snapshot?.errorMessage != null)) {
+                        startManualSelectionSizeMeasure()
+                    } else if (!cur.isMeasuring) {
+                        controller.openPropertiesDialog()
+                    }
+                },
             )
         }
 

@@ -83,8 +83,9 @@ fun FluentDetailsPane(
     isPathPinned: (String, AccessBackend) -> Boolean = { _, _ -> false },
     onTogglePinPath: ((path: String, label: String, backend: AccessBackend) -> Unit)? = null,
     measureFolderSize: ((String, AccessBackend) -> Flow<FolderSizeSnapshot>)? = null,
-    measureEntriesSize: ((List<FsEntry>, AccessBackend) -> Flow<FolderSizeSnapshot>)? = null,
     selectionSize: SelectionSizeState? = null,
+    onStartSelectionSizeMeasure: (() -> Unit)? = null,
+    onCancelSelectionSizeMeasure: (() -> Unit)? = null,
     loadEntryDetails: suspend (FsEntry, AccessBackend) -> EntryPreviewDetails,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
@@ -430,7 +431,8 @@ fun FluentDetailsPane(
                     dirCount = dirCount,
                     directFileBytes = totalFileBytes,
                     selectionSize = selectionSize,
-                    measureEntriesSize = measureEntriesSize,
+                    onStartMeasure = onStartSelectionSizeMeasure,
+                    onCancelMeasure = onCancelSelectionSizeMeasure,
                 )
                 DetailMetaBlock("所在目录", tab.path, monospace = true)
             }
@@ -482,7 +484,8 @@ private fun DetailsMultiSelectionSizeSection(
     dirCount: Int,
     directFileBytes: Long,
     selectionSize: SelectionSizeState?,
-    measureEntriesSize: ((List<FsEntry>, AccessBackend) -> Flow<FolderSizeSnapshot>)?,
+    onStartMeasure: (() -> Unit)?,
+    onCancelMeasure: (() -> Unit)?,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -490,27 +493,10 @@ private fun DetailsMultiSelectionSizeSection(
     val numFmt = remember { NumberFormat.getIntegerInstance(Locale.US) }
     val currentKey = buildSelectionSizeKey(tab)
 
-    var manualRunning by remember(currentKey) { mutableStateOf(false) }
-    var manualRunSeq by remember(currentKey) { mutableIntStateOf(0) }
-    var manualStats by remember(currentKey) { mutableStateOf<FolderSizeSnapshot?>(null) }
-
-    if (measureEntriesSize != null) {
-        LaunchedEffect(currentKey, manualRunSeq, manualRunning) {
-            if (!manualRunning) return@LaunchedEffect
-            measureEntriesSize(selected, tab.backend).collect { snap ->
-                manualStats = snap
-                if (snap.isCompleted) {
-                    manualRunning = false
-                }
-            }
-            manualRunning = false
-        }
-    }
-
     val matchedShared = selectionSize?.takeIf { it.selectionKey == currentKey && currentKey.isNotEmpty() }
-    val activeStats = manualStats ?: matchedShared?.snapshot
-    val isMeasuring = manualRunning || (manualStats == null && matchedShared?.isMeasuring == true)
-    val isRemoteDeferred = manualStats == null && !manualRunning && matchedShared?.isRemoteDeferred == true
+    val activeStats = matchedShared?.snapshot
+    val isMeasuring = matchedShared?.isMeasuring == true
+    val isManualPending = matchedShared?.isManualPending == true
 
     Column(
         modifier = Modifier
@@ -531,26 +517,19 @@ private fun DetailsMultiSelectionSizeSection(
                 text = "所选总大小",
                 style = typography.captionStrong.copy(color = colors.textPrimary),
             )
-            if (dirCount > 0 && measureEntriesSize != null) {
-                if (manualRunning) {
+            if (dirCount > 0 && onStartMeasure != null) {
+                if (isMeasuring && onCancelMeasure != null) {
                     FluentButton(
                         label = "取消",
                         variant = FluentButtonVariant.STANDARD,
-                        onClick = {
-                            manualRunning = false
-                            manualStats = (manualStats ?: FolderSizeSnapshot()).copy(isCancelled = true, isCompleted = true)
-                        },
+                        onClick = onCancelMeasure,
                         modifier = Modifier.testTag("details_multi_stats_cancel"),
                     )
-                } else if (!isMeasuring) {
+                } else {
                     FluentButton(
                         label = if (activeStats == null) "统计大小" else "重新统计",
                         variant = FluentButtonVariant.STANDARD,
-                        onClick = {
-                            manualStats = null
-                            manualRunSeq++
-                            manualRunning = true
-                        },
+                        onClick = onStartMeasure,
                         modifier = Modifier.testTag("details_multi_stats_start"),
                     )
                 }
@@ -599,7 +578,7 @@ private fun DetailsMultiSelectionSizeSection(
                     style = typography.micro.copy(color = colors.accent),
                 )
             }
-            isRemoteDeferred -> {
+            isManualPending -> {
                 if (directFileBytes > 0L) {
                     BasicText(
                         text = "已选文件 ${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹",
@@ -607,14 +586,14 @@ private fun DetailsMultiSelectionSizeSection(
                     )
                 }
                 BasicText(
-                    text = "远程或未连接特权目录不自动递归遍历，点击“统计大小”按需计算",
+                    text = "点击“统计大小”按需递归统计，不阻塞日常浏览",
                     style = typography.micro.copy(color = colors.textSecondary),
                 )
             }
             else -> {
                 BasicText(
-                    text = "已选文件 ${PathFormat.formatBytes(directFileBytes)} + $dirCount 个文件夹",
-                    style = typography.monoCaption.copy(color = colors.textPrimary),
+                    text = "点击“统计大小”按需递归统计，不阻塞日常浏览",
+                    style = typography.micro.copy(color = colors.textSecondary),
                 )
             }
         }

@@ -175,18 +175,18 @@ class V14IconsAndMultiSelectionStatsTest {
             formatSelectionStatusSegment(listOf(f1, d1), completed, key),
         )
 
-        // Remote deferred
-        val remoteDeferred = SelectionSizeState(
+        // Manual trigger pending (folders never auto-crawled on selection)
+        val manualPending = SelectionSizeState(
             selectionKey = key,
             itemCount = 2,
             selectedFileCount = 1,
             selectedDirCount = 1,
             directFileBytes = 2048L,
-            isRemoteDeferred = true,
+            isManualPending = true,
         )
         assertEquals(
             "  |  已选中 2 项 (2.0 KiB + 1 个文件夹，点击统计)",
-            formatSelectionStatusSegment(listOf(f1, d1), remoteDeferred, key),
+            formatSelectionStatusSegment(listOf(f1, d1), manualPending, key),
         )
     }
 
