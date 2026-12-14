@@ -1,6 +1,6 @@
 # FTS Files (FTS File Manager)
 
-[![Release](https://img.shields.io/badge/release-v1.3.0-0067C0?style=flat-square)](https://github.com/EltanceX/FTS-Files/releases/tag/v1.3.0)
+[![Release](https://img.shields.io/badge/release-v1.4.0-0067C0?style=flat-square)](https://github.com/EltanceX/FTS-Files/releases/tag/v1.4.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Stack](https://img.shields.io/badge/Kotlin%20%2B%20Compose%20%2B%20C%2B%2B20-7F52FF?style=flat-square)](#核心特性)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)](LICENSE)
@@ -15,22 +15,22 @@
 | :---: | :---: |
 | ![亮色模式实机截图](docs/images/screenshot-light-explorer.png) | ![暗色模式开发者权限弹窗](docs/images/screenshot-dark-permissions.png) |
 
-> 以上截图均采自 **Xiaomi Pad（Android 16 / API 36，3048×2032，KernelSU）** 上运行的 R8 混淆 Release 版（`v1.3.0` `arm64-v8a` 含 SMB/SFTP/FTP/FTPS、内置 Hex 编辑器、音乐播放器与 APK 提取器为 `6.31 MB`）。
+> 以上截图均采自 **Xiaomi Pad（Android 16 / API 36，3048×2032，KernelSU）** 上运行的 R8 混淆 Release 版（`v1.4.0` `arm64-v8a` 含内置 120Hz 终端、高级 ZIP/7z/tar.bz2/tar.xz 归档、SMB/SFTP/FTP/FTPS、Hex 编辑器、音乐播放器与 APK 提取器为 `7.02 MB`）。
 
 ---
 
 ## 核心特性
 
 ### 1. Win11 24H2 Fluent 2 平板优先界面与双模交互
-- **零第三方 UI 控件依赖**：自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 矢量图标集（含高辨识度音视频专属徽标）与完整桌面级控件（融合式多标签栏、分段面包屑与 `Ctrl+L` 路径编辑、命令栏、可折叠导航树、可调列宽详情表 / 紧凑列表 / 大图标网格、右侧详情预览栏、状态栏与浮层菜单）。
+- **零第三方 UI 控件依赖**：自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 矢量图标集（含高辨识度音视频、压缩归档与 APK 专属徽标）与完整桌面级控件（融合式多标签栏、分段面包屑与 `Ctrl+L` 路径编辑、命令栏、可折叠导航树、可调列宽详情表 / 紧凑列表 / 大图标网格、右侧详情预览栏、状态栏多选总大小统计与浮层菜单）。
 - **0ms 即时响应 & 持久化键鼠/触控双模**：窗口级硬件键盘事件分发保障蓝牙键盘 `Ctrl+*` 100% 稳定触发，支持方向键 / `Shift+方向键` / `Home` / `End` / `PageUp` / `PageDown` 焦点导航与 `Enter` 直达打开、悬停高亮、0ms 单击选中 / 双击打开、`Ctrl`/`Shift` 多选、右键菜单与鼠标空白区矩形框选；触控模式支持单击直达、复选框多选与平滑滚动，**模式切换支持持久化，重启后自动恢复**。
 - **双栏 Split View、系统级拖拽与多窗口**：支持左右分栏拖拽比例、文件行/网格直接起拖（Win11 圆角计数浮卡阴影）、拖入子文件夹/侧栏导航/快速访问（拖拽即固定）/面包屑/标签栏，支持通过 `SelectedDocumentsProvider`（`DRAG_FLAG_GLOBAL_URI_READ`）与外部应用/多窗口双向拖出与拖入文件。
-- **设置中心、版本详情与默认打开方式 (`Ctrl+,`)**：支持浅色/深色/跟随系统主题、沉浸式状态栏全屏铺满、启动时恢复上次标签页与双栏会话（或每次重置默认标签页）、快速访问项固定排序、按文件类型默认打开规则管理，以及二级「版本详情」页（运行环境诊断复制、离线更新日志与 GitHub Releases 外部跳转）。
+- **设置中心、版本详情、默认打开方式与优雅退出 (`Ctrl+,`)**：支持浅色/深色/跟随系统主题、沉浸式状态栏全屏铺满、启动时恢复上次标签页与双栏会话（或每次重置默认标签页）、快速访问项固定排序、按文件类型默认打开规则管理、二级「版本详情」页（运行环境诊断复制、离线更新日志与 GitHub Releases 外部跳转），以及底部「退出程序」一键优雅停止全部会话/后台服务并释放资源。
 
 ### 2. C++20 高性能原生 VFS、递归统计、搜索与实时监听
 - **`FTS1` 原生目录列表协议**：通过 C++20 `opendir`/`readdir` + `fstatat(AT_SYMLINK_NOFOLLOW)` 打包紧凑小端二进制包跨 JNI 回传，万级目录流畅浏览且彻底杜绝符号链接死循环。
 - **`FTS2` 递归高速搜索引擎**：迭代式 BFS + 未命中常规文件跳过 `fstatat` + `(st_dev, st_ino)` 防环，支持关键词 / 通配符 (`*?`) / 正则 / 体积 / 类型过滤与随时中止，且通过匿名管道同样适用于 Root 与 Shizuku 目录；目录过滤框同步支持 `*.kt`、`ext:apk,zip`、`type:dir`、`>10m` 等组合语法。
-- **`FTS3` 文件夹大小递归统计**：C++20 迭代式 BFS + `(st_dev, st_ino)` 硬链接去重与环路防护，经 64 字节管道流式实时回传逻辑大小、磁盘占用空间与文件/目录/链接数，支持随时中止并完整覆盖普通存储、Shizuku 与 Root 目录（集成于属性弹窗与右侧详情栏）。
+- **`FTS3` 文件夹大小递归统计与多选总大小统计**：C++20 迭代式 BFS + `(st_dev, st_ino)` 硬链接去重与环路防护，经 64 字节管道流式实时回传逻辑大小、磁盘占用空间与文件/目录/链接数，支持随时中止并完整覆盖普通存储、Shizuku 与 Root 目录（集成于属性弹窗、右侧详情栏及状态栏多选总大小统计——含文件夹时仅手动点击后触发）。
 - **Linux `inotify` 活跃目录自动刷新**：底层基于 `inotify` + `eventfd` 监听当前活跃普通目录，外部（如 ADB shell）修改文件后 1 秒内自动刷新，切换目录立即释放 watch。
 
 ### 3. 安全隔离的超级用户后端（Ordinary-first）与特权 APK 安装
@@ -46,8 +46,9 @@
 
 ### 5. 文件任务引擎、内置外部打开选择器与开发者工具链
 - **内置「外部打开」应用选择器 & 默认规则**：Fluent 2 选择器聚合内置打开方式与外部已安装应用真实图标，支持 MIME 分类筛选与勾选「始终使用此方式打开 `.xxx` 文件」，记住后一键直达（卸载自动清理回退）。
-- **流式文件操作与前台服务**：支持新建、重命名、复制、剪切/移动（同卷 `renameat2` 快路径 + 跨卷流式拷贝）、删除（Root 路径二次警告）、同名冲突决策（替换/跳过/保留两者 + 应用到全部）、暂停/取消与 `dataSync` 前台任务浮窗。
-- **压缩归档虚拟浏览、解压与打包**：零额外依赖支持 `.zip` / `.apk` / `.jar` / `.tar` / `.tar.gz` / `.tgz` / `.gz` 虚拟目录浏览、单选/全量解压及 `.zip`/`.tar.gz`/`.tar` 打包（完整兼容 POSIX `ustar` + PAX 长路径/UTF-8，内置 Zip-Slip / Tar-Slip 防护）。
+- **流式文件操作、撤销/重做 (`Ctrl+Z` / `Ctrl+Y`) 与前台服务**：支持新建、重命名、复制、剪切/移动（同卷 `renameat2` 快路径 + 跨卷流式拷贝）、删除（Root 路径二次警告）、同名冲突决策（替换/跳过/保留两者 + 应用到全部）、暂停/取消与 `dataSync` 前台任务浮窗；单文件/原子批量重命名、移动、复制（带修改校验防误删）与新建空文件/目录支持内存级双栈撤销与重做。
+- **高级压缩归档虚拟浏览、解压与打包（纯 Apache-2.0 / 0BSD）**：支持 `.zip` / `.apk` / `.jar` / `.7z` / `.tar` / `.tar.gz` / `.tgz` / `.gz` / `.tar.bz2` / `.bz2` / `.tar.xz` / `.xz` 虚拟目录浏览、单选/全量解压与多格式打包；ZIP 支持 6 档压缩级别、AES-256 / AES-128 / ZipCrypto 密码加密与自定义分卷（`.z01..zip`），以及加密归档密码解锁弹窗（内置全格式 Zip-Slip / Tar-Slip 防护）。
+- **内置 120Hz 单 Canvas 终端模拟器 (`` Ctrl+` ``)**：零第三方 UI 控件依赖，自研纯 Kotlin 零分配 VT100 / xterm-256color / TrueColor 终端仿真器 + 单 Canvas 批渲染视图，原生支持本地 C++20 NDK PTY、已连 Root / Shizuku AIDL 零拷贝 PTY 与已连 SFTP SSH `ChannelShell`；具备多标签会话、底部保活迷你胶囊、平板快捷功能键栏、点击自动弹出输入法与零回弹 120Hz IME 动画。
 - **单遍多算法校验和与比对**：单遍流式计算 `CRC32` / `MD5` / `SHA-1` / `SHA-256` / `SHA-512`，粘贴预期哈希自动识别算法并校验一致/不匹配。
 - **内置高性能文本编辑器、Hex 编辑器、图像查看器、音乐播放器与安装包提取器**：
   - **内置文本编辑器**：采用原生 `DynamicLayout` 增量排版引擎，内建 `O(可见行)` 同步行号槽、异步防抖语法着色、超长单行极速纯文本保护与一键 **格式化 XML / JSON**、右侧可拖拽 Win11 滚动条与 `OverScroller` 惯性快滑、查找/替换（`Ctrl+F` / `Ctrl+H`）、合并撤销/重做、UTF-8 BOM 与 LF/CRLF 保留；保存采用内存备份 + 原地 FD 覆写（`O_WRONLY | O_TRUNC`），完整保留原有 `inode`、POSIX 权限、`UID:GID` 与 `SELinux Context`；超阈值（可配 `1–8 MiB`）自动降级至只读分页查看器。
@@ -60,16 +61,17 @@
 
 ---
 
-## 真机性能实测（v1.3.0）
+## 真机性能实测（v1.4.0）
 
 实测设备：Xiaomi Pad `24018RPACC`（Android 16 / API 36，`arm64-v8a`，3048×2032，120Hz，KernelSU）。
 
 | 指标 | 实测结果 | 备注 |
 | --- | --- | --- |
-| Release APK 体积 (`arm64-v8a`) | **`6.31 MB`** | R8 混淆 + 资源收缩（`x86_64` `6.30 MB` / `universal` `7.35 MB`） |
-| Release 冷启动耗时（3 次中位数） | **`215 ms`** | `am start -W`（`244 / 215 / 211 ms`） |
-| Release 内存占用（Dalvik / Native Heap） | **`5.9 MiB` / `10.5 MiB`** | 3048×2032 屏 Total PSS `134.4 MiB` |
-| Release 冷启动快速滑动帧耗 | **`9 ms`（掉帧 `0.40%`）** | 250 帧 `90th=12ms` / `95th=13ms` / `99th=17ms` |
+| Release APK 体积 (`arm64-v8a`) | **`7.02 MB`** | R8 混淆 + 资源收缩 + 16 KB ELF 对齐（`x86_64` `7.01 MB` / `universal` `8.06 MB`） |
+| Release 冷启动耗时（3 次中位数） | **`253 ms`** | `am start -W`（`255 / 253 / 235 ms`） |
+| Release 内存占用（Dalvik / Native Heap） | **`7.0 MiB` / `13.2 MiB`** | 3048×2032 屏 Total PSS `142.5 MiB` |
+| 内置终端 120Hz 快速上下滑动 | **`0.00%` 掉帧（P50 `4.31 ms`）** | 220 帧 `0` 掉帧，自研纯 Kotlin VT + 单 Canvas 批渲染 |
+| 内置终端软键盘弹出 / 收回动画 | **`0.00%` 掉帧（0 px 回弹）** | 134 帧 `0` 掉帧，窗口内单管线 `WindowInsets` 零重排 |
 | 内置 Hex 编辑器 120Hz 连续快滑 | **`P50 12–13ms` / `P90 16–17ms`** | `Canvas.drawGlyphs` + `64 KiB` 滑动块缓存，大文件零白屏 |
 | 内置文本编辑器 24K XML 惯性快滑 | **`11 ms`（掉帧 `1.76%`）** | 170 帧 `90th=16ms`，原生 `DynamicLayout` + `OverScroller` |
 | 10,000 文件目录列表 (`FTS1`) | **`342 ms`** | 3 次中位数（C++20 原生协议） |
@@ -77,7 +79,7 @@
 | 64 MiB 流式拷贝速率 | **`313.7 MiB/s`**（`204 ms`） | 运行堆内存仅 `16 MiB` |
 | 64 MiB 单遍 5 算法哈希 | **`247.1 MiB/s`**（`259 ms`） | CRC32 + MD5 + SHA-1/256/512 |
 
-完整压测数据与自动化测试清单（`93` 项 JVM 单元测试 + `44` 项真机仪器化测试）见 [v1.3.0 发布验收报告](docs/v1.3-release-acceptance.md)、[v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)、[v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md) 与 [v1.0.0 发布验收报告](docs/phase6-v1-release-acceptance.md)。
+完整压测数据与自动化测试清单（`112` 项 JVM 单元测试 + `52` 项真机仪器化测试）见 [v1.4.0 发布验收报告](docs/v1.4-release-acceptance.md)、[v1.3.0 发布验收报告](docs/v1.3-release-acceptance.md)、[v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)、[v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md) 与 [v1.0.0 发布验收报告](docs/phase6-v1-release-acceptance.md)。
 
 ---
 
@@ -92,6 +94,8 @@
 | `Ctrl+Shift+S` | 开启或关闭双栏 Split View |
 | `Alt+←` / `Alt+→` / `Backspace` | 后退 / 前进 / 上一级目录 |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` | 复制 / 剪切 / 粘贴 / 全选 |
+| `Ctrl+Z` / `Ctrl+Y` | 撤销 / 重做最近的文件操作（重命名、移动、复制、新建） |
+| `` Ctrl+` `` | 在当前目录打开内置 120Hz 终端模拟器（本地 / Root / Shizuku / SSH） |
 | `Ctrl+Shift+N` / `F2` / `Ctrl+R` / `Del` | 新建文件夹 / 重命名 / 正则批量重命名 / 删除 |
 | `Alt+Enter` | 打开属性、文件夹大小统计与开发者权限 (`chmod`/`chown`/`SELinux`) |
 | `Ctrl+,` | 打开 Fluent 2 设置中心（外观、沉浸式状态栏、启动会话、默认打开方式） |
@@ -119,10 +123,10 @@
   -AndroidSdk 'I:\Software\Android\SDK' `
   -Jdk 'D:\Software Environment\java21'
 
-# 2. 构建 Debug APK、运行 JVM 单元测试（93 项）与 Android Lint
+# 2. 构建 Debug APK、运行 JVM 单元测试（112 项）与 Android Lint
 ./gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
-# 3. 构建 v1.3.0 R8 Release 分 ABI + Universal APK 并生成 SHA256SUMS.txt
+# 3. 构建 v1.4.0 R8 Release 分 ABI + Universal APK 并生成 SHA256SUMS.txt
 #    （可选配置环境变量 FTS_KEYSTORE_PATH / FTS_KEYSTORE_PASSWORD / FTS_KEY_ALIAS / FTS_KEY_PASSWORD 使用正式发布签名）
 ./tools/build-release-apks.ps1
 
@@ -140,6 +144,7 @@ adb -s '<device-id>' shell am start -W -n io.github.eltancex.ftsfilemanager/.Mai
 ## 文档索引
 
 - [文档总目录](docs/README.md)
+- [v1.4 路线图与实施文档](docs/v1.4-plan.md)：[Step 1 退出程序与文件撤销/重做](docs/v1.4-step1-undo-exit.md) · [Step 2 压缩包功能拓展](docs/v1.4-step2-archive-expansion.md) · [Step 3 内置 120Hz 终端模拟器](docs/v1.4-step3-terminal.md) · [v1.4.0 发布验收报告](docs/v1.4-release-acceptance.md)
 - [v1.3 路线图与实施文档](docs/v1.3-plan.md)：[Step 1 Root 加固、诊断导出与交互模式持久化](docs/v1.3-step1-root-diagnostics-input.md) · [Step 2 安装包提取器](docs/v1.3-step2-app-extractor.md) · [Step 3 内置 Hex 编辑器](docs/v1.3-step3-hex-editor.md) · [Step 4 内置音乐播放器与音视频图标](docs/v1.3-step4-music-player.md) · [v1.3.0 发布验收报告](docs/v1.3-release-acceptance.md)
 - [v1.2 路线图与实施文档](docs/v1.2-plan.md)：[Step 1 键鼠与 Issue #2](docs/v1.2-step1-input-issue2.md) · [Step 2 特权 APK 安装](docs/v1.2-step2-privileged-apk-install.md) · [Step 3 内置打开选择器](docs/v1.2-step3-open-with-defaults.md) · [Step 4 SMB/SFTP 远程存储](docs/v1.2-step4-sftp-smb.md) · [v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)
 - [v1.1 路线图与实施文档](docs/v1.1-plan.md)：[Step 1 设置与会话](docs/v1.1-step1-settings-session.md) · [Step 2 快速访问与文件夹统计](docs/v1.1-step2-quickaccess-folder-stats.md) · [Step 3 系统级拖拽](docs/v1.1-step3-system-drag-drop.md) · [Step 4 文本编辑器与图片查看器](docs/v1.1-step4-editor-image-viewer.md) · [v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md)

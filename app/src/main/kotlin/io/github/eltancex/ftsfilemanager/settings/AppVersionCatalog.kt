@@ -60,6 +60,18 @@ object AppVersionCatalog {
 
     val releaseHistory: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            version = "v1.4.0",
+            title = "内置 120Hz 终端模拟器、高级压缩包拓展与文件操作撤销/重做",
+            summary = "新增零三方 UI 依赖的 120Hz 单 Canvas 内置终端模拟器、高级 ZIP/7z/tar.bz2/tar.xz 归档引擎、文件操作撤销/重做与设置页优雅退出。",
+            highlights = listOf(
+                "新增内置 120Hz 终端模拟器：自研纯 Kotlin VT100/xterm-256color 终端引擎 + 单 Canvas 批渲染视图，原生支持本地 C++20 PTY、已连 Root/Shizuku 零拷贝 PTY 与 SFTP SSH Shell，具备多标签、底部保活胶囊、点击自动弹出输入法与零回弹 IME 动画",
+                "拓展压缩包引擎（纯 Apache-2.0 / 0BSD）：ZIP 新增 6 档压缩级别、AES-256 / AES-128 / ZipCrypto 加密与分卷打包解压（.z01..zip），新增 .7z、.tar.bz2 / .bz2、.tar.xz / .xz 虚拟浏览、解压与打包，并支持加密归档密码解锁",
+                "新增文件操作撤销/重做（Ctrl+Z / Ctrl+Y）：覆盖单个与原子批量重命名、移动、复制（带修改校验防误删保护）及新建空文件/目录，集成于命令栏与底部快捷撤销条",
+                "设置菜单新增「退出程序」按钮，执行完整优雅关闭链（终止终端会话、释放音乐播放器与任务、断开 Root/Shizuku/远程连接并持久化状态）",
+                "为压缩包与 APK 安装包配备高辨识度专属默认图标，并在多选文件/文件夹时新增状态栏总大小统计（含文件夹时仅在手动点击后启动统计）",
+            ),
+        ),
+        AppReleaseNote(
             version = "v1.3.0",
             title = "内置 Hex 编辑器、音乐播放器、APK 提取与 Root 管道加固",
             summary = "新增内置大文件原地 Hex 编辑器、音乐播放器与底部迷你条、用户/系统安装包提取，全面加固 Android 11/12 Root 稳定性并持久化交互模式。",
