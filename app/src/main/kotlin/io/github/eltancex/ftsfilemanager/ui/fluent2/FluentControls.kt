@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -428,6 +429,7 @@ fun FluentTextBox(
     trailingClear: Boolean = false,
     singleLine: Boolean = true,
     monospace: Boolean = false,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
@@ -465,6 +467,7 @@ fun FluentTextBox(
                 textStyle = textStyle,
                 singleLine = singleLine,
                 cursorBrush = SolidColor(colors.accent),
+                visualTransformation = visualTransformation,
                 keyboardOptions = keyboardOptions,
                 keyboardActions = keyboardActions,
                 modifier = inputModifier.fillMaxWidth(),

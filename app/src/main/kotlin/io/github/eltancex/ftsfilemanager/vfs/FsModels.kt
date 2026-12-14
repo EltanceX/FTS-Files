@@ -57,7 +57,7 @@ data class FsEntry(
                 "kt", "kts", "java", "cpp", "cc", "h", "hpp", "c", "py", "rs", "sh", "ps1", "xml", "json", "toml", "yaml", "yml" ->
                     FileIconCategory.CODE
                 "md", "txt", "log", "csv", "conf", "prop" -> FileIconCategory.DOCUMENT
-                "zip", "tar", "gz", "xz", "zst", "7z", "rar" -> FileIconCategory.ARCHIVE
+                "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "zst", "7z", "rar", "z01" -> FileIconCategory.ARCHIVE
                 "png", "jpg", "jpeg", "jfif", "webp", "svg", "gif", "bmp", "heic", "heif", "avif", "ico" ->
                     FileIconCategory.IMAGE
                 "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr", "mid", "midi", "mka", "weba", "wma", "alac", "ape", "aiff", "aif" ->

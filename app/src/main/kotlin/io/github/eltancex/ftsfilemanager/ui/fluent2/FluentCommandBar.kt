@@ -403,7 +403,7 @@ fun FluentCommandBar(
                         ),
                         FluentMenuEntry(
                             id = "dev_create_archive",
-                            label = "打包压缩 (.zip / .tar.gz)",
+                            label = "打包压缩 (.zip / .7z / .tar.*)",
                             icon = FluentIcon.FolderAdd,
                             enabled = hasSelection && !isReadOnlyMount,
                             onClick = onOpenCreateArchive,

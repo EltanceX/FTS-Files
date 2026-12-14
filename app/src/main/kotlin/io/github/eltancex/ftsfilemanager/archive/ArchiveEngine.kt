@@ -3,35 +3,62 @@ package io.github.eltancex.ftsfilemanager.archive
 import io.github.eltancex.ftsfilemanager.jobs.DefaultPosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.exception.ZipException
+import net.lingala.zip4j.io.outputstream.SplitOutputStream
+import net.lingala.zip4j.io.outputstream.ZipOutputStream as Zip4jOutputStream
+import net.lingala.zip4j.model.ZipParameters
+import net.lingala.zip4j.model.enums.AesKeyStrength
+import net.lingala.zip4j.model.enums.CompressionLevel
+import net.lingala.zip4j.model.enums.CompressionMethod
+import net.lingala.zip4j.model.enums.EncryptionMethod
+import org.apache.commons.compress.PasswordRequiredException
+import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
+import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.archivers.sevenz.SevenZMethod
+import org.apache.commons.compress.archivers.sevenz.SevenZMethodConfiguration
+import org.apache.commons.compress.archivers.sevenz.SevenZOutputFile
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream
+import org.tukaani.xz.LZMA2Options
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.CRC32
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
 
 /**
- * Pure Kotlin ZIP / APK / TAR / TAR.GZ / GZ archive reader, extractor, and creator.
- * Features:
- * - Strict Zip-Slip / Tar-Slip canonical path validation
- * - POSIX ustar + PAX extended UTF-8 header support
- * - Cooperative cancellation & streaming progress updates
- * - Works on both Ordinary and Root/Shizuku files via PosixOpsAdapter streams
+ * Multi-format archive engine supporting:
+ * - ZIP / APK / Split ZIP (.z01..zip): compression levels, AES-256 / AES-128 / ZipCrypto encryption,
+ *   split archive creation & merged extraction via Zip4j (Apache-2.0)
+ * - 7Z (.7z): listing, extraction (incl. encrypted), and creation (COPY / LZMA2 safe presets)
+ * - TAR, TAR.GZ (.tgz), TAR.BZ2 (.tbz2), TAR.XZ (.txz), plus single .gz / .bz2 / .xz streams
+ * - Strict Zip-Slip / Tar-Slip canonical path validation on every format
+ * - Cooperative cancellation, streaming progress updates, and PosixOpsAdapter multi-backend support
  */
 class ArchiveEngine(
     private val chunkSize: Int = 128 * 1024,
 ) {
+    private val isWindowsHost: Boolean =
+        System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT).contains("win")
+
     fun listEntries(
         archivePath: String,
         ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
+        password: String? = null,
     ): ArchiveListing {
         val normArchive = normInputPath(archivePath)
         val fileName = PathFormat.fileName(normArchive)
@@ -41,29 +68,86 @@ class ArchiveEngine(
         val entries = ArrayList<ArchiveEntryInfo>()
         var totalUncompressed = 0L
         var totalCompressed = 0L
+        var anyEncrypted = false
+        var isSplitArchive = false
+        var splitVolumeCount = 1
 
         when (format) {
             ArchiveFormat.ZIP -> {
-                ops.openInputStream(archivePath).use { raw ->
-                    ZipInputStream(BufferedInputStream(raw, chunkSize)).use { zis ->
-                        while (true) {
-                            val ze = zis.nextEntry ?: break
-                            val norm = normalizeEntryPath(ze.name)
+                withRandomAccessArchiveFile(archivePath, ops, includeSplitZipSiblings = true) { hostFile ->
+                    val zf = ZipFile(hostFile)
+                    if (!password.isNullOrEmpty()) {
+                        zf.setPassword(password.toCharArray())
+                    }
+                    zf.use { zipFile ->
+                        isSplitArchive = zipFile.isSplitArchive
+                        if (isSplitArchive) {
+                            splitVolumeCount = runCatching { zipFile.splitZipFiles.size }.getOrDefault(1).coerceAtLeast(1)
+                        }
+                        val headers = try {
+                            zipFile.fileHeaders
+                        } catch (e: ZipException) {
+                            throw mapZipException(e, password)
+                        }
+                        for (fh in headers) {
+                            val norm = normalizeEntryPath(fh.fileName)
                             if (norm.isNotEmpty()) {
-                                val size = ze.size.takeIf { it >= 0L } ?: 0L
-                                val comp = ze.compressedSize.takeIf { it >= 0L } ?: -1L
+                                val size = fh.uncompressedSize.coerceAtLeast(0L)
+                                val comp = fh.compressedSize.takeIf { it >= 0L } ?: -1L
+                                if (fh.isEncrypted) anyEncrypted = true
                                 entries += ArchiveEntryInfo(
                                     normalizedPath = norm,
-                                    isDirectory = ze.isDirectory || ze.name.endsWith("/"),
+                                    isDirectory = fh.isDirectory || fh.fileName.endsWith("/"),
                                     uncompressedSize = size,
                                     compressedSize = comp,
-                                    modifiedEpochMs = ze.time.coerceAtLeast(0L),
+                                    modifiedEpochMs = fh.lastModifiedTimeEpoch.coerceAtLeast(0L),
+                                    isEncrypted = fh.isEncrypted,
                                 )
                                 totalUncompressed += size
                                 if (comp > 0L) totalCompressed += comp
                             }
-                            zis.closeEntry()
                         }
+                    }
+                }
+            }
+            ArchiveFormat.SEVEN_Z -> {
+                withRandomAccessArchiveFile(archivePath, ops, includeSplitZipSiblings = false) { hostFile ->
+                    try {
+                        openSevenZFile(hostFile, password).use { sevenZ ->
+                            for (se in sevenZ.entries) {
+                                val rawName = se.name ?: continue
+                                val norm = normalizeEntryPath(rawName)
+                                if (norm.isEmpty()) continue
+                                val size = if (se.isDirectory) 0L else se.size.coerceAtLeast(0L)
+                                val mtime = if (se.hasLastModifiedDate) se.lastModifiedDate.time.coerceAtLeast(0L) else 0L
+                                val encryptedEntry = isSevenZEntryEncrypted(se)
+                                if (encryptedEntry) anyEncrypted = true
+                                entries += ArchiveEntryInfo(
+                                    normalizedPath = norm,
+                                    isDirectory = se.isDirectory || rawName.endsWith("/"),
+                                    uncompressedSize = size,
+                                    compressedSize = -1L,
+                                    modifiedEpochMs = mtime,
+                                    isEncrypted = encryptedEntry,
+                                )
+                                totalUncompressed += size
+                            }
+                            val fileLen = hostFile.length()
+                            if (fileLen > 0L) totalCompressed = fileLen
+                        }
+                    } catch (e: PasswordRequiredException) {
+                        throw ArchivePasswordRequiredException(
+                            message = if (password.isNullOrEmpty()) "该 7Z 压缩包已加密，请输入密码" else "7Z 密码错误，请重试",
+                            wrongPassword = !password.isNullOrEmpty(),
+                        )
+                    } catch (e: IOException) {
+                        if (isSevenZPasswordError(e, password)) {
+                            throw ArchivePasswordRequiredException(
+                                message = if (password.isNullOrEmpty()) "该 7Z 压缩包已加密，请输入密码" else "7Z 密码错误，请重试",
+                                wrongPassword = !password.isNullOrEmpty(),
+                            )
+                        }
+                        throw e
                     }
                 }
             }
@@ -85,8 +169,52 @@ class ArchiveEngine(
                     }
                 }
             }
+            ArchiveFormat.TAR_BZ2 -> {
+                ops.openInputStream(archivePath).use { raw ->
+                    BZip2CompressorInputStream(BufferedInputStream(raw, chunkSize), true).use { bzis ->
+                        readTarStream(bzis) { entry, _ ->
+                            entries += entry
+                            totalUncompressed += entry.uncompressedSize
+                        }
+                    }
+                }
+            }
+            ArchiveFormat.TAR_XZ -> {
+                ops.openInputStream(archivePath).use { raw ->
+                    XZCompressorInputStream(BufferedInputStream(raw, chunkSize), true).use { xzis ->
+                        readTarStream(xzis) { entry, _ ->
+                            entries += entry
+                            totalUncompressed += entry.uncompressedSize
+                        }
+                    }
+                }
+            }
             ArchiveFormat.GZIP_SINGLE -> {
-                val innerName = fileName.removeSuffix(".gz").removeSuffix(".GZ").ifBlank { "decompressed.bin" }
+                val innerName = stripSingleSuffix(fileName, ".gz")
+                val compressed = ops.fileSizeNoFollow(archivePath) ?: -1L
+                entries += ArchiveEntryInfo(
+                    normalizedPath = innerName,
+                    isDirectory = false,
+                    uncompressedSize = -1L,
+                    compressedSize = compressed,
+                    modifiedEpochMs = 0L,
+                )
+                if (compressed > 0L) totalCompressed = compressed
+            }
+            ArchiveFormat.BZIP2_SINGLE -> {
+                val innerName = stripSingleSuffix(fileName, ".bz2")
+                val compressed = ops.fileSizeNoFollow(archivePath) ?: -1L
+                entries += ArchiveEntryInfo(
+                    normalizedPath = innerName,
+                    isDirectory = false,
+                    uncompressedSize = -1L,
+                    compressedSize = compressed,
+                    modifiedEpochMs = 0L,
+                )
+                if (compressed > 0L) totalCompressed = compressed
+            }
+            ArchiveFormat.XZ_SINGLE -> {
+                val innerName = stripSingleSuffix(fileName, ".xz")
                 val compressed = ops.fileSizeNoFollow(archivePath) ?: -1L
                 entries += ArchiveEntryInfo(
                     normalizedPath = innerName,
@@ -105,6 +233,9 @@ class ArchiveEngine(
             entries = entries,
             totalUncompressedBytes = totalUncompressed,
             totalCompressedBytes = totalCompressed,
+            isEncrypted = anyEncrypted,
+            isSplitArchive = isSplitArchive,
+            splitVolumeCount = splitVolumeCount,
         )
     }
 
@@ -136,6 +267,7 @@ class ArchiveEngine(
                     sizeBytes = entry.uncompressedSize,
                     compressedBytes = entry.compressedSize,
                     modifiedEpochMs = entry.modifiedEpochMs,
+                    isEncrypted = entry.isEncrypted,
                 )
             }
         }
@@ -150,15 +282,16 @@ class ArchiveEngine(
                 compressedBytes = children.sumOf { it.compressedSize.coerceAtLeast(0L) },
                 modifiedEpochMs = children.maxOfOrNull { it.modifiedEpochMs } ?: 0L,
                 childCount = children.count { !it.isDirectory },
+                isEncrypted = children.any { it.isEncrypted },
             )
-        }.sortedBy { it.name.lowercase() }
+        }.sortedBy { it.name.lowercase(Locale.ROOT) }
 
-        return dirNodes + files.sortedBy { it.name.lowercase() }
+        return dirNodes + files.sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
     /**
      * Safely extracts all entries or only entries matching selectedPrefixes to targetDirPath.
-     * Guards against Zip-Slip / Tar-Slip traversal attacks.
+     * Guards against Zip-Slip / Tar-Slip traversal attacks and prompts cleanly on encrypted archives.
      */
     fun extractArchive(
         archivePath: String,
@@ -167,6 +300,7 @@ class ArchiveEngine(
         ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
         cancelled: AtomicBoolean = AtomicBoolean(false),
         onProgress: (ArchiveProgress) -> Unit = {},
+        password: String? = null,
     ): ArchiveOperationResult {
         val normArchive = normInputPath(archivePath)
         val fileName = PathFormat.fileName(normArchive)
@@ -190,36 +324,109 @@ class ArchiveEngine(
 
         when (format) {
             ArchiveFormat.ZIP -> {
-                ops.openInputStream(archivePath).use { raw ->
-                    ZipInputStream(BufferedInputStream(raw, chunkSize)).use { zis ->
-                        while (true) {
+                withRandomAccessArchiveFile(archivePath, ops, includeSplitZipSiblings = true) { hostFile ->
+                    val zf = ZipFile(hostFile)
+                    if (!password.isNullOrEmpty()) {
+                        zf.setPassword(password.toCharArray())
+                    }
+                    zf.use { zipFile ->
+                        val headers = try {
+                            zipFile.fileHeaders
+                        } catch (e: ZipException) {
+                            throw mapZipException(e, password)
+                        }
+                        val totalMatching = headers.count { h ->
+                            val rel = runCatching { validateSafeRelativePath(h.fileName) }.getOrNull()
+                            rel != null && shouldExtract(rel)
+                        }
+                        for (fh in headers) {
                             if (cancelled.get()) {
-                                return ArchiveOperationResult(normTargetRoot, count, totalBytes, cancelled = true)
+                                return@withRandomAccessArchiveFile
                             }
-                            val ze = zis.nextEntry ?: break
-                            val safeRel = validateSafeRelativePath(ze.name)
+                            val safeRel = validateSafeRelativePath(fh.fileName)
                             if (safeRel != null && shouldExtract(safeRel)) {
                                 val outPath = PathFormat.childPath(normTargetRoot, safeRel)
-                                if (ze.isDirectory || ze.name.endsWith("/")) {
+                                if (fh.isDirectory || fh.fileName.endsWith("/")) {
                                     ensureDirectoryExists(outPath, ops)
                                 } else {
+                                    if (fh.isEncrypted && password.isNullOrEmpty()) {
+                                        throw ArchivePasswordRequiredException("该 ZIP 压缩包已加密，请输入密码", wrongPassword = false)
+                                    }
                                     ensureDirectoryExists(PathFormat.parentPath(outPath), ops)
-                                    totalBytes += copyBoundedStream(zis, outPath, ops, buffer, cancelled)
+                                    try {
+                                        if (zipFile.isSplitArchive) {
+                                            totalBytes += extractSplitZipEntry(zipFile, fh, outPath, ops, buffer, cancelled)
+                                        } else {
+                                            zipFile.getInputStream(fh).use { entryIn ->
+                                                totalBytes += copyBoundedStream(entryIn, outPath, ops, buffer, cancelled)
+                                            }
+                                        }
+                                    } catch (e: ZipException) {
+                                        runCatching { ops.unlinkSingle(outPath) }
+                                        throw mapZipException(e, password)
+                                    } catch (e: IOException) {
+                                        runCatching { ops.unlinkSingle(outPath) }
+                                        if (fh.isEncrypted && isZipPasswordIoError(e)) {
+                                            throw ArchivePasswordRequiredException("ZIP 密码错误或数据校验失败，请检查密码", wrongPassword = true)
+                                        }
+                                        throw e
+                                    }
                                 }
                                 count++
-                                onProgress(ArchiveProgress(safeRel, count, -1, totalBytes))
+                                onProgress(ArchiveProgress(safeRel, count, totalMatching, totalBytes))
                             }
-                            zis.closeEntry()
                         }
                     }
                 }
             }
-            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ -> {
+            ArchiveFormat.SEVEN_Z -> {
+                withRandomAccessArchiveFile(archivePath, ops, includeSplitZipSiblings = false) { hostFile ->
+                    try {
+                        openSevenZFile(hostFile, password).use { sevenZ ->
+                            while (true) {
+                                if (cancelled.get()) break
+                                val se = sevenZ.nextEntry ?: break
+                                val rawName = se.name ?: continue
+                                val safeRel = validateSafeRelativePath(rawName)
+                                if (safeRel != null && shouldExtract(safeRel)) {
+                                    val outPath = PathFormat.childPath(normTargetRoot, safeRel)
+                                    if (se.isDirectory || rawName.endsWith("/")) {
+                                        ensureDirectoryExists(outPath, ops)
+                                    } else {
+                                        ensureDirectoryExists(PathFormat.parentPath(outPath), ops)
+                                        sevenZ.getInputStream(se).use { entryIn ->
+                                            totalBytes += copyBoundedStream(entryIn, outPath, ops, buffer, cancelled)
+                                        }
+                                    }
+                                    count++
+                                    onProgress(ArchiveProgress(safeRel, count, -1, totalBytes))
+                                }
+                            }
+                        }
+                    } catch (e: PasswordRequiredException) {
+                        throw ArchivePasswordRequiredException(
+                            message = if (password.isNullOrEmpty()) "该 7Z 压缩包已加密，请输入密码" else "7Z 密码错误，请重试",
+                            wrongPassword = !password.isNullOrEmpty(),
+                        )
+                    } catch (e: IOException) {
+                        if (isSevenZPasswordError(e, password)) {
+                            throw ArchivePasswordRequiredException(
+                                message = if (password.isNullOrEmpty()) "该 7Z 压缩包已加密，请输入密码" else "7Z 密码错误，请重试",
+                                wrongPassword = !password.isNullOrEmpty(),
+                            )
+                        }
+                        throw e
+                    }
+                }
+            }
+            ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ -> {
                 ops.openInputStream(archivePath).use { raw ->
-                    val tarIn: InputStream = if (format == ArchiveFormat.TAR_GZ) {
-                        GZIPInputStream(BufferedInputStream(raw, chunkSize), chunkSize)
-                    } else {
-                        BufferedInputStream(raw, chunkSize)
+                    val buffered = BufferedInputStream(raw, chunkSize)
+                    val tarIn: InputStream = when (format) {
+                        ArchiveFormat.TAR_GZ -> GZIPInputStream(buffered, chunkSize)
+                        ArchiveFormat.TAR_BZ2 -> BZip2CompressorInputStream(buffered, true)
+                        ArchiveFormat.TAR_XZ -> XZCompressorInputStream(buffered, true)
+                        else -> buffered
                     }
                     tarIn.use { stream ->
                         readTarStream(stream) { entry, payloadStream ->
@@ -250,14 +457,23 @@ class ArchiveEngine(
                     }
                 }
             }
-            ArchiveFormat.GZIP_SINGLE -> {
-                val innerName = validateSafeRelativePath(
-                    fileName.removeSuffix(".gz").removeSuffix(".GZ").ifBlank { "decompressed.bin" },
-                ) ?: "decompressed.bin"
+            ArchiveFormat.GZIP_SINGLE, ArchiveFormat.BZIP2_SINGLE, ArchiveFormat.XZ_SINGLE -> {
+                val suffix = when (format) {
+                    ArchiveFormat.GZIP_SINGLE -> ".gz"
+                    ArchiveFormat.BZIP2_SINGLE -> ".bz2"
+                    else -> ".xz"
+                }
+                val innerName = validateSafeRelativePath(stripSingleSuffix(fileName, suffix)) ?: "decompressed.bin"
                 val outPath = PathFormat.childPath(normTargetRoot, innerName)
                 ops.openInputStream(archivePath).use { raw ->
-                    GZIPInputStream(BufferedInputStream(raw, chunkSize), chunkSize).use { gzis ->
-                        totalBytes += copyBoundedStream(gzis, outPath, ops, buffer, cancelled)
+                    val buffered = BufferedInputStream(raw, chunkSize)
+                    val decompressed: InputStream = when (format) {
+                        ArchiveFormat.GZIP_SINGLE -> GZIPInputStream(buffered, chunkSize)
+                        ArchiveFormat.BZIP2_SINGLE -> BZip2CompressorInputStream(buffered, true)
+                        else -> XZCompressorInputStream(buffered, true)
+                    }
+                    decompressed.use { stream ->
+                        totalBytes += copyBoundedStream(stream, outPath, ops, buffer, cancelled)
                     }
                 }
                 count = 1
@@ -274,7 +490,8 @@ class ArchiveEngine(
     }
 
     /**
-     * Packs sourcePaths (files and/or directories) into a .zip or .tar.gz archive at outputArchivePath.
+     * Packs sourcePaths (files and/or directories) into ZIP (with optional compression level,
+     * AES-256 / AES-128 / ZipCrypto encryption, and split volumes), 7Z, TAR, TAR.GZ, TAR.BZ2, or TAR.XZ.
      */
     fun createArchive(
         sourcePaths: List<String>,
@@ -283,14 +500,14 @@ class ArchiveEngine(
         ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
         cancelled: AtomicBoolean = AtomicBoolean(false),
         onProgress: (ArchiveProgress) -> Unit = {},
+        options: ArchiveCreateOptions = ArchiveCreateOptions(),
     ): ArchiveOperationResult {
-        if (format != ArchiveFormat.ZIP && format != ArchiveFormat.TAR_GZ && format != ArchiveFormat.TAR) {
-            throw IOException("仅支持打包为 ZIP / TAR / TAR.GZ 格式")
+        if (!format.supportsCreate) {
+            throw IOException("不支持打包为 ${format.label} 格式")
         }
         val normOut = normInputPath(outputArchivePath)
         val parentDir = PathFormat.parentPath(normOut)
         ensureDirectoryExists(parentDir, ops)
-        val tempOut = PathFormat.childPath(parentDir, ".fts-pack-${System.nanoTime()}.tmp")
 
         val itemsToPack = ArrayList<Pair<String, String>>() // (sourcePath, archiveRelPath)
         for (src in sourcePaths) {
@@ -299,6 +516,31 @@ class ArchiveEngine(
             collectPackItems(normSrc, baseName, ops, itemsToPack, cancelled)
         }
 
+        // Split ZIP requires writing a multi-file volume set cleanly via SplitOutputStream
+        if (format == ArchiveFormat.ZIP && options.splitSizeBytes != null) {
+            return createSplitZipArchive(
+                itemsToPack = itemsToPack,
+                normOut = normOut,
+                parentDir = parentDir,
+                ops = ops,
+                cancelled = cancelled,
+                onProgress = onProgress,
+                options = options,
+            )
+        }
+
+        if (format == ArchiveFormat.SEVEN_Z) {
+            return createSevenZArchive(
+                itemsToPack = itemsToPack,
+                normOut = normOut,
+                ops = ops,
+                cancelled = cancelled,
+                onProgress = onProgress,
+                options = options,
+            )
+        }
+
+        val tempOut = PathFormat.childPath(parentDir, ".fts-pack-${System.nanoTime()}.tmp")
         var count = 0
         var totalBytes = 0L
         val buffer = ByteArray(chunkSize)
@@ -306,13 +548,16 @@ class ArchiveEngine(
         try {
             when (format) {
                 ArchiveFormat.ZIP -> {
+                    val encType = options.effectiveZipEncryption
+                    val pwdChars = if (encType != ZipEncryptionType.NONE) options.password?.toCharArray() else null
                     ops.openOutputStream(tempOut).use { rawOut ->
-                        ZipOutputStream(BufferedOutputStream(rawOut, chunkSize)).use { zos ->
+                        Zip4jOutputStream(BufferedOutputStream(rawOut, chunkSize), pwdChars).use { zos ->
                             for ((srcPath, relPath) in itemsToPack) {
                                 if (cancelled.get()) break
                                 val isDir = ops.isDirectoryNoFollow(srcPath)
                                 val entryName = if (isDir) "${relPath.trimEnd('/')}/" else relPath.trimEnd('/')
-                                zos.putNextEntry(ZipEntry(entryName))
+                                val params = buildZip4jParameters(srcPath, entryName, isDir, ops, options)
+                                zos.putNextEntry(params)
                                 if (!isDir) {
                                     ops.openInputStream(srcPath).use { input ->
                                         while (true) {
@@ -331,12 +576,24 @@ class ArchiveEngine(
                         }
                     }
                 }
-                ArchiveFormat.TAR, ArchiveFormat.TAR_GZ -> {
+                ArchiveFormat.TAR, ArchiveFormat.TAR_GZ, ArchiveFormat.TAR_BZ2, ArchiveFormat.TAR_XZ -> {
                     ops.openOutputStream(tempOut).use { rawOut ->
-                        val targetStream: OutputStream = if (format == ArchiveFormat.TAR_GZ) {
-                            GZIPOutputStream(BufferedOutputStream(rawOut, chunkSize), chunkSize)
-                        } else {
-                            BufferedOutputStream(rawOut, chunkSize)
+                        val buffered = BufferedOutputStream(rawOut, chunkSize)
+                        val targetStream: OutputStream = when (format) {
+                            ArchiveFormat.TAR_GZ -> ConfigurableGzipOutputStream(
+                                buffered,
+                                chunkSize,
+                                options.compressionLevel.deflateLevel,
+                            )
+                            ArchiveFormat.TAR_BZ2 -> BZip2CompressorOutputStream(
+                                buffered,
+                                options.compressionLevel.bzip2BlockSize.coerceIn(1, 9),
+                            )
+                            ArchiveFormat.TAR_XZ -> XZCompressorOutputStream(
+                                buffered,
+                                options.compressionLevel.lzma2SafePreset.coerceIn(1, 6),
+                            )
+                            else -> buffered
                         }
                         targetStream.use { tarOut ->
                             for ((srcPath, relPath) in itemsToPack) {
@@ -358,19 +615,17 @@ class ArchiveEngine(
                                             totalBytes += n
                                         }
                                     }
-                                    // Pad to 512-byte TAR block boundary
                                     val pad = ((512L - (written % 512L)) % 512L).toInt()
                                     if (pad > 0) tarOut.write(ByteArray(pad))
                                 }
                                 count++
                                 onProgress(ArchiveProgress(entryName, count, itemsToPack.size, totalBytes))
                             }
-                            // End-of-archive: two 512-byte zero blocks
                             tarOut.write(ByteArray(1024))
                         }
                     }
                 }
-                ArchiveFormat.GZIP_SINGLE -> Unit
+                else -> throw IOException("不支持打包格式: ${format.label}")
             }
 
             if (cancelled.get()) {
@@ -382,10 +637,453 @@ class ArchiveEngine(
                 ops.unlinkSingle(tempOut)
                 throw IOException("无法落盘归档文件 $normOut (errno=$rnErr)")
             }
-            return ArchiveOperationResult(normOut, count, totalBytes, cancelled = false)
+            return ArchiveOperationResult(
+                outputPath = normOut,
+                entryCount = count,
+                totalBytes = totalBytes,
+                cancelled = false,
+                createdVolumePaths = listOf(normOut),
+            )
         } catch (err: Exception) {
             runCatching { ops.unlinkSingle(tempOut) }
             throw err
+        }
+    }
+
+    private fun createSplitZipArchive(
+        itemsToPack: List<Pair<String, String>>,
+        normOut: String,
+        parentDir: String,
+        ops: PosixOpsAdapter,
+        cancelled: AtomicBoolean,
+        onProgress: (ArchiveProgress) -> Unit,
+        options: ArchiveCreateOptions,
+    ): ArchiveOperationResult {
+        val splitBytes = requireNotNull(options.splitSizeBytes)
+        if (splitBytes < ArchiveCreateOptions.MIN_ZIP_SPLIT_BYTES) {
+            throw IOException("ZIP 分卷大小不能小于 64 KiB (${ArchiveCreateOptions.MIN_ZIP_SPLIT_BYTES} 字节)")
+        }
+        val outName = PathFormat.fileName(normOut)
+        val stageDir = if (ops is DefaultPosixOpsAdapter) {
+            File(toHostFile(parentDir), ".fts-split-${UUID.randomUUID().toString().take(8)}").apply { mkdirs() }
+        } else {
+            File.createTempFile("fts-split-", "").apply {
+                delete()
+                mkdirs()
+            }
+        }
+        val stageZipFile = File(stageDir, outName)
+        var count = 0
+        var totalBytes = 0L
+        val buffer = ByteArray(chunkSize)
+
+        try {
+            val encType = options.effectiveZipEncryption
+            val pwdChars = if (encType != ZipEncryptionType.NONE) options.password?.toCharArray() else null
+            SplitOutputStream(stageZipFile, splitBytes).use { splitOut ->
+                Zip4jOutputStream(splitOut, pwdChars).use { zos ->
+                    for ((srcPath, relPath) in itemsToPack) {
+                        if (cancelled.get()) break
+                        val isDir = ops.isDirectoryNoFollow(srcPath)
+                        val entryName = if (isDir) "${relPath.trimEnd('/')}/" else relPath.trimEnd('/')
+                        val params = buildZip4jParameters(srcPath, entryName, isDir, ops, options)
+                        zos.putNextEntry(params)
+                        if (!isDir) {
+                            ops.openInputStream(srcPath).use { input ->
+                                while (true) {
+                                    if (cancelled.get()) break
+                                    val n = input.read(buffer)
+                                    if (n <= 0) break
+                                    zos.write(buffer, 0, n)
+                                    totalBytes += n
+                                }
+                            }
+                        }
+                        zos.closeEntry()
+                        count++
+                        onProgress(ArchiveProgress(entryName, count, itemsToPack.size, totalBytes))
+                    }
+                }
+            }
+
+            if (cancelled.get()) {
+                return ArchiveOperationResult(normOut, count, totalBytes, cancelled = true)
+            }
+
+            val producedFiles = stageDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty()
+            if (producedFiles.isEmpty()) {
+                throw IOException("未能生成分卷压缩文件")
+            }
+
+            val finalPaths = ArrayList<String>(producedFiles.size)
+            for (vol in producedFiles) {
+                val dstPath = PathFormat.childPath(parentDir, vol.name)
+                if (ops is DefaultPosixOpsAdapter) {
+                    val rc = ops.rename(toPosixPath(vol), dstPath, replaceExisting = true)
+                    if (rc != 0) throw IOException("无法提交分卷文件 ${vol.name} (errno=$rc)")
+                } else {
+                    FileInputStream(vol).use { input ->
+                        ops.openOutputStream(dstPath).use { out ->
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n <= 0) break
+                                out.write(buffer, 0, n)
+                            }
+                            out.flush()
+                        }
+                    }
+                }
+                finalPaths += dstPath
+            }
+
+            return ArchiveOperationResult(
+                outputPath = normOut,
+                entryCount = count,
+                totalBytes = totalBytes,
+                cancelled = false,
+                createdVolumePaths = finalPaths,
+            )
+        } finally {
+            runCatching { stageDir.deleteRecursively() }
+        }
+    }
+
+    private fun createSevenZArchive(
+        itemsToPack: List<Pair<String, String>>,
+        normOut: String,
+        ops: PosixOpsAdapter,
+        cancelled: AtomicBoolean,
+        onProgress: (ArchiveProgress) -> Unit,
+        options: ArchiveCreateOptions,
+    ): ArchiveOperationResult {
+        val parentDir = PathFormat.parentPath(normOut)
+        val stageFile = if (ops is DefaultPosixOpsAdapter) {
+            File(toHostFile(parentDir), ".fts-7z-${UUID.randomUUID().toString().take(8)}.tmp")
+        } else {
+            File.createTempFile("fts-7z-", ".tmp")
+        }
+        var count = 0
+        var totalBytes = 0L
+        val buffer = ByteArray(chunkSize)
+
+        try {
+            SevenZOutputFile(stageFile).use { sevenOut ->
+                if (options.compressionLevel == ArchiveCompressionLevel.STORE) {
+                    sevenOut.setContentCompression(SevenZMethod.COPY)
+                } else {
+                    val preset = options.compressionLevel.lzma2SafePreset.coerceIn(1, 6)
+                    sevenOut.setContentMethods(
+                        listOf(SevenZMethodConfiguration(SevenZMethod.LZMA2, LZMA2Options(preset))),
+                    )
+                }
+                for ((srcPath, relPath) in itemsToPack) {
+                    if (cancelled.get()) break
+                    val isDir = ops.isDirectoryNoFollow(srcPath)
+                    val entryName = if (isDir) "${relPath.trimEnd('/')}/" else relPath.trimEnd('/')
+                    val entry = SevenZArchiveEntry().apply {
+                        name = entryName
+                        isDirectory = isDir
+                        val mtime = ops.lastModifiedMsNoFollow(srcPath)
+                        if (mtime != null && mtime > 0L) {
+                            setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(mtime))
+                        }
+                    }
+                    sevenOut.putArchiveEntry(entry)
+                    if (!isDir) {
+                        ops.openInputStream(srcPath).use { input ->
+                            while (true) {
+                                if (cancelled.get()) break
+                                val n = input.read(buffer)
+                                if (n <= 0) break
+                                sevenOut.write(buffer, 0, n)
+                                totalBytes += n
+                            }
+                        }
+                    }
+                    sevenOut.closeArchiveEntry()
+                    count++
+                    onProgress(ArchiveProgress(entryName, count, itemsToPack.size, totalBytes))
+                }
+                if (!cancelled.get()) {
+                    sevenOut.finish()
+                }
+            }
+
+            if (cancelled.get()) {
+                return ArchiveOperationResult(normOut, count, totalBytes, cancelled = true)
+            }
+
+            if (ops is DefaultPosixOpsAdapter) {
+                val rc = ops.rename(toPosixPath(stageFile), normOut, replaceExisting = true)
+                if (rc != 0) throw IOException("无法落盘 7Z 归档 $normOut (errno=$rc)")
+            } else {
+                FileInputStream(stageFile).use { input ->
+                    ops.openOutputStream(normOut).use { out ->
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n <= 0) break
+                            out.write(buffer, 0, n)
+                        }
+                        out.flush()
+                    }
+                }
+            }
+
+            return ArchiveOperationResult(
+                outputPath = normOut,
+                entryCount = count,
+                totalBytes = totalBytes,
+                cancelled = false,
+                createdVolumePaths = listOf(normOut),
+            )
+        } finally {
+            runCatching { if (stageFile.exists()) stageFile.delete() }
+        }
+    }
+
+    private fun buildZip4jParameters(
+        srcPath: String,
+        entryName: String,
+        isDir: Boolean,
+        ops: PosixOpsAdapter,
+        options: ArchiveCreateOptions,
+    ): ZipParameters {
+        val params = ZipParameters()
+        params.fileNameInZip = entryName
+        val mtime = ops.lastModifiedMsNoFollow(srcPath)
+        if (mtime != null && mtime > 0L) {
+            params.lastModifiedFileTime = mtime
+        }
+        if (isDir) {
+            params.compressionMethod = CompressionMethod.STORE
+            params.entrySize = 0L
+            params.entryCRC = 0L
+        } else if (options.compressionLevel == ArchiveCompressionLevel.STORE) {
+            params.compressionMethod = CompressionMethod.STORE
+            val (size, crc) = computeSizeAndCrc32(srcPath, ops)
+            params.entrySize = size
+            params.entryCRC = crc
+        } else {
+            params.compressionMethod = CompressionMethod.DEFLATE
+            params.compressionLevel = when (options.compressionLevel) {
+                ArchiveCompressionLevel.STORE -> CompressionLevel.NORMAL
+                ArchiveCompressionLevel.FASTEST -> CompressionLevel.FASTEST
+                ArchiveCompressionLevel.FAST -> CompressionLevel.FAST
+                ArchiveCompressionLevel.NORMAL -> CompressionLevel.NORMAL
+                ArchiveCompressionLevel.MAXIMUM -> CompressionLevel.MAXIMUM
+                ArchiveCompressionLevel.ULTRA -> CompressionLevel.ULTRA
+            }
+        }
+        val enc = options.effectiveZipEncryption
+        if (!isDir && enc != ZipEncryptionType.NONE) {
+            params.isEncryptFiles = true
+            when (enc) {
+                ZipEncryptionType.AES_256 -> {
+                    params.encryptionMethod = EncryptionMethod.AES
+                    params.aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
+                }
+                ZipEncryptionType.AES_128 -> {
+                    params.encryptionMethod = EncryptionMethod.AES
+                    params.aesKeyStrength = AesKeyStrength.KEY_STRENGTH_128
+                }
+                ZipEncryptionType.ZIP_STANDARD -> {
+                    params.encryptionMethod = EncryptionMethod.ZIP_STANDARD
+                }
+                ZipEncryptionType.NONE -> Unit
+            }
+        }
+        return params
+    }
+
+    private fun computeSizeAndCrc32(srcPath: String, ops: PosixOpsAdapter): Pair<Long, Long> {
+        val crc = CRC32()
+        val buf = ByteArray(chunkSize)
+        var size = 0L
+        ops.openInputStream(srcPath).use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                crc.update(buf, 0, n)
+                size += n
+            }
+        }
+        return size to crc.value
+    }
+
+    private fun <T> withRandomAccessArchiveFile(
+        archivePath: String,
+        ops: PosixOpsAdapter,
+        includeSplitZipSiblings: Boolean,
+        block: (File) -> T,
+    ): T {
+        if (ops is DefaultPosixOpsAdapter) {
+            return block(toHostFile(normInputPath(archivePath)))
+        }
+        // Non-ordinary backends (Root/Shizuku/SMB/SFTP/FTP): stage into a temporary directory
+        val stageDir = File.createTempFile("fts-arc-stage-", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            val normArchive = normInputPath(archivePath)
+            val mainName = PathFormat.fileName(normArchive)
+            val mainTarget = File(stageDir, mainName)
+            copyOpsFileToHostFile(ops, archivePath, mainTarget)
+
+            if (includeSplitZipSiblings && mainName.lowercase(Locale.ROOT).endsWith(".zip")) {
+                val parent = PathFormat.parentPath(normArchive)
+                val stem = mainName.substring(0, mainName.length - 4)
+                val siblings = runCatching { ops.listChildren(parent) }.getOrDefault(emptyList())
+                val splitRegex = Regex("^" + Regex.escape(stem) + "\\.z\\d{2,}$", RegexOption.IGNORE_CASE)
+                for (sib in siblings) {
+                    val sibName = PathFormat.fileName(normInputPath(sib))
+                    if (splitRegex.matches(sibName)) {
+                        copyOpsFileToHostFile(ops, sib, File(stageDir, sibName))
+                    }
+                }
+            }
+            return block(mainTarget)
+        } finally {
+            runCatching { stageDir.deleteRecursively() }
+        }
+    }
+
+    private fun copyOpsFileToHostFile(ops: PosixOpsAdapter, srcPath: String, dstFile: File) {
+        val buf = ByteArray(chunkSize)
+        ops.openInputStream(srcPath).use { input ->
+            FileOutputStream(dstFile).use { out ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+                out.flush()
+            }
+        }
+    }
+
+    private fun openSevenZFile(hostFile: File, password: String?): SevenZFile {
+        val builder = SevenZFile.builder().setFile(hostFile)
+        if (!password.isNullOrEmpty()) {
+            builder.setPassword(password.toCharArray())
+        }
+        return builder.get()
+    }
+
+    private fun isSevenZEntryEncrypted(entry: SevenZArchiveEntry): Boolean {
+        val methods = entry.contentMethods ?: return false
+        return methods.any { it.method == SevenZMethod.AES256SHA256 }
+    }
+
+    private fun isSevenZPasswordError(err: Throwable, password: String?): Boolean {
+        var cur: Throwable? = err
+        while (cur != null) {
+            if (cur is PasswordRequiredException) return true
+            val msg = cur.message.orEmpty().lowercase(Locale.ROOT)
+            if (
+                "password" in msg ||
+                "badpadding" in msg ||
+                "aes" in msg ||
+                (!password.isNullOrEmpty() && ("crc" in msg || "corrupt" in msg || "lzma" in msg))
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
+    }
+
+    private fun extractSplitZipEntry(
+        zipFile: ZipFile,
+        header: net.lingala.zip4j.model.FileHeader,
+        outPath: String,
+        ops: PosixOpsAdapter,
+        buffer: ByteArray,
+        cancelled: AtomicBoolean,
+    ): Long {
+        if (ops is DefaultPosixOpsAdapter) {
+            val hostOut = toHostFile(outPath)
+            hostOut.parentFile?.mkdirs()
+            zipFile.extractFile(header, hostOut.parentFile!!.absolutePath, hostOut.name)
+            return hostOut.length().coerceAtLeast(0L)
+        }
+        val stageDir = File.createTempFile("fts-split-ext-", "").apply {
+            delete()
+            mkdirs()
+        }
+        try {
+            val stagedName = "entry.bin"
+            zipFile.extractFile(header, stageDir.absolutePath, stagedName)
+            val stagedFile = File(stageDir, stagedName)
+            return FileInputStream(stagedFile).use { input ->
+                copyBoundedStream(input, outPath, ops, buffer, cancelled)
+            }
+        } finally {
+            runCatching { stageDir.deleteRecursively() }
+        }
+    }
+
+    private fun isZipPasswordIoError(err: Throwable): Boolean {
+        var cur: Throwable? = err
+        while (cur != null) {
+            val msg = cur.message.orEmpty().lowercase(Locale.ROOT)
+            if ("password" in msg || "mac" in msg || "crc" in msg || "decrypt" in msg || "invalid" in msg) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
+    }
+
+    private fun mapZipException(err: ZipException, password: String?): IOException {
+        return when (err.type) {
+            ZipException.Type.WRONG_PASSWORD -> ArchivePasswordRequiredException(
+                message = if (password.isNullOrEmpty()) "该 ZIP 压缩包已加密，请输入密码" else "ZIP 密码错误，请重试",
+                wrongPassword = !password.isNullOrEmpty(),
+            )
+            else -> {
+                val msg = err.message.orEmpty().lowercase(Locale.ROOT)
+                if ("password" in msg) {
+                    ArchivePasswordRequiredException(
+                        message = if (password.isNullOrEmpty()) "该 ZIP 压缩包已加密，请输入密码" else "ZIP 密码错误，请重试",
+                        wrongPassword = !password.isNullOrEmpty(),
+                    )
+                } else {
+                    IOException(err.message ?: "ZIP 解析失败", err)
+                }
+            }
+        }
+    }
+
+    private fun stripSingleSuffix(fileName: String, suffix: String): String {
+        return if (fileName.lowercase(Locale.ROOT).endsWith(suffix) && fileName.length > suffix.length) {
+            fileName.substring(0, fileName.length - suffix.length)
+        } else {
+            "decompressed.bin"
+        }
+    }
+
+    private fun toHostFile(posixPath: String): File {
+        val raw = if (isWindowsHost && posixPath.length >= 3 && posixPath[0] == '/' && posixPath[2] == ':') {
+            posixPath.substring(1)
+        } else {
+            posixPath
+        }
+        return File(raw)
+    }
+
+    private fun toPosixPath(file: File): String {
+        val raw = file.absolutePath.replace('\\', '/')
+        return if (raw.startsWith("/")) raw else "/$raw"
+    }
+
+    private class ConfigurableGzipOutputStream(
+        out: OutputStream,
+        bufferSize: Int,
+        deflateLevel: Int,
+    ) : GZIPOutputStream(out, bufferSize) {
+        init {
+            def.setLevel(deflateLevel.coerceIn(0, 9))
         }
     }
 
@@ -510,7 +1208,6 @@ class ArchiveEngine(
                     }
                 }
             }
-            // Drain any unread bytes of this entry + 512-byte block alignment padding
             payload.drainRemaining()
             val pad = ((512L - (size % 512L)) % 512L)
             if (pad > 0L) skipFully(input, pad)
@@ -560,7 +1257,6 @@ class ArchiveEngine(
         writeTarOctal(h, 116, 8, 0L) // gid
         writeTarOctal(h, 124, 12, size)
         writeTarOctal(h, 136, 12, System.currentTimeMillis() / 1000L)
-        // Checksum field filled with spaces before computing sum
         for (i in 148 until 156) h[i] = ' '.code.toByte()
         h[156] = typeFlag.code.toByte()
         "ustar\u000000".toByteArray(StandardCharsets.US_ASCII).copyInto(h, 257)
@@ -703,7 +1399,6 @@ class ArchiveEngine(
                 throw SecurityException("检测到路径穿越风险归档条目 (Zip-Slip): $raw")
             }
             val joined = segments.joinToString("/")
-            // Double-check with canonical File resolution
             val anchor = File("/fts-safe-anchor")
             val resolved = File(anchor, joined).toPath().normalize()
             if (!resolved.startsWith(anchor.toPath().normalize())) {

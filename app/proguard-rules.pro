@@ -45,3 +45,13 @@
 # Keep Apache Commons Net FTP/FTPS dynamic entry parsers
 -keep class org.apache.commons.net.ftp.parser.** { *; }
 -dontwarn org.apache.commons.net.**
+
+# Keep Zip4j, Apache Commons Compress, and Tukaani XZ archive engines
+-keep class net.lingala.zip4j.** { *; }
+-keep class org.apache.commons.compress.archivers.sevenz.** { *; }
+-keep class org.tukaani.xz.** { *; }
+-dontwarn org.apache.commons.compress.**
+-dontwarn org.apache.commons.io.**
+-dontwarn org.apache.commons.lang3.**
+-dontwarn org.tukaani.xz.**
+-dontwarn net.lingala.zip4j.**

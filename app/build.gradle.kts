@@ -119,6 +119,9 @@ dependencies {
     implementation(libs.smbj)
     implementation(libs.jsch)
     implementation(libs.commons.net)
+    implementation(libs.zip4j)
+    implementation(libs.commons.compress)
+    implementation(libs.tukaani.xz)
     implementation(libs.slf4j.nop)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
