@@ -42,6 +42,7 @@ interface PosixOpsAdapter {
     fun isSymlink(path: String): Boolean
     fun readSymlinkTarget(path: String): String?
     fun fileSizeNoFollow(path: String): Long?
+    fun lastModifiedMsNoFollow(path: String): Long? = null
     fun listChildren(dirPath: String): List<String>
     fun createDirectory(path: String): Int
     fun createEmptyFile(path: String): Int
@@ -135,6 +136,12 @@ class DefaultPosixOpsAdapter : PosixOpsAdapter {
             return null
         }
         return runCatching { Files.size(p) }.getOrNull()
+    }
+
+    override fun lastModifiedMsNoFollow(path: String): Long? {
+        val p = toHostPath(path)
+        if (!Files.exists(p, LinkOption.NOFOLLOW_LINKS)) return null
+        return runCatching { Files.getLastModifiedTime(p, LinkOption.NOFOLLOW_LINKS).toMillis() }.getOrNull()
     }
 
     override fun listChildren(dirPath: String): List<String> {
@@ -279,6 +286,10 @@ class LocalFileJobExecutor(
         var bytesPerSecond: Long = 0L,
         val failedItems: MutableList<String> = mutableListOf(),
         val createdPaths: MutableList<String> = mutableListOf(),
+        val moveUndoRecords: MutableList<MoveUndoRecord> = mutableListOf(),
+        val copyUndoRecords: MutableList<CopyUndoRecord> = mutableListOf(),
+        val batchRenameRecords: MutableList<BatchRenameRecord> = mutableListOf(),
+        var recordedUndoOp: UndoableFileOp? = null,
     )
 
     suspend fun execute(
@@ -417,7 +428,12 @@ class LocalFileJobExecutor(
             }
         }
 
-        suspend fun copyOrMoveRecursive(srcPath: String, targetDir: String, move: Boolean) {
+        suspend fun copyOrMoveRecursive(
+            srcPath: String,
+            targetDir: String,
+            move: Boolean,
+            isTopLevel: Boolean = true,
+        ) {
             checkPauseCancel()
             val normSrc = PathFormat.normalizePosixPath(srcPath)
             val normTargetDir = PathFormat.normalizePosixPath(targetDir)
@@ -460,6 +476,34 @@ class LocalFileJobExecutor(
                 }
             }
 
+            val srcWasDir = sourceOps.isDirectoryNoFollow(normSrc) && !sourceOps.isSymlink(normSrc)
+            val failuresBeforeTop = tracker.failedItems.size
+
+            fun recordTopLevelTransferIfSafe(actualDst: String, isDir: Boolean) {
+                if (!isTopLevel || replaceExisting || tracker.failedItems.size != failuresBeforeTop) return
+                if (move) {
+                    if (actualDst != normSrc || request.sourceBackend != request.targetBackend) {
+                        tracker.moveUndoRecords += MoveUndoRecord(
+                            srcPath = normSrc,
+                            dstPath = actualDst,
+                            srcBackend = request.sourceBackend,
+                            dstBackend = request.targetBackend,
+                            isDirectory = isDir,
+                        )
+                    }
+                } else {
+                    tracker.copyUndoRecords += CopyUndoRecord(
+                        srcPath = normSrc,
+                        dstPath = actualDst,
+                        srcBackend = request.sourceBackend,
+                        dstBackend = request.targetBackend,
+                        isDirectory = isDir,
+                        snapshotSizeBytes = if (isDir) null else targetOps.fileSizeNoFollow(actualDst),
+                        snapshotMtimeMs = targetOps.lastModifiedMsNoFollow(actualDst),
+                    )
+                }
+            }
+
             // Fast path: atomic same-volume move when source & target share the same backend ops
             if (move && sourceOps === targetOps && sourceOps.sameDevice(normSrc, normTargetDir)) {
                 val dstIsExistingDir = replaceExisting && targetOps.isDirectoryNoFollow(dstPath)
@@ -476,6 +520,7 @@ class LocalFileJobExecutor(
                         tracker.createdPaths += dstPath
                         tracker.completedItems++
                         tracker.completedBytes += targetOps.fileSizeNoFollow(dstPath) ?: 0L
+                        recordTopLevelTransferIfSafe(dstPath, srcWasDir)
                         emit(force = true)
                         return
                     }
@@ -494,13 +539,15 @@ class LocalFileJobExecutor(
                 if (move) sourceOps.unlinkSingle(normSrc)
                 tracker.createdPaths += dstPath
                 tracker.completedItems++
+                recordTopLevelTransferIfSafe(dstPath, isDir = false)
                 emit(force = true)
                 return
             }
 
             // Directory copy / merge
             if (sourceOps.isDirectoryNoFollow(normSrc)) {
-                if (!targetOps.existsNoFollow(dstPath)) {
+                val existedBeforeDir = targetOps.existsNoFollow(dstPath)
+                if (!existedBeforeDir) {
                     val mkErr = targetOps.createDirectory(dstPath)
                     if (mkErr != 0) throw IOException("无法创建目录: $dstPath (errno=$mkErr)")
                 } else if (!targetOps.isDirectoryNoFollow(dstPath)) {
@@ -514,31 +561,40 @@ class LocalFileJobExecutor(
 
                 val children = sourceOps.listChildren(normSrc)
                 for (child in children) {
-                    copyOrMoveRecursive(child, dstPath, move)
+                    copyOrMoveRecursive(child, dstPath, move, isTopLevel = false)
                 }
                 if (sourceOps === targetOps) {
                     targetOps.copyTimestamps(normSrc, dstPath)
                 }
+                var sourceDirRemoved = false
                 if (move) {
                     // Only remove source directory if all children moved out cleanly
                     val remaining = runCatching { sourceOps.listChildren(normSrc) }.getOrDefault(emptyList())
                     if (remaining.isEmpty()) {
-                        sourceOps.unlinkSingle(normSrc)
+                        sourceDirRemoved = sourceOps.unlinkSingle(normSrc) == 0
                     }
+                }
+                if (!existedBeforeDir && (!move || sourceDirRemoved)) {
+                    recordTopLevelTransferIfSafe(dstPath, isDir = true)
                 }
                 return
             }
 
             // Regular file streaming copy
             streamCopyFile(normSrc, dstPath, replaceExisting = replaceExisting)
+            var sourceUnlinked = true
             if (move) {
                 val unlinkErr = sourceOps.unlinkSingle(normSrc)
                 if (unlinkErr != 0) {
+                    sourceUnlinked = false
                     tracker.failedItems += "$name (已复制但无法删除源文件 errno=$unlinkErr)"
                 }
             }
             tracker.createdPaths += dstPath
             tracker.completedItems++
+            if (!move || sourceUnlinked) {
+                recordTopLevelTransferIfSafe(dstPath, isDir = false)
+            }
             emit(force = true)
         }
 
@@ -554,6 +610,11 @@ class LocalFileJobExecutor(
                     if (rc != 0) throw IOException("新建文件夹失败: $clean (errno=$rc)")
                     tracker.createdPaths += dst
                     tracker.completedItems = 1
+                    tracker.recordedUndoOp = UndoableFileOp.CreateItem(
+                        backend = request.targetBackend,
+                        path = dst,
+                        isDirectory = true,
+                    )
                 }
                 is FileJobRequest.CreateFile -> {
                     tracker.totalItems = 1
@@ -564,6 +625,11 @@ class LocalFileJobExecutor(
                     if (rc != 0) throw IOException("新建文件失败: $clean (errno=$rc)")
                     tracker.createdPaths += dst
                     tracker.completedItems = 1
+                    tracker.recordedUndoOp = UndoableFileOp.CreateItem(
+                        backend = request.targetBackend,
+                        path = dst,
+                        isDirectory = false,
+                    )
                 }
                 is FileJobRequest.Rename -> {
                     tracker.totalItems = 1
@@ -576,6 +642,76 @@ class LocalFileJobExecutor(
                     if (rc != 0) throw IOException("重命名失败: $clean (errno=$rc)")
                     tracker.createdPaths += dst
                     tracker.completedItems = 1
+                    if (normSrc != dst) {
+                        tracker.recordedUndoOp = UndoableFileOp.Rename(
+                            backend = request.targetBackend,
+                            oldPath = normSrc,
+                            newPath = dst,
+                        )
+                    }
+                }
+                is FileJobRequest.BatchRename -> {
+                    val normalizedSteps = request.pairs.mapNotNull { (rawSrc, rawName) ->
+                        val clean = rawName.trim()
+                        if (clean.isEmpty() || '/' in clean) return@mapNotNull null
+                        val normSrc = PathFormat.normalizePosixPath(rawSrc)
+                        val dst = PathFormat.childPath(PathFormat.parentPath(normSrc), clean)
+                        if (normSrc == dst) null else (normSrc to dst)
+                    }
+                    tracker.totalItems = normalizedSteps.size
+                    emit(force = true)
+                    val sourceSet = normalizedSteps.map { it.first }.toSet()
+                    val needsTwoPhase = normalizedSteps.any { (_, dst) -> dst in sourceSet }
+                    if (!needsTwoPhase) {
+                        for ((normSrc, dst) in normalizedSteps) {
+                            checkPauseCancel()
+                            val dstName = PathFormat.fileName(dst)
+                            emit(itemName = dstName)
+                            val rc = targetOps.rename(normSrc, dst, replaceExisting = false)
+                            if (rc != 0) {
+                                tracker.failedItems += "$dstName (errno=$rc)"
+                            } else {
+                                tracker.createdPaths += dst
+                                tracker.batchRenameRecords += BatchRenameRecord(normSrc, dst)
+                                tracker.completedItems++
+                                emit()
+                            }
+                        }
+                    } else {
+                        val tempHops = mutableListOf<Triple<String, String, String>>()
+                        for ((normSrc, dst) in normalizedSteps) {
+                            checkPauseCancel()
+                            val parent = PathFormat.parentPath(normSrc)
+                            val tmp = PathFormat.childPath(parent, ".fts-ren-${UUID.randomUUID().toString().take(8)}-${PathFormat.fileName(normSrc)}")
+                            val rc = targetOps.rename(normSrc, tmp, replaceExisting = false)
+                            if (rc != 0) {
+                                tracker.failedItems += "${PathFormat.fileName(normSrc)} (errno=$rc)"
+                            } else {
+                                tempHops += Triple(normSrc, tmp, dst)
+                            }
+                        }
+                        for ((normSrc, tmp, dst) in tempHops) {
+                            checkPauseCancel()
+                            val dstName = PathFormat.fileName(dst)
+                            emit(itemName = dstName)
+                            val rc = targetOps.rename(tmp, dst, replaceExisting = false)
+                            if (rc != 0) {
+                                targetOps.rename(tmp, normSrc, replaceExisting = false)
+                                tracker.failedItems += "$dstName (errno=$rc)"
+                            } else {
+                                tracker.createdPaths += dst
+                                tracker.batchRenameRecords += BatchRenameRecord(normSrc, dst)
+                                tracker.completedItems++
+                                emit()
+                            }
+                        }
+                    }
+                    if (tracker.batchRenameRecords.isNotEmpty()) {
+                        tracker.recordedUndoOp = UndoableFileOp.BatchRename(
+                            backend = request.targetBackend,
+                            items = tracker.batchRenameRecords.toList(),
+                        )
+                    }
                 }
                 is FileJobRequest.Delete -> {
                     preScanStats(request.targetPaths, targetOps)
@@ -598,14 +734,20 @@ class LocalFileJobExecutor(
                     preScanStats(request.sourcePaths)
                     emit(force = true)
                     for (src in request.sourcePaths) {
-                        copyOrMoveRecursive(src, request.targetDirPath, move = false)
+                        copyOrMoveRecursive(src, request.targetDirPath, move = false, isTopLevel = true)
+                    }
+                    if (tracker.copyUndoRecords.isNotEmpty()) {
+                        tracker.recordedUndoOp = UndoableFileOp.Copy(tracker.copyUndoRecords.toList())
                     }
                 }
                 is FileJobRequest.Move -> {
                     preScanStats(request.sourcePaths)
                     emit(force = true)
                     for (src in request.sourcePaths) {
-                        copyOrMoveRecursive(src, request.targetDirPath, move = true)
+                        copyOrMoveRecursive(src, request.targetDirPath, move = true, isTopLevel = true)
+                    }
+                    if (tracker.moveUndoRecords.isNotEmpty()) {
+                        tracker.recordedUndoOp = UndoableFileOp.Move(tracker.moveUndoRecords.toList())
                     }
                 }
             }
@@ -626,6 +768,7 @@ class LocalFileJobExecutor(
                 failedItems = tracker.failedItems.toList(),
                 errorSummary = errorText,
                 createdPaths = tracker.createdPaths.toList(),
+                undoableOp = tracker.recordedUndoOp,
             ).also(onUpdate)
         } catch (_: CancellationException) {
             current.copy(

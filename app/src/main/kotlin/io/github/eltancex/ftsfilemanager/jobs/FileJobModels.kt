@@ -9,6 +9,7 @@ enum class FileJobKind(val verb: String) {
     CREATE_DIR("正在新建文件夹"),
     CREATE_FILE("正在新建文件"),
     RENAME("正在重命名"),
+    BATCH_RENAME("正在批量重命名"),
 }
 
 enum class FileJobStatus {
@@ -57,6 +58,7 @@ data class FileJobSnapshot(
     val failedItems: List<String> = emptyList(),
     val errorSummary: String? = null,
     val createdPaths: List<String> = emptyList(),
+    val undoableOp: UndoableFileOp? = null,
 ) {
     val isActive: Boolean
         get() = status == FileJobStatus.QUEUED ||
@@ -116,6 +118,13 @@ sealed interface FileJobRequest {
     data class Rename(
         val sourcePath: String,
         val newName: String,
+        override val targetDirPath: String,
+        override val sourceBackend: AccessBackend = AccessBackend.ORDINARY,
+        override val targetBackend: AccessBackend = sourceBackend,
+    ) : FileJobRequest
+
+    data class BatchRename(
+        val pairs: List<Pair<String, String>>,
         override val targetDirPath: String,
         override val sourceBackend: AccessBackend = AccessBackend.ORDINARY,
         override val targetBackend: AccessBackend = sourceBackend,

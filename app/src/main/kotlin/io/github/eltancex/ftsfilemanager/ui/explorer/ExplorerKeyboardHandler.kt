@@ -16,6 +16,8 @@ sealed interface ExplorerKeyCommand {
     data object Copy : ExplorerKeyCommand
     data object Cut : ExplorerKeyCommand
     data object Paste : ExplorerKeyCommand
+    data object Undo : ExplorerKeyCommand
+    data object Redo : ExplorerKeyCommand
     data object ToggleHidden : ExplorerKeyCommand
     data object OpenSettings : ExplorerKeyCommand
     data object GoBack : ExplorerKeyCommand
@@ -133,6 +135,9 @@ object ExplorerKeyboardHandler {
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_C -> ExplorerKeyCommand.Copy
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_X -> ExplorerKeyCommand.Cut
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_V -> ExplorerKeyCommand.Paste
+            isCtrlPressed && isShiftPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_Z -> ExplorerKeyCommand.Redo
+            isCtrlPressed && !isShiftPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_Z -> ExplorerKeyCommand.Undo
+            isCtrlPressed && !isShiftPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_Y -> ExplorerKeyCommand.Redo
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_H -> ExplorerKeyCommand.ToggleHidden
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_COMMA -> ExplorerKeyCommand.OpenSettings
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_SLASH -> ExplorerKeyCommand.ShowShortcuts

@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -40,6 +41,7 @@ import io.github.eltancex.ftsfilemanager.settings.ThemePreference
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerController
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerScreen
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTheme
+import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 import io.github.eltancex.ftsfilemanager.vfs.MockVfsRepository
 import io.github.eltancex.ftsfilemanager.vfs.OrdinaryPosixVfsRepository
@@ -63,6 +65,7 @@ class MainActivity : ComponentActivity() {
     private var capabilitiesState by mutableStateOf<CapabilitySnapshot?>(null)
     private var lastAllFilesGranted: Boolean? = null
     private var hardwareKeyHandler: ((KeyEvent) -> Boolean)? = null
+    internal var onGracefulExitTestHook: (() -> Unit)? = null
 
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -105,6 +108,15 @@ class MainActivity : ComponentActivity() {
                 dualOpsResolver = opsProvider?.let { provider -> provider::resolvePair },
                 onForegroundNeeded = { active ->
                     if (active) FileJobForegroundService.ensureStarted(applicationContext)
+                },
+                isBackendAvailable = { backend ->
+                    when {
+                        backend == AccessBackend.ORDINARY -> true
+                        backend == AccessBackend.ROOT -> privMgr?.state?.value?.root?.isConnected == true
+                        backend == AccessBackend.SHIZUKU -> privMgr?.state?.value?.shizuku?.isConnected == true
+                        backend.isRemote -> remMgr != null
+                        else -> true
+                    }
                 },
             )
         }
@@ -253,6 +265,7 @@ class MainActivity : ComponentActivity() {
                             mockSettings = AppSettings()
                         }
                     },
+                    onRequestExitApp = ::performGracefulExit,
                     onRegisterHardwareKeyHandler = { handler ->
                         hardwareKeyHandler = handler
                     },
@@ -297,6 +310,35 @@ class MainActivity : ComponentActivity() {
             controller.dispose()
         }
         super.onDestroy()
+    }
+
+    internal fun performGracefulExit(onBeforeFinish: () -> Unit = {}) {
+        // 1. Flush active session snapshot immediately if history restore is enabled
+        persistSessionIfEnabled()
+        // 2. Release Compose-owned resources (e.g., BuiltInAudioController)
+        runCatching { onBeforeFinish() }
+        // 3. Stop active watchers / listeners
+        if (::controller.isInitialized) {
+            runCatching { controller.dispose() }
+        }
+        // 4. Cancel active file jobs & stop foreground service
+        runCatching { sharedJobManager?.cancelAllActive() }
+        runCatching { FileJobForegroundService.stopIfRunning(applicationContext) }
+        // 5. Disconnect remote drives and privileged backends cleanly
+        runCatching { remoteManager?.disconnectAll() }
+        runCatching { privilegedManager?.disconnectRoot() }
+        runCatching { privilegedManager?.disconnectShizuku() }
+
+        val testHook = onGracefulExitTestHook
+        if (testHook != null) {
+            testHook.invoke()
+            return
+        }
+        finishAndRemoveTask()
+        window.decorView.postDelayed(
+            { Process.killProcess(Process.myPid()) },
+            120L,
+        )
     }
 
     private fun openNewExplorerWindow(initialPath: String) {

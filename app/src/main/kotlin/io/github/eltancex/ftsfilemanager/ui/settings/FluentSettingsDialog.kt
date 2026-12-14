@@ -100,6 +100,7 @@ fun FluentSettingsDialog(
     onOpenExternalUrl: (String) -> Unit,
     onCopyDiagnostics: (String) -> Unit,
     onOpenErrorReport: () -> Unit = {},
+    onExitApp: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -529,6 +530,37 @@ fun FluentSettingsDialog(
                             modifier = Modifier.testTag("settings_reset_defaults"),
                         )
                     }
+                }
+
+                FluentHorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        BasicText(
+                            text = "退出应用程序",
+                            style = typography.body.copy(color = colors.textPrimary),
+                        )
+                        BasicText(
+                            text = "安全停止音乐播放、目录监听、远程与特权后端连接，保存标签页会话并完全退出 FTS Files。",
+                            style = typography.caption.copy(color = colors.textSecondary),
+                        )
+                    }
+                    FluentButton(
+                        label = "退出程序",
+                        leadingIcon = FluentIcon.Power,
+                        variant = FluentButtonVariant.DANGER,
+                        onClick = onExitApp,
+                        modifier = Modifier.testTag("settings_exit_app"),
+                    )
                 }
             }
         }

@@ -24,6 +24,7 @@ class FileJobManager(
     private val opsResolver: ((AccessBackend, AccessBackend) -> PosixOpsAdapter)? = null,
     private val dualOpsResolver: ((AccessBackend, AccessBackend) -> Pair<PosixOpsAdapter, PosixOpsAdapter>)? = null,
     private val onForegroundNeeded: ((Boolean) -> Unit)? = null,
+    private val isBackendAvailable: ((AccessBackend) -> Boolean)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val serialMutex = Mutex()
@@ -34,6 +35,10 @@ class FileJobManager(
 
     private val _uiState = MutableStateFlow(JobManagerUiState())
     val uiState: StateFlow<JobManagerUiState> = _uiState.asStateFlow()
+
+    val undoStack: FileUndoStack = FileUndoStack()
+    val undoState: StateFlow<UndoStackUiState> = undoStack.uiState
+    private val defaultOrdinaryOps: PosixOpsAdapter = DefaultPosixOpsAdapter()
 
     fun addMutationListener(listener: (FileJobSnapshot) -> Unit) {
         mutationListeners += listener
@@ -105,6 +110,85 @@ class FileJobManager(
         request = FileJobRequest.Rename(sourcePath, newName, PathFormat.parentPath(sourcePath), backend, backend),
     )
 
+    fun enqueueBatchRename(
+        pairs: List<Pair<String, String>>,
+        parentDirPath: String,
+        backend: AccessBackend = AccessBackend.ORDINARY,
+    ): String = enqueue(
+        kind = FileJobKind.BATCH_RENAME,
+        title = "批量重命名 ${pairs.size} 项",
+        request = FileJobRequest.BatchRename(pairs, parentDirPath, backend, backend),
+    )
+
+    fun resolveSingleOps(backend: AccessBackend): PosixOpsAdapter {
+        if (backend == AccessBackend.ORDINARY) return defaultOrdinaryOps
+        return dualOpsResolver?.invoke(backend, backend)?.first
+            ?: opsResolver?.invoke(backend, backend)
+            ?: defaultOrdinaryOps
+    }
+
+    fun performUndo(onComplete: (UndoExecutionOutcome) -> Unit) {
+        val op = undoStack.peekUndo()
+        if (op == null) {
+            onComplete(UndoExecutionOutcome.Blocked("没有可撤销的文件操作"))
+            return
+        }
+        undoStack.setBusy(true)
+        scope.launch {
+            val outcome = serialMutex.withLock {
+                try {
+                    val res = FileUndoEngine.undo(
+                        op = op,
+                        isBackendAvailable = { backend ->
+                            backend == AccessBackend.ORDINARY || (isBackendAvailable?.invoke(backend) ?: true)
+                        },
+                        opsFor = ::resolveSingleOps,
+                    )
+                    if (res is UndoExecutionOutcome.Success) {
+                        undoStack.commitUndo(res.updatedOp)
+                    }
+                    res
+                } catch (e: Exception) {
+                    UndoExecutionOutcome.Blocked("撤销失败：${e.message ?: "未知错误"}")
+                } finally {
+                    undoStack.setBusy(false)
+                }
+            }
+            onComplete(outcome)
+        }
+    }
+
+    fun performRedo(onComplete: (UndoExecutionOutcome) -> Unit) {
+        val op = undoStack.peekRedo()
+        if (op == null) {
+            onComplete(UndoExecutionOutcome.Blocked("没有可重做的文件操作"))
+            return
+        }
+        undoStack.setBusy(true)
+        scope.launch {
+            val outcome = serialMutex.withLock {
+                try {
+                    val res = FileUndoEngine.redo(
+                        op = op,
+                        isBackendAvailable = { backend ->
+                            backend == AccessBackend.ORDINARY || (isBackendAvailable?.invoke(backend) ?: true)
+                        },
+                        opsFor = ::resolveSingleOps,
+                    )
+                    if (res is UndoExecutionOutcome.Success) {
+                        undoStack.commitRedo(res.updatedOp)
+                    }
+                    res
+                } catch (e: Exception) {
+                    UndoExecutionOutcome.Blocked("重做失败：${e.message ?: "未知错误"}")
+                } finally {
+                    undoStack.setBusy(false)
+                }
+            }
+            onComplete(outcome)
+        }
+    }
+
     private fun enqueue(
         kind: FileJobKind,
         title: String,
@@ -164,6 +248,9 @@ class FileJobManager(
                         onConflict = { prompt -> awaitConflictDecision(prompt) },
                     )
                     controls.remove(jobId)
+                    finalSnapshot.undoableOp?.let { op ->
+                        undoStack.record(op)
+                    }
                     updateJobSnapshot(finalSnapshot)
                     mutationListeners.forEach { it(finalSnapshot) }
                 } catch (err: Exception) {
@@ -250,12 +337,14 @@ class FileJobManager(
             opsResolver: ((AccessBackend, AccessBackend) -> PosixOpsAdapter)? = null,
             dualOpsResolver: ((AccessBackend, AccessBackend) -> Pair<PosixOpsAdapter, PosixOpsAdapter>)? = null,
             onForegroundNeeded: ((Boolean) -> Unit)? = null,
+            isBackendAvailable: ((AccessBackend) -> Boolean)? = null,
         ): FileJobManager {
             return sharedInstance ?: synchronized(this) {
                 sharedInstance ?: FileJobManager(
                     opsResolver = opsResolver,
                     dualOpsResolver = dualOpsResolver,
                     onForegroundNeeded = onForegroundNeeded,
+                    isBackendAvailable = isBackendAvailable,
                 ).also {
                     sharedInstance = it
                 }

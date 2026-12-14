@@ -35,6 +35,14 @@ class FileJobForegroundService : Service() {
             runCatching { appCtx.startForegroundService(intent) }
                 .onFailure { serviceRequested.set(false) }
         }
+
+        fun stopIfRunning(context: Context) {
+            val appCtx = context.applicationContext
+            serviceRequested.set(false)
+            runCatching {
+                appCtx.stopService(Intent(appCtx, FileJobForegroundService::class.java))
+            }
+        }
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

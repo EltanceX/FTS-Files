@@ -170,9 +170,11 @@ fun ExplorerScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit = {},
     onClearSavedSession: () -> Unit = {},
     onResetSettings: () -> Unit = {},
+    onRequestExitApp: (onBeforeFinish: () -> Unit) -> Unit = { it() },
     onRegisterHardwareKeyHandler: (((AndroidKeyEvent) -> Boolean)?) -> Unit = {},
 ) {
     val uiState by controller.uiState.collectAsState()
+    val undoState by controller.undoState.collectAsState()
     val jobState = jobManager?.uiState?.collectAsState()?.value ?: JobManagerUiState()
     val privilegedState = privilegedManager?.state?.collectAsState()?.value ?: PrivilegedConnectionsState()
     val remoteProfiles = remoteManager?.profiles?.collectAsState()?.value ?: emptyList()
@@ -643,6 +645,8 @@ fun ExplorerScreen(
             ExplorerKeyCommand.Copy -> controller.copySelection()
             ExplorerKeyCommand.Cut -> controller.cutSelection()
             ExplorerKeyCommand.Paste -> controller.pasteClipboard()
+            ExplorerKeyCommand.Undo -> controller.undoLastFileOp()
+            ExplorerKeyCommand.Redo -> controller.redoLastFileOp()
             ExplorerKeyCommand.ToggleHidden -> controller.toggleHidden()
             ExplorerKeyCommand.OpenSettings -> controller.openSettingsDialog()
             ExplorerKeyCommand.GoBack -> controller.goBack()
@@ -781,6 +785,12 @@ fun ExplorerScreen(
                 onRename = { controller.openRenameDialog() },
                 onDelete = { controller.openDeleteDialog() },
                 onOpenProperties = { controller.openPropertiesDialog() },
+                canUndo = undoState.canUndo,
+                canRedo = undoState.canRedo,
+                undoDescription = undoState.nextUndoLabel?.let { "撤销 (Ctrl+Z): $it" } ?: "撤销 (Ctrl+Z)",
+                redoDescription = undoState.nextRedoLabel?.let { "重做 (Ctrl+Y): $it" } ?: "重做 (Ctrl+Y)",
+                onUndo = controller::undoLastFileOp,
+                onRedo = controller::redoLastFileOp,
                 onOpenRecursiveSearch = controller::openRecursiveSearchDialog,
                 onOpenBatchRename = { controller.openBatchRenameDialog() },
                 onOpenCreateArchive = { controller.openCreateArchiveDialog() },
@@ -1326,14 +1336,19 @@ fun ExplorerScreen(
                                     privilegedState.shizuku.phase == ConnectionPhase.ERROR -> privilegedState.shizuku.lastError
                                     else -> null
                                 }
+                                val showQuickUndo = privError == null && uiState.infoCanQuickUndo && undoState.canUndo
                                 FluentInfoBar(
                                     message = message,
                                     onDismiss = controller::dismissInfo,
-                                    actionLabel = if (privError != null) "导出报告" else null,
-                                    onAction = if (privError != null) {
-                                        { controller.openErrorReportDialog(privError) }
-                                    } else {
-                                        null
+                                    actionLabel = when {
+                                        privError != null -> "导出报告"
+                                        showQuickUndo -> "撤销"
+                                        else -> null
+                                    },
+                                    onAction = when {
+                                        privError != null -> ({ controller.openErrorReportDialog(privError) })
+                                        showQuickUndo -> ({ controller.undoLastFileOp() })
+                                        else -> null
                                     },
                                     modifier = Modifier.testTag("info_bar"),
                                 )
@@ -1819,6 +1834,7 @@ fun ExplorerScreen(
                         "Ctrl+Shift+S" to "开启或关闭双栏 Split View",
                         "Alt+← / Alt+→ / Backspace" to "后退 / 前进 / 上一级目录",
                         "Ctrl+C / X / V / A" to "复制 / 剪切 / 粘贴 / 全选",
+                        "Ctrl+Z / Ctrl+Y" to "撤销 / 重做文件操作（重命名、移动、复制、新建）",
                         "Ctrl+Shift+N / F2 / Ctrl+R / Del" to "新建 / 重命名 / 批量重命名 / 删除",
                         "Alt+Enter" to "属性与权限 (chmod / chown / SELinux)",
                         "Ctrl+H / Space / F5 / F1 (Ctrl+/)" to "隐藏项 / 详情栏 / 刷新 / 快捷键说明",
@@ -1877,8 +1893,41 @@ fun ExplorerScreen(
                         val err = privilegedState.root.lastError ?: privilegedState.shizuku.lastError
                         controller.openErrorReportDialog(err)
                     },
+                    onExitApp = {
+                        if (jobState.hasActiveJobs) {
+                            controller.openExitAppConfirmDialog()
+                        } else {
+                            controller.dismissDialog()
+                            onRequestExitApp { audioController.dispose() }
+                        }
+                    },
                     onDismiss = controller::dismissDialog,
                 )
+            }
+            ExplorerDialogState.ExitAppConfirm -> {
+                FluentDialog(
+                    title = "存在进行中的文件任务",
+                    onDismissRequest = controller::dismissDialog,
+                    confirmLabel = "取消任务并退出",
+                    dismissLabel = "继续运行",
+                    confirmVariant = FluentButtonVariant.DANGER,
+                    onConfirm = {
+                        controller.dismissDialog()
+                        onRequestExitApp { audioController.dispose() }
+                    },
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("exit_app_confirm_dialog"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        BasicText(
+                            text = "当前仍有 ${jobState.activeJobs.size} 个文件任务正在执行。立即退出将取消未完成任务，并安全释放音乐播放、远程连接与特权后端。",
+                            style = typography.body.copy(color = colors.textPrimary),
+                        )
+                    }
+                }
             }
             is ExplorerDialogState.ErrorReport -> {
                 FluentErrorReportDialog(

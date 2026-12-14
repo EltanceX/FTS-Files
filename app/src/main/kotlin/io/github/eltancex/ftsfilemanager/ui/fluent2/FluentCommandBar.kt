@@ -47,6 +47,12 @@ fun FluentCommandBar(
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onOpenProperties: () -> Unit,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
+    undoDescription: String = "撤销 (Ctrl+Z)",
+    redoDescription: String = "重做 (Ctrl+Y)",
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
     onOpenRecursiveSearch: () -> Unit = {},
     onOpenBatchRename: () -> Unit = {},
     onOpenCreateArchive: () -> Unit = {},
@@ -176,6 +182,23 @@ fun FluentCommandBar(
                 enabled = singleSelection,
                 onClick = onOpenProperties,
                 modifier = Modifier.testTag("cmd_properties"),
+            )
+
+            FluentVerticalDivider(height = 20.dp, modifier = Modifier.padding(horizontal = 4.dp))
+
+            FluentIconButton(
+                icon = FluentIcon.Undo,
+                contentDescription = undoDescription,
+                enabled = canUndo,
+                onClick = onUndo,
+                modifier = Modifier.testTag("cmd_undo"),
+            )
+            FluentIconButton(
+                icon = FluentIcon.Redo,
+                contentDescription = redoDescription,
+                enabled = canRedo,
+                onClick = onRedo,
+                modifier = Modifier.testTag("cmd_redo"),
             )
 
             FluentVerticalDivider(height = 20.dp, modifier = Modifier.padding(horizontal = 4.dp))

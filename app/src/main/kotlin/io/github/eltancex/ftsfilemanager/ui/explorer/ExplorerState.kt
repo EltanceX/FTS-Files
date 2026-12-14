@@ -3,9 +3,16 @@ package io.github.eltancex.ftsfilemanager.ui.explorer
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.diagnostics.DiagnosticErrorSnapshot
 import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
+import io.github.eltancex.ftsfilemanager.jobs.BatchRenameRecord
+import io.github.eltancex.ftsfilemanager.jobs.CopyUndoRecord
 import io.github.eltancex.ftsfilemanager.jobs.FileJobManager
 import io.github.eltancex.ftsfilemanager.jobs.FileJobSnapshot
 import io.github.eltancex.ftsfilemanager.jobs.FileJobStatus
+import io.github.eltancex.ftsfilemanager.jobs.FileUndoStack
+import io.github.eltancex.ftsfilemanager.jobs.MoveUndoRecord
+import io.github.eltancex.ftsfilemanager.jobs.UndoExecutionOutcome
+import io.github.eltancex.ftsfilemanager.jobs.UndoStackUiState
+import io.github.eltancex.ftsfilemanager.jobs.UndoableFileOp
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.remote.RemoteProfile
@@ -174,6 +181,7 @@ sealed interface ExplorerDialogState {
     ) : ExplorerDialogState
 
     data object AppExtractor : ExplorerDialogState
+    data object ExitAppConfirm : ExplorerDialogState
 }
 
 data class ExplorerUiState(
@@ -192,6 +200,7 @@ data class ExplorerUiState(
     val columnWidths: ColumnWidthState = ColumnWidthState(),
     val activeDialog: ExplorerDialogState? = null,
     val infoMessage: String? = null,
+    val infoCanQuickUndo: Boolean = false,
 ) {
     val activePrimaryTab: TabState
         get() = primaryTabs.firstOrNull { it.id == activePrimaryTabId } ?: primaryTabs.first()
@@ -223,15 +232,19 @@ class ExplorerController(
     private val _uiState = MutableStateFlow(createInitialState(initialSession, initialInputMode))
     val uiState: StateFlow<ExplorerUiState> = _uiState.asStateFlow()
 
+    private val localUndoStack = FileUndoStack()
+    val undoState: StateFlow<UndoStackUiState>
+        get() = jobManager?.undoState ?: localUndoStack.uiState
+
     val state: ExplorerUiState
         get() = _uiState.value
 
     private val jobListener: (FileJobSnapshot) -> Unit = { snap ->
         refreshAllTabsKeepingSelection()
         if (snap.status == FileJobStatus.COMPLETED) {
-            showInfo("已完成: ${snap.title}")
+            showInfo("已完成: ${snap.title}", canQuickUndo = snap.undoableOp != null)
         } else if (snap.status == FileJobStatus.FAILED && snap.errorSummary != null) {
-            showInfo(snap.errorSummary)
+            showInfo(snap.errorSummary, canQuickUndo = snap.undoableOp != null)
         } else if (snap.status == FileJobStatus.CANCELLED) {
             showInfo("已取消: ${snap.title}")
         }
@@ -1223,6 +1236,42 @@ class ExplorerController(
                 if (clip.mode == ClipboardMode.CUT) {
                     setState(state.copy(clipboard = null))
                 }
+                val canUndo = if (created.size == clip.sourcePaths.size && created.isNotEmpty()) {
+                    if (clip.mode == ClipboardMode.CUT) {
+                        localUndoStack.record(
+                            UndoableFileOp.Move(
+                                items = clip.sourcePaths.zip(created).map { (src, dst) ->
+                                    MoveUndoRecord(
+                                        srcPath = PathFormat.normalizePosixPath(src),
+                                        dstPath = PathFormat.normalizePosixPath(dst),
+                                        srcBackend = clip.sourceBackend,
+                                        dstBackend = tab.backend,
+                                        isDirectory = false,
+                                    )
+                                },
+                            ),
+                        )
+                    } else {
+                        localUndoStack.record(
+                            UndoableFileOp.Copy(
+                                items = clip.sourcePaths.zip(created).map { (src, dst) ->
+                                    CopyUndoRecord(
+                                        srcPath = PathFormat.normalizePosixPath(src),
+                                        dstPath = PathFormat.normalizePosixPath(dst),
+                                        srcBackend = clip.sourceBackend,
+                                        dstBackend = tab.backend,
+                                        isDirectory = false,
+                                        snapshotSizeBytes = null,
+                                        snapshotMtimeMs = null,
+                                    )
+                                },
+                            ),
+                        )
+                    }
+                    true
+                } else {
+                    false
+                }
                 refreshAllTabsKeepingSelection()
                 updatePaneTab(pane) { updated ->
                     updated.copy(
@@ -1231,7 +1280,7 @@ class ExplorerController(
                     )
                 }
                 val verb = if (clip.mode == ClipboardMode.CUT) "移动" else "粘贴"
-                showInfo("已$verb ${created.size} 个项目到 ${tab.title}")
+                showInfo("已$verb ${created.size} 个项目到 ${tab.title}", canQuickUndo = canUndo)
             },
             onFailure = { err ->
                 showInfo(err.message ?: "粘贴失败")
@@ -1294,9 +1343,45 @@ class ExplorerController(
         } else {
             repository.paste(validSources, normTarget, move = !copyMode).fold(
                 onSuccess = { created ->
+                    val canUndo = if (created.size == validSources.size && created.isNotEmpty()) {
+                        if (!copyMode) {
+                            localUndoStack.record(
+                                UndoableFileOp.Move(
+                                    items = validSources.zip(created).map { (src, dst) ->
+                                        MoveUndoRecord(
+                                            srcPath = PathFormat.normalizePosixPath(src),
+                                            dstPath = PathFormat.normalizePosixPath(dst),
+                                            srcBackend = sourceBackend,
+                                            dstBackend = targetBackend,
+                                            isDirectory = false,
+                                        )
+                                    },
+                                ),
+                            )
+                        } else {
+                            localUndoStack.record(
+                                UndoableFileOp.Copy(
+                                    items = validSources.zip(created).map { (src, dst) ->
+                                        CopyUndoRecord(
+                                            srcPath = PathFormat.normalizePosixPath(src),
+                                            dstPath = PathFormat.normalizePosixPath(dst),
+                                            srcBackend = sourceBackend,
+                                            dstBackend = targetBackend,
+                                            isDirectory = false,
+                                            snapshotSizeBytes = null,
+                                            snapshotMtimeMs = null,
+                                        )
+                                    },
+                                ),
+                            )
+                        }
+                        true
+                    } else {
+                        false
+                    }
                     refreshAllTabsKeepingSelection()
                     val verb = if (copyMode) "复制" else "移动"
-                    showInfo("已拖放$verb ${created.size} 个项目到 $displayTarget")
+                    showInfo("已拖放$verb ${created.size} 个项目到 $displayTarget", canQuickUndo = canUndo)
                 },
                 onFailure = { err -> showInfo(err.message ?: "拖放失败") },
             )
@@ -1418,10 +1503,17 @@ class ExplorerController(
         }
         result.fold(
             onSuccess = { entry ->
+                localUndoStack.record(
+                    UndoableFileOp.CreateItem(
+                        backend = tab.backend,
+                        path = entry.path,
+                        isDirectory = isDirectory,
+                    ),
+                )
                 setState(state.copy(activeDialog = null))
                 refreshAllTabsKeepingSelection()
                 selectSingle(entry.path, state.activePane)
-                showInfo("已新建: ${entry.name}")
+                showInfo("已新建: ${entry.name}", canQuickUndo = true)
             },
             onFailure = { err ->
                 showInfo(err.message ?: "新建失败")
@@ -1451,10 +1543,20 @@ class ExplorerController(
         }
         repository.rename(targetPath, newName).fold(
             onSuccess = { renamed ->
+                val normOld = PathFormat.normalizePosixPath(targetPath)
+                if (normOld != renamed.path) {
+                    localUndoStack.record(
+                        UndoableFileOp.Rename(
+                            backend = state.focusedTab.backend,
+                            oldPath = normOld,
+                            newPath = renamed.path,
+                        ),
+                    )
+                }
                 setState(state.copy(activeDialog = null))
                 refreshAllTabsKeepingSelection()
                 selectSingle(renamed.path, state.activePane)
-                showInfo("已重命名为: ${renamed.name}")
+                showInfo("已重命名为: ${renamed.name}", canQuickUndo = normOld != renamed.path)
             },
             onFailure = { err ->
                 showInfo(err.message ?: "重命名失败")
@@ -1727,18 +1829,153 @@ class ExplorerController(
         setState(state.copy(activeDialog = null))
         if (pairs.isEmpty()) return
         if (repository.isRealFileSystem && jobManager != null) {
-            pairs.forEach { (oldPath, newName) ->
-                jobManager.enqueueRename(oldPath, newName, tab.backend)
-            }
-            showInfo("已提交 ${pairs.size} 项批量重命名任务")
+            jobManager.enqueueBatchRename(pairs, tab.path, tab.backend)
             return
         }
-        var ok = 0
+        val records = mutableListOf<BatchRenameRecord>()
         pairs.forEach { (oldPath, newName) ->
-            if (repository.rename(oldPath, newName).isSuccess) ok++
+            val normOld = PathFormat.normalizePosixPath(oldPath)
+            repository.rename(normOld, newName).onSuccess { renamed ->
+                if (normOld != renamed.path) {
+                    records += BatchRenameRecord(normOld, renamed.path)
+                }
+            }
+        }
+        if (records.isNotEmpty()) {
+            localUndoStack.record(UndoableFileOp.BatchRename(tab.backend, records))
         }
         refreshAllTabsKeepingSelection()
-        showInfo("已完成批量重命名 ($ok / ${pairs.size} 项)")
+        showInfo("已完成批量重命名 (${records.size} / ${pairs.size} 项)", canQuickUndo = records.isNotEmpty())
+    }
+
+    fun undoLastFileOp() {
+        if (repository.isRealFileSystem && jobManager != null) {
+            jobManager.performUndo { outcome ->
+                refreshAllTabsKeepingSelection()
+                when (outcome) {
+                    is UndoExecutionOutcome.Success -> showInfo(outcome.message, canQuickUndo = false)
+                    is UndoExecutionOutcome.Blocked -> showInfo(outcome.reason, canQuickUndo = false)
+                }
+            }
+            return
+        }
+        val op = localUndoStack.peekUndo()
+        if (op == null) {
+            showInfo("没有可撤销的文件操作")
+            return
+        }
+        val outcome = executeMockUndo(op)
+        if (outcome is UndoExecutionOutcome.Success) {
+            localUndoStack.commitUndo(outcome.updatedOp)
+            refreshAllTabsKeepingSelection()
+            showInfo(outcome.message, canQuickUndo = false)
+        } else if (outcome is UndoExecutionOutcome.Blocked) {
+            showInfo(outcome.reason, canQuickUndo = false)
+        }
+    }
+
+    fun redoLastFileOp() {
+        if (repository.isRealFileSystem && jobManager != null) {
+            jobManager.performRedo { outcome ->
+                refreshAllTabsKeepingSelection()
+                when (outcome) {
+                    is UndoExecutionOutcome.Success -> showInfo(outcome.message, canQuickUndo = false)
+                    is UndoExecutionOutcome.Blocked -> showInfo(outcome.reason, canQuickUndo = false)
+                }
+            }
+            return
+        }
+        val op = localUndoStack.peekRedo()
+        if (op == null) {
+            showInfo("没有可重做的文件操作")
+            return
+        }
+        val outcome = executeMockRedo(op)
+        if (outcome is UndoExecutionOutcome.Success) {
+            localUndoStack.commitRedo(outcome.updatedOp)
+            refreshAllTabsKeepingSelection()
+            showInfo(outcome.message, canQuickUndo = false)
+        } else if (outcome is UndoExecutionOutcome.Blocked) {
+            showInfo(outcome.reason, canQuickUndo = false)
+        }
+    }
+
+    private fun executeMockUndo(op: UndoableFileOp): UndoExecutionOutcome = when (op) {
+        is UndoableFileOp.Rename -> {
+            repository.rename(op.newPath, PathFormat.fileName(op.oldPath)).fold(
+                onSuccess = { UndoExecutionOutcome.Success("已撤销：${op.summary}", op) },
+                onFailure = { UndoExecutionOutcome.Blocked(it.message ?: "撤销重命名失败") },
+            )
+        }
+        is UndoableFileOp.BatchRename -> {
+            for (item in op.items.asReversed()) {
+                val res = repository.rename(item.newPath, PathFormat.fileName(item.oldPath))
+                if (res.isFailure) return UndoExecutionOutcome.Blocked(res.exceptionOrNull()?.message ?: "撤销批量重命名失败")
+            }
+            UndoExecutionOutcome.Success("已撤销：${op.summary}", op)
+        }
+        is UndoableFileOp.Move -> {
+            for (item in op.items.asReversed()) {
+                val res = repository.paste(listOf(item.dstPath), PathFormat.parentPath(item.srcPath), move = true)
+                if (res.isFailure) return UndoExecutionOutcome.Blocked(res.exceptionOrNull()?.message ?: "撤销移动失败")
+            }
+            UndoExecutionOutcome.Success("已撤销：${op.summary}", op)
+        }
+        is UndoableFileOp.Copy -> {
+            repository.delete(op.items.map { it.dstPath }).fold(
+                onSuccess = { UndoExecutionOutcome.Success("已撤销：${op.summary}", op) },
+                onFailure = { UndoExecutionOutcome.Blocked(it.message ?: "撤销复制失败") },
+            )
+        }
+        is UndoableFileOp.CreateItem -> {
+            repository.delete(listOf(op.path)).fold(
+                onSuccess = { UndoExecutionOutcome.Success("已撤销：${op.summary}", op) },
+                onFailure = { UndoExecutionOutcome.Blocked(it.message ?: "撤销新建失败") },
+            )
+        }
+    }
+
+    private fun executeMockRedo(op: UndoableFileOp): UndoExecutionOutcome = when (op) {
+        is UndoableFileOp.Rename -> {
+            repository.rename(op.oldPath, PathFormat.fileName(op.newPath)).fold(
+                onSuccess = { UndoExecutionOutcome.Success("已重做：${op.summary}", op) },
+                onFailure = { UndoExecutionOutcome.Blocked(it.message ?: "重做重命名失败") },
+            )
+        }
+        is UndoableFileOp.BatchRename -> {
+            for (item in op.items) {
+                val res = repository.rename(item.oldPath, PathFormat.fileName(item.newPath))
+                if (res.isFailure) return UndoExecutionOutcome.Blocked(res.exceptionOrNull()?.message ?: "重做批量重命名失败")
+            }
+            UndoExecutionOutcome.Success("已重做：${op.summary}", op)
+        }
+        is UndoableFileOp.Move -> {
+            for (item in op.items) {
+                val res = repository.paste(listOf(item.srcPath), PathFormat.parentPath(item.dstPath), move = true)
+                if (res.isFailure) return UndoExecutionOutcome.Blocked(res.exceptionOrNull()?.message ?: "重做移动失败")
+            }
+            UndoExecutionOutcome.Success("已重做：${op.summary}", op)
+        }
+        is UndoableFileOp.Copy -> {
+            for (item in op.items) {
+                val res = repository.paste(listOf(item.srcPath), PathFormat.parentPath(item.dstPath), move = false)
+                if (res.isFailure) return UndoExecutionOutcome.Blocked(res.exceptionOrNull()?.message ?: "重做复制失败")
+            }
+            UndoExecutionOutcome.Success("已重做：${op.summary}", op)
+        }
+        is UndoableFileOp.CreateItem -> {
+            val parent = PathFormat.parentPath(op.path)
+            val name = PathFormat.fileName(op.path)
+            val res = if (op.isDirectory) repository.createDirectory(parent, name) else repository.createFile(parent, name)
+            res.fold(
+                onSuccess = { UndoExecutionOutcome.Success("已重做：${op.summary}", op) },
+                onFailure = { UndoExecutionOutcome.Blocked(it.message ?: "重做新建失败") },
+            )
+        }
+    }
+
+    fun openExitAppConfirmDialog() {
+        setState(state.copy(activeDialog = ExplorerDialogState.ExitAppConfirm))
     }
 
     fun dismissDialog() {
@@ -1761,11 +1998,11 @@ class ExplorerController(
         )
     }
 
-    fun showInfo(message: String) {
-        setState(state.copy(infoMessage = message))
+    fun showInfo(message: String, canQuickUndo: Boolean = false) {
+        setState(state.copy(infoMessage = message, infoCanQuickUndo = canQuickUndo))
     }
 
     fun dismissInfo() {
-        setState(state.copy(infoMessage = null))
+        setState(state.copy(infoMessage = null, infoCanQuickUndo = false))
     }
 }

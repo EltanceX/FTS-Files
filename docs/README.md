@@ -8,6 +8,11 @@
 - [首版实现步骤与验收标准](v1-implementation-steps.md)：从 Phase 0 基线到 Phase 6 开发者增强的分阶段交付计划、本机工具链及调试平板基线。
 - [开源项目与本地参考基线](open-source-references.md)：Android VFS/Root/Shizuku、Win11 Fluent 2 交互标杆、Compose Fluent 组件库以及 `disksize-android` / `rtpath` 可复用资产对照。
 
+## v1.4 演进规划
+
+- [v1.4 详细实现方案与分步路线图](v1.4-plan.md)：设置页「退出程序」优雅关闭、文件操作撤销/重做（`Ctrl+Z` / `Ctrl+Y`）、压缩包拓展（高级 ZIP 级别/加密/分卷 + `7z`/`tar.bz2`/`tar.xz`）与内置基础终端模拟器（`ConnectBot termlib` + C++20 PTY + Root/Shizuku/SSH）。
+- [v1.4 Step 1：设置页「退出程序」与文件操作撤销 / 重做（`Ctrl+Z` / `Ctrl+Y`）](v1.4-step1-undo-exit.md)：内存双栈与 5 类可逆操作（含原子互换批量重命名与复制防误删保护）、命令栏/快捷键/快捷撤销栏接入、设置页优雅退出资源清理链与真机验收。
+
 ## v1.3 演进规划
 
 - [v1.3 详细实现方案与分步路线图](v1.3-plan.md)：Android 11/12 Root `inspect()` 管道化与兼容加固、详细错误诊断报告导出、触控/键鼠模式持久化、用户与系统安装包提取（APK / Split `.apks`）、内置原地覆写 Hex 编辑器与内置基础音乐播放器。

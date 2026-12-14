@@ -71,6 +71,9 @@ enum class FluentIcon {
     Shuffle,
     QueueList,
     ChevronUp,
+    Undo,
+    Redo,
+    Power,
 }
 
 @Composable
@@ -789,6 +792,62 @@ fun FluentGlyph(
                         lineTo(w * 0.76f, h * 0.62f)
                     },
                     tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.Undo -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.40f, h * 0.22f)
+                        lineTo(w * 0.18f, h * 0.40f)
+                        lineTo(w * 0.40f, h * 0.58f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.20f, h * 0.40f), Offset(w * 0.58f, h * 0.40f), stroke.width, StrokeCap.Round)
+                drawArc(
+                    color = tint,
+                    startAngle = -90f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.38f, h * 0.40f),
+                    size = Size(w * 0.42f, h * 0.40f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.42f, h * 0.80f), Offset(w * 0.59f, h * 0.80f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Redo -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.60f, h * 0.22f)
+                        lineTo(w * 0.82f, h * 0.40f)
+                        lineTo(w * 0.60f, h * 0.58f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.80f, h * 0.40f), Offset(w * 0.42f, h * 0.40f), stroke.width, StrokeCap.Round)
+                drawArc(
+                    color = tint,
+                    startAngle = 90f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.20f, h * 0.40f),
+                    size = Size(w * 0.42f, h * 0.40f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.41f, h * 0.80f), Offset(w * 0.58f, h * 0.80f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.Power -> {
+                drawLine(tint, Offset(w * 0.50f, h * 0.14f), Offset(w * 0.50f, h * 0.48f), stroke.width, StrokeCap.Round)
+                drawArc(
+                    color = tint,
+                    startAngle = -52f,
+                    sweepAngle = 284f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.18f, h * 0.22f),
+                    size = Size(w * 0.64f, h * 0.64f),
                     style = stroke,
                 )
             }
