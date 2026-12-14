@@ -10,6 +10,7 @@ add_library(fts_native_core SHARED
     search_engine.cpp
     dir_watcher.cpp
     folder_stats.cpp
+    pty_session.cpp
 )
 
 target_compile_options(fts_native_core PRIVATE

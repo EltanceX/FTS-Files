@@ -13,6 +13,7 @@
 - [v1.4 详细实现方案与分步路线图](v1.4-plan.md)：设置页「退出程序」优雅关闭、文件操作撤销/重做（`Ctrl+Z` / `Ctrl+Y`）、压缩包拓展（高级 ZIP 级别/加密/分卷 + `7z`/`tar.bz2`/`tar.xz`）与内置基础终端模拟器（`ConnectBot termlib` + C++20 PTY + Root/Shizuku/SSH）。
 - [v1.4 Step 1：设置页「退出程序」与文件操作撤销 / 重做（`Ctrl+Z` / `Ctrl+Y`）](v1.4-step1-undo-exit.md)：内存双栈与 5 类可逆操作（含原子互换批量重命名与复制防误删保护）、命令栏/快捷键/快捷撤销栏接入、设置页优雅退出资源清理链与真机验收。
 - [v1.4 Step 2：压缩包功能拓展（高级 ZIP 级别/密码/分卷 + `7z` / `tar.bz2` / `tar.xz`）](v1.4-step2-archive-expansion.md)：引入 `zip4j` + `commons-compress` + `xz`（Apache-2.0/0BSD），支持 ZIP 6 档压缩级别、AES-256/AES-128/ZipCrypto 加密与分卷打包解压、7Z/TAR.BZ2/TAR.XZ 多格式及加密归档解锁弹窗。
+- [v1.4 Step 3：内置基础终端模拟器（`termlib` + C++20 PTY + Root/Shizuku/SSH）](v1.4-step3-terminal.md)：引入 `org.connectbot:termlib:0.2.0`（16 KB 页对齐），结合自研 C++20 NDK PTY、特权 AIDL 零拷贝 PTY 与 SFTP SSH `ChannelShell`，提供多标签终端弹窗、底部保活胶囊与平板快捷功能键栏。
 
 ## v1.3 演进规划
 

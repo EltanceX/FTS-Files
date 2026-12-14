@@ -20,6 +20,7 @@ sealed interface ExplorerKeyCommand {
     data object Redo : ExplorerKeyCommand
     data object ToggleHidden : ExplorerKeyCommand
     data object OpenSettings : ExplorerKeyCommand
+    data object OpenTerminal : ExplorerKeyCommand
     data object GoBack : ExplorerKeyCommand
     data object GoForward : ExplorerKeyCommand
     data object ToggleDetailsPane : ExplorerKeyCommand
@@ -128,6 +129,8 @@ object ExplorerKeyboardHandler {
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_R -> ExplorerKeyCommand.BatchRename
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_L -> ExplorerKeyCommand.EditAddress
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_F -> ExplorerKeyCommand.FocusFilter
+            isCtrlPressed && isShiftPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_T -> ExplorerKeyCommand.OpenTerminal
+            isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_GRAVE -> ExplorerKeyCommand.OpenTerminal
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_T -> ExplorerKeyCommand.NewTab
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_W -> ExplorerKeyCommand.CloseTab
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_TAB -> ExplorerKeyCommand.CycleTab

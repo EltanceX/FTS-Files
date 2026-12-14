@@ -7,7 +7,10 @@ import android.os.Process
 import android.system.Os
 import io.github.eltancex.ftsfilemanager.ipc.IPrivilegedFsService
 import io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs
+import io.github.eltancex.ftsfilemanager.nativebridge.NativePtyBridge
+import io.github.eltancex.ftsfilemanager.nativebridge.SpawnedPtyHandle
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 open class PrivilegedFsBinder(
@@ -16,6 +19,7 @@ open class PrivilegedFsBinder(
     private val onDestroyRequested: (() -> Unit)? = null,
 ) : IPrivilegedFsService.Stub() {
     private val pipeExecutor = Executors.newCachedThreadPool()
+    private val activePtys = ConcurrentHashMap<Long, SpawnedPtyHandle>()
 
     private fun authorize() {
         if (requireRootUid) {
@@ -311,8 +315,52 @@ open class PrivilegedFsBinder(
         }
     }
 
+    override fun openPtySession(sessionId: Long, cwd: String, cols: Int, rows: Int): ParcelFileDescriptor {
+        authorize()
+        val handle = NativePtyBridge.spawnPty(
+            cwd = cwd.ifBlank { "/" },
+            shellPath = "/system/bin/sh",
+            termEnv = "xterm-256color",
+            cols = cols,
+            rows = rows,
+        ).getOrElse { err ->
+            throw IllegalStateException(err.message ?: "无法创建特权 PTY 会话")
+        }
+        activePtys.put(sessionId, handle)?.let { previous ->
+            runCatching { previous.masterPfd.close() }
+            runCatching { NativePtyBridge.terminateProcess(previous.childPid) }
+        }
+        return try {
+            ParcelFileDescriptor.dup(handle.masterPfd.fileDescriptor)
+        } catch (err: Throwable) {
+            activePtys.remove(sessionId)
+            runCatching { handle.masterPfd.close() }
+            runCatching { NativePtyBridge.terminateProcess(handle.childPid) }
+            throw IllegalStateException("复制特权 PTY 描述符失败: ${err.message}")
+        }
+    }
+
+    override fun resizePtySession(sessionId: Long, cols: Int, rows: Int): Int {
+        authorize()
+        val handle = activePtys[sessionId] ?: return -1
+        return NativePtyBridge.resizePty(handle.masterPfd.fd, cols, rows)
+    }
+
+    override fun closePtySession(sessionId: Long) {
+        authorize()
+        val handle = activePtys.remove(sessionId) ?: return
+        runCatching { handle.masterPfd.close() }
+        runCatching { NativePtyBridge.terminateProcess(handle.childPid) }
+    }
+
     override fun destroy() {
         authorize()
+        val remaining = activePtys.values.toList()
+        activePtys.clear()
+        remaining.forEach { handle ->
+            runCatching { handle.masterPfd.close() }
+            runCatching { NativePtyBridge.terminateProcess(handle.childPid) }
+        }
         pipeExecutor.shutdown()
         onDestroyRequested?.invoke()
     }

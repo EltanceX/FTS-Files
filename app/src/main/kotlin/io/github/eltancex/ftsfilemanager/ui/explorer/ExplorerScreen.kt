@@ -76,6 +76,8 @@ import io.github.eltancex.ftsfilemanager.open.ExternalOpenResult
 import io.github.eltancex.ftsfilemanager.open.ExternalOpener
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.player.BuiltInAudioController
+import io.github.eltancex.ftsfilemanager.terminal.TerminalBackendResolver
+import io.github.eltancex.ftsfilemanager.terminal.TerminalSessionManager
 import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
 import io.github.eltancex.ftsfilemanager.privileged.ConnectionPhase
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
@@ -102,6 +104,8 @@ import io.github.eltancex.ftsfilemanager.ui.editor.FluentTextEditorDialog
 import io.github.eltancex.ftsfilemanager.ui.open.FluentOpenWithDialog
 import io.github.eltancex.ftsfilemanager.ui.player.FluentMiniAudioBar
 import io.github.eltancex.ftsfilemanager.ui.player.FluentMusicPlayerDialog
+import io.github.eltancex.ftsfilemanager.ui.terminal.FluentMiniTerminalBar
+import io.github.eltancex.ftsfilemanager.ui.terminal.FluentTerminalDialog
 import io.github.eltancex.ftsfilemanager.ui.remote.FluentRemoteProfileDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.openExternalBrowserUrl
@@ -326,6 +330,42 @@ fun ExplorerScreen(
         onDispose { audioController.dispose() }
     }
     val audioState by audioController.state.collectAsState()
+
+    val terminalManager = remember(privilegedManager, remoteManager) {
+        TerminalSessionManager(
+            privilegedManager = privilegedManager,
+            remoteManager = remoteManager,
+            onClipboardCopy = { text ->
+                val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                mgr?.setPrimaryClip(ClipData.newPlainText("terminal", text))
+                controller.showInfo("已复制终端选中文本")
+            },
+        )
+    }
+    DisposableEffect(terminalManager) {
+        onDispose { terminalManager.disposeAll() }
+    }
+    val terminalState by terminalManager.state.collectAsState()
+
+    fun openTerminalAt(path: String, backend: AccessBackend, forceNewTab: Boolean = true) {
+        val profileId = PathFormat.remoteProfileId(path)
+        val profileName = profileId?.let { id -> remoteProfiles.firstOrNull { it.id == id }?.displayName }
+        val spec = TerminalBackendResolver.resolveDefaultSpec(
+            tabPath = path,
+            tabBackend = backend,
+            rootConnected = privilegedState.root.isConnected,
+            shizukuConnected = privilegedState.shizuku.isConnected,
+            remoteProfileName = profileName,
+        )
+        terminalManager.openSession(spec, forceNewTab = forceNewTab)
+    }
+
+    fun readTextFromSystemClipboard(): String? {
+        val mgr = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+        val clip = mgr.primaryClip ?: return null
+        if (clip.itemCount <= 0) return null
+        return clip.getItemAt(0).coerceToText(context)?.toString()
+    }
 
     fun openAudioInBuiltInPlayer(entry: FsEntry, pane: PaneId = uiState.activePane) {
         val tab = if (pane == PaneId.SECONDARY && uiState.isSplitView) {
@@ -610,6 +650,7 @@ fun ExplorerScreen(
     val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
     val latestIsFilterFocused by rememberUpdatedState(isFilterFocused)
     val latestGridColumns by rememberUpdatedState(activeGridColumns)
+    val latestTerminalExpanded by rememberUpdatedState(terminalState.isDialogExpanded)
 
     fun stageRemoteIfNeededAndOpen(
         entry: FsEntry,
@@ -716,6 +757,7 @@ fun ExplorerScreen(
     }
 
     fun handleHardwareKeyDown(nativeEvent: AndroidKeyEvent): Boolean {
+        if (latestTerminalExpanded) return false
         val stateNow = latestUiState
         val cmd = ExplorerKeyboardHandler.resolve(
             keyCode = nativeEvent.keyCode,
@@ -758,6 +800,10 @@ fun ExplorerScreen(
             ExplorerKeyCommand.Redo -> controller.redoLastFileOp()
             ExplorerKeyCommand.ToggleHidden -> controller.toggleHidden()
             ExplorerKeyCommand.OpenSettings -> controller.openSettingsDialog()
+            ExplorerKeyCommand.OpenTerminal -> {
+                val tab = stateNow.focusedTab
+                openTerminalAt(tab.path, tab.backend, forceNewTab = !terminalState.hasActiveSessions)
+            }
             ExplorerKeyCommand.GoBack -> controller.goBack()
             ExplorerKeyCommand.GoForward -> controller.goForward()
             ExplorerKeyCommand.ToggleDetailsPane -> controller.toggleDetailsPane()
@@ -907,6 +953,15 @@ fun ExplorerScreen(
                 onOpenFileViewer = { controller.openFileViewerDialog() },
                 onOpenHexEditor = { controller.openHexEditorDialog() },
                 onOpenAppExtractor = controller::openAppExtractorDialog,
+                hasActiveTerminal = terminalState.hasActiveSessions,
+                runningTerminalCount = terminalState.runningCount,
+                onOpenTerminalHere = {
+                    if (terminalState.hasActiveSessions && !terminalState.isDialogExpanded) {
+                        terminalManager.expand()
+                    } else {
+                        openTerminalAt(focusedTab.path, focusedTab.backend, forceNewTab = true)
+                    }
+                },
                 onSelectSortField = { field -> controller.setSortField(field) },
                 onToggleSortDirection = controller::toggleSortDirection,
                 onSelectViewMode = controller::setViewMode,
@@ -1304,6 +1359,14 @@ fun ExplorerScreen(
                                                 onClick = { controller.addTab(menuReq.entry.path, menuTab.backend) },
                                             ),
                                         )
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_open_terminal",
+                                                label = "在此处打开终端",
+                                                icon = FluentIcon.Terminal,
+                                                onClick = { openTerminalAt(menuReq.entry.path, menuTab.backend, forceNewTab = true) },
+                                            ),
+                                        )
                                         val pinned = isQuickPinned(menuReq.entry.path, menuTab.backend)
                                         add(
                                             FluentMenuEntry(
@@ -1587,6 +1650,15 @@ fun ExplorerScreen(
                     onNext = audioController::nextTrack,
                     onExpand = audioController::expand,
                     onStopAndClose = audioController::stopAndRelease,
+                )
+            }
+
+            if (terminalState.hasActiveSessions && !terminalState.isDialogExpanded) {
+                FluentHorizontalDivider()
+                FluentMiniTerminalBar(
+                    state = terminalState,
+                    onExpand = terminalManager::expand,
+                    onCloseAll = terminalManager::closeAllSessions,
                 )
             }
 
@@ -1971,6 +2043,7 @@ fun ExplorerScreen(
                         "Ctrl+F / Ctrl+Shift+F" to "目录实时过滤 / C++ 原生递归搜索",
                         "Ctrl+T / Ctrl+W / Ctrl+Tab" to "新建 / 关闭 / 切换标签页",
                         "Ctrl+Shift+S" to "开启或关闭双栏 Split View",
+                        "Ctrl+` / Ctrl+Shift+T" to "打开内置终端模拟器",
                         "Alt+← / Alt+→ / Backspace" to "后退 / 前进 / 上一级目录",
                         "Ctrl+C / X / V / A" to "复制 / 剪切 / 粘贴 / 全选",
                         "Ctrl+Z / Ctrl+Y" to "撤销 / 重做文件操作（重命名、移动、复制、新建）",
@@ -2037,7 +2110,10 @@ fun ExplorerScreen(
                             controller.openExitAppConfirmDialog()
                         } else {
                             controller.dismissDialog()
-                            onRequestExitApp { audioController.dispose() }
+                            onRequestExitApp {
+                                audioController.dispose()
+                                terminalManager.disposeAll()
+                            }
                         }
                     },
                     onDismiss = controller::dismissDialog,
@@ -2052,7 +2128,10 @@ fun ExplorerScreen(
                     confirmVariant = FluentButtonVariant.DANGER,
                     onConfirm = {
                         controller.dismissDialog()
-                        onRequestExitApp { audioController.dispose() }
+                        onRequestExitApp {
+                            audioController.dispose()
+                            terminalManager.disposeAll()
+                        }
                     },
                 ) {
                     Column(
@@ -2062,7 +2141,7 @@ fun ExplorerScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         BasicText(
-                            text = "当前仍有 ${jobState.activeJobs.size} 个文件任务正在执行。立即退出将取消未完成任务，并安全释放音乐播放、远程连接与特权后端。",
+                            text = "当前仍有 ${jobState.activeJobs.size} 个文件任务正在执行。立即退出将取消未完成任务，并安全释放音乐播放、终端会话、远程连接与特权后端。",
                             style = typography.body.copy(color = colors.textPrimary),
                         )
                     }
@@ -2121,6 +2200,21 @@ fun ExplorerScreen(
                 onClearStatusNote = audioController::clearStatusNote,
                 onMinimize = audioController::minimize,
                 onStopAndClose = audioController::stopAndRelease,
+            )
+        }
+
+        if (terminalState.hasActiveSessions && terminalState.isDialogExpanded) {
+            val currentLocalDir = TerminalBackendResolver.sanitizeLocalCwd(focusedTab.path, "/storage/emulated/0")
+            FluentTerminalDialog(
+                state = terminalState,
+                manager = terminalManager,
+                currentLocalWorkingDir = currentLocalDir,
+                privilegedState = privilegedState,
+                remoteProfiles = remoteProfiles,
+                connectedRemoteIds = connectedRemoteIds,
+                onCopyToClipboard = { text -> copyTextToSystemClipboard("终端输出", text) },
+                onReadClipboardText = ::readTextFromSystemClipboard,
+                onMinimize = terminalManager::minimize,
             )
         }
     }

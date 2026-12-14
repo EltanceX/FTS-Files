@@ -1,6 +1,7 @@
 package io.github.eltancex.ftsfilemanager.remote
 
 import com.jcraft.jsch.ChannelSftp
+import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
@@ -12,6 +13,7 @@ import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.FsEntryKind
 import io.github.eltancex.ftsfilemanager.vfs.VfsListResult
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.IOException
@@ -23,6 +25,14 @@ import java.util.Base64
 import java.util.Properties
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+
+interface SshShellHandle : Closeable {
+    val inputStream: InputStream
+    val outputStream: OutputStream
+    val isConnected: Boolean
+    val exitStatus: Int
+    fun resize(cols: Int, rows: Int)
+}
 
 /**
  * SFTP (SSH2) remote driver powered by `com.github.mwiede:jsch`.
@@ -383,6 +393,60 @@ class SftpVfsDriver(
         runCatching {
             withMetaChannel(remotePath) { ch, parsed ->
                 ch.setMtime(parsed.remotePosixPath, (epochMs / 1000L).toInt())
+            }
+        }
+    }
+
+    /**
+     * Opens an interactive SSH PTY shell (`ChannelShell`) multiplexed over the already-authenticated
+     * TOFU-verified SSH session.
+     */
+    fun openInteractiveShell(
+        initialRemoteDir: String?,
+        cols: Int,
+        rows: Int,
+    ): SshShellHandle {
+        val activeSession = lock.withLock {
+            ensureChannelsLocked()
+            session ?: throw IOException("SSH 会话未就绪")
+        }
+        val safeCols = cols.coerceIn(16, 400)
+        val safeRows = rows.coerceIn(4, 200)
+        val channel = activeSession.openChannel("shell") as ChannelShell
+        channel.setPty(true)
+        channel.setPtyType("xterm-256color", safeCols, safeRows, 0, 0)
+        val inStream = channel.inputStream
+        val outStream = channel.outputStream
+        try {
+            channel.connect(12_000)
+            val targetDir = initialRemoteDir?.trim().orEmpty()
+            if (targetDir.isNotEmpty() && targetDir != "/") {
+                val escaped = targetDir.replace("'", "'\\''")
+                outStream.write("cd '$escaped'\n".toByteArray(StandardCharsets.UTF_8))
+                outStream.flush()
+            }
+        } catch (err: Exception) {
+            runCatching { channel.disconnect() }
+            throw IOException("打开 SSH 交互终端失败: ${err.message ?: err.javaClass.simpleName}", err)
+        }
+        return object : SshShellHandle {
+            override val inputStream: InputStream = inStream
+            override val outputStream: OutputStream = outStream
+            override val isConnected: Boolean get() = channel.isConnected && !channel.isClosed
+            override val exitStatus: Int get() = channel.exitStatus
+
+            override fun resize(cols: Int, rows: Int) {
+                if (channel.isConnected) {
+                    runCatching {
+                        channel.setPtySize(cols.coerceIn(16, 400), rows.coerceIn(4, 200), 0, 0)
+                    }
+                }
+            }
+
+            override fun close() {
+                runCatching { outStream.close() }
+                runCatching { inStream.close() }
+                runCatching { channel.disconnect() }
             }
         }
     }

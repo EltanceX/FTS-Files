@@ -122,6 +122,10 @@ dependencies {
     implementation(libs.zip4j)
     implementation(libs.commons.compress)
     implementation(libs.tukaani.xz)
+    implementation(libs.termlib) {
+        exclude(group = "androidx.appcompat", module = "appcompat")
+        exclude(group = "com.google.android.material", module = "material")
+    }
     implementation(libs.slf4j.nop)
 
     debugImplementation(libs.androidx.compose.ui.tooling)

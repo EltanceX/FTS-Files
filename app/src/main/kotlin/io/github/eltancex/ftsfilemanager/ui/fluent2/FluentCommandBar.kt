@@ -60,6 +60,9 @@ fun FluentCommandBar(
     onOpenFileViewer: () -> Unit = {},
     onOpenHexEditor: () -> Unit = {},
     onOpenAppExtractor: () -> Unit = {},
+    hasActiveTerminal: Boolean = false,
+    runningTerminalCount: Int = 0,
+    onOpenTerminalHere: () -> Unit = {},
     onSelectSortField: (SortField) -> Unit,
     onToggleSortDirection: () -> Unit,
     onSelectViewMode: (ViewLayoutMode) -> Unit,
@@ -299,6 +302,15 @@ fun FluentCommandBar(
                 modifier = Modifier.testTag("cmd_hidden"),
             )
 
+            FluentIconButton(
+                icon = FluentIcon.Terminal,
+                contentDescription = "在此处打开终端 (Ctrl+`)",
+                active = hasActiveTerminal,
+                badgeCount = runningTerminalCount,
+                onClick = onOpenTerminalHere,
+                modifier = Modifier.testTag("cmd_terminal"),
+            )
+
             // Privileged Backends (Root / Shizuku) Explicit Control
             Box {
                 val rootConnected = privilegedState.root.isConnected
@@ -434,6 +446,13 @@ fun FluentCommandBar(
                             label = "应用安装包提取 (APK)",
                             icon = FluentIcon.FileAdd,
                             onClick = onOpenAppExtractor,
+                        ),
+                        FluentMenuEntry(
+                            id = "dev_open_terminal",
+                            label = "在此处打开内置终端",
+                            icon = FluentIcon.Terminal,
+                            shortcut = "Ctrl+`",
+                            onClick = onOpenTerminalHere,
                         ),
                         FluentMenuEntry.divider("dev_tools_div"),
                         FluentMenuEntry(

@@ -91,6 +91,18 @@ class RemoteConnectionManager(
         return getOrConnectDriver(profileId)
     }
 
+    fun openSshShell(
+        profileId: String,
+        initialRemoteDir: String?,
+        cols: Int,
+        rows: Int,
+    ): SshShellHandle {
+        val driver = getOrConnectDriver(profileId)
+        val sftpDriver = driver as? SftpVfsDriver
+            ?: throw IOException("仅 SFTP (SSH) 网络驱动器支持交互式 SSH 终端")
+        return sftpDriver.openInteractiveShell(initialRemoteDir, cols, rows)
+    }
+
     /**
      * Tests a candidate [RemoteProfile] without registering it in the active pool.
      */

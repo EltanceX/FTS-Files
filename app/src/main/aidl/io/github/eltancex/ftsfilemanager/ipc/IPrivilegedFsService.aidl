@@ -49,5 +49,8 @@ interface IPrivilegedFsService {
     ) = 23;
     void readMountInfoToPipe(in ParcelFileDescriptor writePipe) = 24;
     ParcelFileDescriptor openFileReadWrite(String path) = 25;
+    ParcelFileDescriptor openPtySession(long sessionId, String cwd, int cols, int rows) = 26;
+    int resizePtySession(long sessionId, int cols, int rows) = 27;
+    void closePtySession(long sessionId) = 28;
     void destroy() = 16777114;
 }
