@@ -20,19 +20,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +56,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -345,7 +352,17 @@ fun ExplorerScreen(
     DisposableEffect(terminalManager) {
         onDispose { terminalManager.disposeAll() }
     }
-    val terminalState by terminalManager.state.collectAsState()
+    // Isolate terminal state changes (cols/rows, sticky modifiers, tab switches) from recomposing ExplorerScreen
+    val terminalStateHolder = terminalManager.state.collectAsState()
+    val hasActiveTerminal by remember(terminalManager) {
+        derivedStateOf { terminalStateHolder.value.hasActiveSessions }
+    }
+    val runningTerminalCount by remember(terminalManager) {
+        derivedStateOf { terminalStateHolder.value.runningCount }
+    }
+    val isTerminalExpanded by remember(terminalManager) {
+        derivedStateOf { terminalStateHolder.value.hasActiveSessions && terminalStateHolder.value.isDialogExpanded }
+    }
 
     fun openTerminalAt(path: String, backend: AccessBackend, forceNewTab: Boolean = true) {
         val profileId = PathFormat.remoteProfileId(path)
@@ -650,7 +667,7 @@ fun ExplorerScreen(
     val latestOnUpdateSettings by rememberUpdatedState(onUpdateSettings)
     val latestIsFilterFocused by rememberUpdatedState(isFilterFocused)
     val latestGridColumns by rememberUpdatedState(activeGridColumns)
-    val latestTerminalExpanded by rememberUpdatedState(terminalState.isDialogExpanded)
+    val latestTerminalExpanded by rememberUpdatedState(isTerminalExpanded)
 
     fun stageRemoteIfNeededAndOpen(
         entry: FsEntry,
@@ -802,7 +819,7 @@ fun ExplorerScreen(
             ExplorerKeyCommand.OpenSettings -> controller.openSettingsDialog()
             ExplorerKeyCommand.OpenTerminal -> {
                 val tab = stateNow.focusedTab
-                openTerminalAt(tab.path, tab.backend, forceNewTab = !terminalState.hasActiveSessions)
+                openTerminalAt(tab.path, tab.backend, forceNewTab = !terminalManager.state.value.hasActiveSessions)
             }
             ExplorerKeyCommand.GoBack -> controller.goBack()
             ExplorerKeyCommand.GoForward -> controller.goForward()
@@ -847,18 +864,29 @@ fun ExplorerScreen(
         runCatching { rootFocusRequester.requestFocus() }
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.layerBase)
-            .safeDrawingPadding()
-            .focusRequester(rootFocusRequester)
-            .focusable()
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                handleHardwareKeyDown(event.nativeKeyEvent)
-            },
+            .background(colors.layerBase),
     ) {
+        val explorerWindowInsets = if (isTerminalExpanded) {
+            // Freeze background Explorer insets while terminal overlay is open so IME animation never relayouts Explorer
+            WindowInsets.systemBars.union(WindowInsets.displayCutout)
+        } else {
+            WindowInsets.safeDrawing
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer()
+                .windowInsetsPadding(explorerWindowInsets)
+                .focusRequester(rootFocusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    handleHardwareKeyDown(event.nativeKeyEvent)
+                },
+        ) {
         val windowWidthDp = maxWidth.value.toInt()
         val windowHeightDp = maxHeight.value.toInt()
         val isExpanded = maxWidth >= 840.dp
@@ -953,10 +981,11 @@ fun ExplorerScreen(
                 onOpenFileViewer = { controller.openFileViewerDialog() },
                 onOpenHexEditor = { controller.openHexEditorDialog() },
                 onOpenAppExtractor = controller::openAppExtractorDialog,
-                hasActiveTerminal = terminalState.hasActiveSessions,
-                runningTerminalCount = terminalState.runningCount,
+                hasActiveTerminal = hasActiveTerminal,
+                runningTerminalCount = runningTerminalCount,
                 onOpenTerminalHere = {
-                    if (terminalState.hasActiveSessions && !terminalState.isDialogExpanded) {
+                    val termNow = terminalManager.state.value
+                    if (termNow.hasActiveSessions && !termNow.isDialogExpanded) {
                         terminalManager.expand()
                     } else {
                         openTerminalAt(focusedTab.path, focusedTab.backend, forceNewTab = true)
@@ -1653,10 +1682,10 @@ fun ExplorerScreen(
                 )
             }
 
-            if (terminalState.hasActiveSessions && !terminalState.isDialogExpanded) {
+            if (hasActiveTerminal && !isTerminalExpanded) {
                 FluentHorizontalDivider()
                 FluentMiniTerminalBar(
-                    state = terminalState,
+                    state = terminalStateHolder.value,
                     onExpand = terminalManager::expand,
                     onCloseAll = terminalManager::closeAllSessions,
                 )
@@ -2202,11 +2231,11 @@ fun ExplorerScreen(
                 onStopAndClose = audioController::stopAndRelease,
             )
         }
+        } // end Explorer BoxWithConstraints
 
-        if (terminalState.hasActiveSessions && terminalState.isDialogExpanded) {
+        if (isTerminalExpanded) {
             val currentLocalDir = TerminalBackendResolver.sanitizeLocalCwd(focusedTab.path, "/storage/emulated/0")
             FluentTerminalDialog(
-                state = terminalState,
                 manager = terminalManager,
                 currentLocalWorkingDir = currentLocalDir,
                 privilegedState = privilegedState,

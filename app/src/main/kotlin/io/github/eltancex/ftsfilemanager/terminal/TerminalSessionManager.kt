@@ -1,6 +1,5 @@
 package io.github.eltancex.ftsfilemanager.terminal
 
-import android.os.Looper
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.graphics.Color
 import io.github.eltancex.ftsfilemanager.nativebridge.NativePtyBridge
@@ -14,16 +13,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import org.connectbot.terminal.ModifierManager
-import org.connectbot.terminal.TerminalDimensions
-import org.connectbot.terminal.TerminalEmulator
-import org.connectbot.terminal.TerminalEmulatorFactory
 import java.io.Closeable
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -63,17 +59,6 @@ class TerminalSessionManager(
     private val _state = MutableStateFlow(TerminalManagerUiState())
     val state: StateFlow<TerminalManagerUiState> = _state.asStateFlow()
 
-    val modifierManager: ModifierManager = object : ModifierManager {
-        override fun isCtrlActive(): Boolean = _state.value.stickyCtrl
-        override fun isAltActive(): Boolean = _state.value.stickyAlt
-        override fun isShiftActive(): Boolean = false
-        override fun clearTransients() {
-            if (_state.value.stickyCtrl || _state.value.stickyAlt) {
-                _state.update { it.copy(stickyCtrl = false, stickyAlt = false) }
-            }
-        }
-    }
-
     private inner class SessionRuntime(
         val id: String,
         val spec: TerminalSessionSpec,
@@ -84,6 +69,8 @@ class TerminalSessionManager(
         @Volatile
         var readerJob: Job? = null
         @Volatile
+        var resizeTransportJob: Job? = null
+        @Volatile
         var lastCols: Int = 80
         @Volatile
         var lastRows: Int = 24
@@ -91,16 +78,11 @@ class TerminalSessionManager(
         private val transcriptLock = Any()
         private val transcriptBuilder = StringBuilder()
 
-        val emulator: TerminalEmulator = TerminalEmulatorFactory.create(
-            looper = Looper.getMainLooper(),
-            initialRows = 24,
+        val emulator: VtTerminalEmulator = VtTerminalEmulator(
             initialCols = 80,
-            defaultForeground = TERMINAL_FG,
-            defaultBackground = TERMINAL_BG,
-            onKeyboardInput = { bytes -> writeBytesAsync(bytes) },
-            onResize = { dims: TerminalDimensions -> handleResize(dims.columns, dims.rows) },
-            onClipboardCopy = { text -> onClipboardCopy?.invoke(text) },
-            boldAsBright = true,
+            initialRows = 24,
+            onSendResponse = { bytes -> writeBytesAsync(bytes) },
+            onResizeCallback = { cols, rows -> handleResize(cols, rows) },
         )
 
         fun appendTranscript(chunk: String) {
@@ -131,21 +113,31 @@ class TerminalSessionManager(
         }
 
         fun handleResize(cols: Int, rows: Int) {
-            val safeCols = cols.coerceIn(16, 400)
-            val safeRows = rows.coerceIn(4, 200)
+            val safeCols = cols.coerceIn(VtTerminalEmulator.MIN_COLS, VtTerminalEmulator.MAX_COLS)
+            val safeRows = rows.coerceIn(VtTerminalEmulator.MIN_ROWS, VtTerminalEmulator.MAX_ROWS)
+            if (safeCols == lastCols && safeRows == lastRows) return
             lastCols = safeCols
             lastRows = safeRows
-            updateSessionSummary(id) { it.copy(cols = safeCols, rows = safeRows) }
+            updateSessionSummary(id) { tab ->
+                if (tab.cols == safeCols && tab.rows == safeRows) tab else tab.copy(cols = safeCols, rows = safeRows)
+            }
             val activeTransport = transport ?: return
-            writeExecutor.execute {
+            resizeTransportJob?.cancel()
+            resizeTransportJob = scope.launch {
+                delay(TRANSPORT_RESIZE_DEBOUNCE_MS)
                 if (!closed.get()) {
-                    runCatching { activeTransport.resize(safeCols, safeRows) }
+                    writeExecutor.execute {
+                        if (!closed.get()) {
+                            runCatching { activeTransport.resize(safeCols, safeRows) }
+                        }
+                    }
                 }
             }
         }
 
         fun startTransport() {
             readerJob?.cancel()
+            resizeTransportJob?.cancel()
             runCatching { transport?.close() }
             transport = null
             closed.set(false)
@@ -175,17 +167,20 @@ class TerminalSessionManager(
                     it.copy(phase = TerminalSessionPhase.RUNNING, errorMessage = null, exitCode = null)
                 }
 
-                val buf = ByteArray(4096)
+                val buf = ByteArray(8192)
                 try {
                     val input = active.inputStream
                     while (isActive && !closed.get()) {
                         val n = input.read(buf)
                         if (n <= 0) break
-                        emulator.writeInput(buf, 0, n)
+                        emulator.feed(buf, 0, n)
                         appendTranscript(String(buf, 0, n, StandardCharsets.UTF_8))
                         val ui = _state.value
                         if (!ui.isDialogExpanded || ui.activeSessionId != id) {
-                            updateSessionSummary(id) { it.copy(hasUnreadOutput = true) }
+                            val tabAlreadyUnread = ui.sessions.firstOrNull { it.id == id }?.hasUnreadOutput == true
+                            if (!tabAlreadyUnread) {
+                                updateSessionSummary(id) { it.copy(hasUnreadOutput = true) }
+                            }
                         }
                     }
                 } catch (_: IOException) {
@@ -212,12 +207,14 @@ class TerminalSessionManager(
 
         private fun writeBannerToEmulator(ansiText: String) {
             val bytes = ansiText.toByteArray(StandardCharsets.UTF_8)
-            runCatching { emulator.writeInput(bytes, 0, bytes.size) }
+            runCatching { emulator.feed(bytes, 0, bytes.size) }
             appendTranscript(ansiText)
         }
 
         fun closeRuntime() {
             if (!closed.compareAndSet(false, true)) return
+            resizeTransportJob?.cancel()
+            resizeTransportJob = null
             readerJob?.cancel()
             readerJob = null
             val active = transport
@@ -269,7 +266,7 @@ class TerminalSessionManager(
             st.copy(
                 activeSessionId = sessionId,
                 sessions = st.sessions.map { tab ->
-                    if (tab.id == sessionId) tab.copy(hasUnreadOutput = false) else tab
+                    if (tab.id == sessionId && tab.hasUnreadOutput) tab.copy(hasUnreadOutput = false) else tab
                 },
             )
         }
@@ -299,7 +296,7 @@ class TerminalSessionManager(
     }
 
     fun minimize() {
-        _state.update { it.copy(isDialogExpanded = false) }
+        _state.update { if (it.isDialogExpanded) it.copy(isDialogExpanded = false) else it }
     }
 
     fun expand() {
@@ -311,7 +308,7 @@ class TerminalSessionManager(
                     isDialogExpanded = true,
                     activeSessionId = activeId,
                     sessions = st.sessions.map { tab ->
-                        if (tab.id == activeId) tab.copy(hasUnreadOutput = false) else tab
+                        if (tab.id == activeId && tab.hasUnreadOutput) tab.copy(hasUnreadOutput = false) else tab
                     },
                 )
             }
@@ -333,37 +330,52 @@ class TerminalSessionManager(
         }
     }
 
-    fun getEmulator(sessionId: String): TerminalEmulator? = runtimes[sessionId]?.emulator
+    fun getEmulator(sessionId: String): VtTerminalEmulator? = runtimes[sessionId]?.emulator
 
     fun getTranscriptSnapshot(sessionId: String): String = runtimes[sessionId]?.readTranscript().orEmpty()
 
+    fun sendInputBytes(sessionId: String, bytes: ByteArray) {
+        val runtime = runtimes[sessionId] ?: return
+        runtime.writeBytesAsync(bytes)
+    }
+
     fun sendRawText(sessionId: String, text: String) {
         val runtime = runtimes[sessionId] ?: return
-        runtime.writeBytesAsync(text.toByteArray(StandardCharsets.UTF_8))
+        val sticky = currentStickyModifierBits()
+        val bytes = VtKeyEncoder.encodeCommittedText(text, sticky)
+        runtime.writeBytesAsync(bytes)
+        if (sticky != 0) clearStickyModifiers()
     }
 
     fun pasteText(sessionId: String, text: String) {
         if (text.isEmpty()) return
         val runtime = runtimes[sessionId] ?: return
-        runtime.emulator.pasteText(text)
+        val bytes = VtKeyEncoder.encodePaste(text, runtime.emulator.bracketedPasteMode)
+        runtime.writeBytesAsync(bytes)
     }
 
-    fun dispatchKey(sessionId: String, vtermKey: Int, extraModifiers: Int = 0) {
+    fun dispatchKey(sessionId: String, key: TerminalSpecialKey, extraModifiers: Int = 0) {
         val runtime = runtimes[sessionId] ?: return
         val stickyMods = currentStickyModifierBits()
-        runtime.emulator.dispatchKey(stickyMods or extraModifiers, vtermKey)
-        if (stickyMods != 0) modifierManager.clearTransients()
+        val bytes = VtKeyEncoder.encodeSpecialKey(
+            key = key,
+            modifiers = stickyMods or extraModifiers,
+            applicationCursorKeys = runtime.emulator.applicationCursorKeys,
+        )
+        runtime.writeBytesAsync(bytes)
+        if (stickyMods != 0) clearStickyModifiers()
     }
 
     fun dispatchCtrlChar(sessionId: String, ch: Char) {
         val runtime = runtimes[sessionId] ?: return
-        runtime.emulator.dispatchCharacter(VTERM_MOD_CTRL, ch.code)
-        modifierManager.clearTransients()
+        val bytes = VtKeyEncoder.encodeCodePoint(ch.code, VtKeyEncoder.MOD_CTRL)
+        runtime.writeBytesAsync(bytes)
+        clearStickyModifiers()
     }
 
     fun clearScreen(sessionId: String) {
         val runtime = runtimes[sessionId] ?: return
-        runtime.emulator.clearScreen()
+        runtime.emulator.clearScreenAndScrollback()
         runtime.writeBytesAsync(byteArrayOf(0x0C)) // Ctrl+L to redraw shell prompt cleanly
     }
 
@@ -373,7 +385,7 @@ class TerminalSessionManager(
                 TerminalManagerUiState.MIN_FONT_SIZE_SP,
                 TerminalManagerUiState.MAX_FONT_SIZE_SP,
             )
-            it.copy(fontSizeSp = next)
+            if (next == it.fontSizeSp) it else it.copy(fontSizeSp = next)
         }
     }
 
@@ -385,12 +397,24 @@ class TerminalSessionManager(
         _state.update { it.copy(stickyAlt = !it.stickyAlt) }
     }
 
-    fun toggleSoftKeyboard() {
-        _state.update { it.copy(softKeyboardVisible = !it.softKeyboardVisible) }
+    fun currentStickyModifierBits(): Int {
+        var bits = 0
+        val st = _state.value
+        if (st.stickyCtrl) bits = bits or VtKeyEncoder.MOD_CTRL
+        if (st.stickyAlt) bits = bits or VtKeyEncoder.MOD_ALT
+        return bits
     }
 
-    fun setSoftKeyboardVisible(visible: Boolean) {
-        _state.update { it.copy(softKeyboardVisible = visible) }
+    fun clearStickyModifiers() {
+        if (_state.value.stickyCtrl || _state.value.stickyAlt) {
+            _state.update { it.copy(stickyCtrl = false, stickyAlt = false) }
+        }
+    }
+
+    fun notifyClipboardCopied(text: String) {
+        if (text.isNotEmpty()) {
+            onClipboardCopy?.invoke(text)
+        }
     }
 
     fun disposeAll() {
@@ -399,24 +423,22 @@ class TerminalSessionManager(
         runCatching { writeExecutor.shutdownNow() }
     }
 
-    private fun currentStickyModifierBits(): Int {
-        var bits = 0
-        val st = _state.value
-        if (st.stickyCtrl) bits = bits or VTERM_MOD_CTRL
-        if (st.stickyAlt) bits = bits or VTERM_MOD_ALT
-        return bits
-    }
-
     private fun updateSessionSummary(
         sessionId: String,
         transform: (TerminalTabSummary) -> TerminalTabSummary,
     ) {
         _state.update { st ->
-            st.copy(
-                sessions = st.sessions.map { tab ->
-                    if (tab.id == sessionId) transform(tab) else tab
-                },
-            )
+            var changed = false
+            val updated = st.sessions.map { tab ->
+                if (tab.id == sessionId) {
+                    val next = transform(tab)
+                    if (next != tab) changed = true
+                    next
+                } else {
+                    tab
+                }
+            }
+            if (changed) st.copy(sessions = updated) else st
         }
     }
 
@@ -557,11 +579,9 @@ class TerminalSessionManager(
 
     companion object {
         const val MAX_SESSIONS = 8
-        const val VTERM_MOD_SHIFT = 1
-        const val VTERM_MOD_ALT = 2
-        const val VTERM_MOD_CTRL = 4
         private const val MAX_TRANSCRIPT_CHARS = 8192
-        val TERMINAL_BG = Color(0xFF0C0F14)
-        val TERMINAL_FG = Color(0xFFE6EDF3)
+        private const val TRANSPORT_RESIZE_DEBOUNCE_MS = 60L
+        val TERMINAL_BG = Color(TerminalColorPalette.DEFAULT_BG_ARGB)
+        val TERMINAL_FG = Color(TerminalColorPalette.DEFAULT_FG_ARGB)
     }
 }

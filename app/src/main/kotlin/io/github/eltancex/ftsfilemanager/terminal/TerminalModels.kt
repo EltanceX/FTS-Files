@@ -49,7 +49,6 @@ data class TerminalManagerUiState(
     val fontSizeSp: Float = DEFAULT_FONT_SIZE_SP,
     val stickyCtrl: Boolean = false,
     val stickyAlt: Boolean = false,
-    val softKeyboardVisible: Boolean = true,
 ) {
     val hasActiveSessions: Boolean get() = sessions.isNotEmpty()
     val runningCount: Int get() = sessions.count { it.isAlive }

@@ -58,7 +58,3 @@
 -dontwarn org.apache.commons.lang3.**
 -dontwarn org.tukaani.xz.**
 -dontwarn net.lingala.zip4j.**
-
-# Keep ConnectBot termlib JNI callbacks (libvterm)
--keep class org.connectbot.terminal.** { *; }
--dontwarn org.connectbot.terminal.**
