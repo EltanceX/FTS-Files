@@ -384,6 +384,18 @@ fun FluentSettingsDialog(
                         onUpdateSettings { it.copy(openAudioWithBuiltInPlayer = enabled) }
                     },
                 )
+
+                FluentHorizontalDivider()
+
+                SettingsSwitchRow(
+                    title = "视频文件默认启动内置视频播放器",
+                    subtitle = "打开 MP4 / MKV / MOV / WebM 等视频时直接使用内置 ExoPlayer 播放，支持全屏、倍速与 SMB/SFTP 零拷贝流式直连。",
+                    checked = settings.openVideoWithBuiltInPlayer,
+                    switchTag = "settings_switch_video_player",
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(openVideoWithBuiltInPlayer = enabled) }
+                    },
+                )
             }
 
             // 4. 按文件类型记忆的默认打开方式

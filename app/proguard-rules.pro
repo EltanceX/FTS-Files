@@ -58,3 +58,9 @@
 -dontwarn org.apache.commons.lang3.**
 -dontwarn org.tukaani.xz.**
 -dontwarn net.lingala.zip4j.**
+
+# Keep AndroidX Media3 ExoPlayer pure core (no media3-ui) dynamic extractors & decoders
+-dontwarn androidx.media3.**
+-keep class androidx.media3.exoplayer.video.** { *; }
+-keep class androidx.media3.exoplayer.audio.** { *; }
+-keep class androidx.media3.extractor.** { *; }

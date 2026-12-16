@@ -12,6 +12,8 @@ import android.util.LruCache
 import android.util.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.player.VideoMetadataProbe
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
@@ -55,7 +57,8 @@ class MediaPreviewLoader(
                 runCatching {
                     when (entry.extensionLower) {
                         "png", "jpg", "jpeg", "webp", "gif", "bmp" -> decodeImageSampled(entry.path, targetPx)
-                        "mp4", "mkv", "mov", "webm" -> decodeVideoThumb(entry.path, targetPx)
+                        "mp4", "mkv", "mov", "webm", "m4v", "avi", "3gp", "3gpp", "ts", "m2ts", "flv", "wmv" ->
+                            decodeVideoThumb(entry.path, targetPx)
                         "apk" -> decodeApkIcon(entry.path, targetPx)
                         "pdf" -> {
                             val size = entry.sizeBytes ?: 0L
@@ -82,8 +85,9 @@ class MediaPreviewLoader(
     }
 
     /**
-     * Multi-backend details-pane preview loader: supports hi-res PDF page-1 preview across
-     * Ordinary, Root/Shizuku, and SMB/SFTP streaming paths, as well as ordinary image/video/APK.
+     * Multi-backend details-pane preview loader: supports hi-res PDF page-1 preview & video cover
+     * frames across Ordinary, Root/Shizuku, and SMB/SFTP streaming paths, as well as ordinary
+     * image/APK previews.
      */
     suspend fun loadDetailsPreview(
         entry: FsEntry,
@@ -93,7 +97,9 @@ class MediaPreviewLoader(
         remoteManager: RemoteConnectionManager? = null,
     ): ImageBitmap? {
         if (!entry.supportsThumbnail) return null
-        if (entry.extensionLower != "pdf") {
+        val isPdf = entry.extensionLower == "pdf"
+        val isVideo = BuiltInFileRouter.isVideoFileName(entry.name)
+        if (!isPdf && !isVideo) {
             return if (backend == AccessBackend.ORDINARY) loadThumbnail(entry, targetPx) else null
         }
         val key = cacheKey(entry, targetPx, backend)
@@ -102,14 +108,25 @@ class MediaPreviewLoader(
         val decoded = decodeSemaphore.withPermit {
             cache.get(key)?.let { return it }
             withContext(Dispatchers.IO) {
-                PdfDocumentSession.renderFirstPageThumbnail(
-                    context = context,
-                    path = entry.path,
-                    backend = backend,
-                    targetMaxSidePx = targetPx,
-                    privilegedManager = privilegedManager,
-                    remoteManager = remoteManager,
-                )
+                if (isPdf) {
+                    PdfDocumentSession.renderFirstPageThumbnail(
+                        context = context,
+                        path = entry.path,
+                        backend = backend,
+                        targetMaxSidePx = targetPx,
+                        privilegedManager = privilegedManager,
+                        remoteManager = remoteManager,
+                    )
+                } else {
+                    VideoMetadataProbe.extractCoverFrame(
+                        context = context,
+                        path = entry.path,
+                        backend = backend,
+                        targetMaxWidthPx = targetPx,
+                        privilegedManager = privilegedManager,
+                        remoteManager = remoteManager,
+                    )
+                }
             }
         } ?: return null
 

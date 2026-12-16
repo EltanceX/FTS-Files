@@ -81,7 +81,7 @@ data class FsEntry(
 
         private val THUMBNAIL_EXTENSIONS = setOf(
             "png", "jpg", "jpeg", "webp", "gif", "bmp",
-            "mp4", "mkv", "mov", "webm",
+            "mp4", "mkv", "mov", "webm", "m4v", "avi", "3gp", "3gpp", "ts", "m2ts", "flv", "wmv",
             "apk",
             "pdf",
         )
@@ -162,6 +162,8 @@ data class EntryPreviewDetails(
     val apkInfoSummary: String? = null,
     val pdfInfoSummary: String? = null,
     val pdfCompactBadge: String? = null,
+    val videoInfoSummary: String? = null,
+    val videoCompactBadge: String? = null,
     val rawUid: Int? = null,
     val rawGid: Int? = null,
     val rawModeBits: Int? = null,

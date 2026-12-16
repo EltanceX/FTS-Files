@@ -291,6 +291,19 @@ class BuiltInAudioController(
         _state.update { it.copy(statusNote = null) }
     }
 
+    /**
+     * Pauses in-app music playback when another in-app media player (e.g., BuiltInVideoController)
+     * takes over audio focus, while keeping the music queue & mini-bar position intact.
+     */
+    fun pauseForInAppMedia(reason: String = "已为内置视频播放暂停音乐") {
+        if (disposed) return
+        pausedByTransientFocus = false
+        if (_state.value.isPlaying) {
+            pauseInternal(statusNote = reason)
+        }
+        abandonAudioFocus()
+    }
+
     fun stopAndRelease() {
         loadGeneration++
         loadJob?.cancel()

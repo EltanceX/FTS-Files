@@ -74,6 +74,11 @@ enum class FluentIcon {
     Undo,
     Redo,
     Power,
+    VideoFilm,
+    Fullscreen,
+    FullscreenExit,
+    VolumeUp,
+    VolumeOff,
 }
 
 @Composable
@@ -850,6 +855,158 @@ fun FluentGlyph(
                     size = Size(w * 0.64f, h * 0.64f),
                     style = stroke,
                 )
+            }
+            FluentIcon.VideoFilm -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.12f, h * 0.20f),
+                    size = Size(w * 0.76f, h * 0.60f),
+                    cornerRadius = CornerRadius(w * 0.10f),
+                    style = stroke,
+                )
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.43f, h * 0.36f)
+                        lineTo(w * 0.65f, h * 0.50f)
+                        lineTo(w * 0.43f, h * 0.64f)
+                        close()
+                    },
+                    tint,
+                )
+            }
+            FluentIcon.Fullscreen -> {
+                // Top-left corner
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.16f, h * 0.38f)
+                        lineTo(w * 0.16f, h * 0.16f)
+                        lineTo(w * 0.38f, h * 0.16f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                // Top-right corner
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.62f, h * 0.16f)
+                        lineTo(w * 0.84f, h * 0.16f)
+                        lineTo(w * 0.84f, h * 0.38f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                // Bottom-left corner
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.16f, h * 0.62f)
+                        lineTo(w * 0.16f, h * 0.84f)
+                        lineTo(w * 0.38f, h * 0.84f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                // Bottom-right corner
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.62f, h * 0.84f)
+                        lineTo(w * 0.84f, h * 0.84f)
+                        lineTo(w * 0.84f, h * 0.62f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.FullscreenExit -> {
+                // Top-left inward corner
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.38f, h * 0.16f)
+                        lineTo(w * 0.38f, h * 0.38f)
+                        lineTo(w * 0.16f, h * 0.38f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                // Top-right inward corner
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.62f, h * 0.16f)
+                        lineTo(w * 0.62f, h * 0.38f)
+                        lineTo(w * 0.84f, h * 0.38f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                // Bottom-left inward corner
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.16f, h * 0.62f)
+                        lineTo(w * 0.38f, h * 0.62f)
+                        lineTo(w * 0.38f, h * 0.84f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                // Bottom-right inward corner
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.84f, h * 0.62f)
+                        lineTo(w * 0.62f, h * 0.62f)
+                        lineTo(w * 0.62f, h * 0.84f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+            }
+            FluentIcon.VolumeUp -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.14f, h * 0.40f)
+                        lineTo(w * 0.32f, h * 0.40f)
+                        lineTo(w * 0.52f, h * 0.22f)
+                        lineTo(w * 0.52f, h * 0.78f)
+                        lineTo(w * 0.32f, h * 0.60f)
+                        lineTo(w * 0.14f, h * 0.60f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = -45f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.54f, h * 0.34f),
+                    size = Size(w * 0.18f, h * 0.32f),
+                    style = stroke,
+                )
+                drawArc(
+                    color = tint,
+                    startAngle = -50f,
+                    sweepAngle = 100f,
+                    useCenter = false,
+                    topLeft = Offset(w * 0.60f, h * 0.22f),
+                    size = Size(w * 0.28f, h * 0.56f),
+                    style = stroke,
+                )
+            }
+            FluentIcon.VolumeOff -> {
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.14f, h * 0.40f)
+                        lineTo(w * 0.32f, h * 0.40f)
+                        lineTo(w * 0.52f, h * 0.22f)
+                        lineTo(w * 0.52f, h * 0.78f)
+                        lineTo(w * 0.32f, h * 0.60f)
+                        lineTo(w * 0.14f, h * 0.60f)
+                        close()
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.66f, h * 0.36f), Offset(w * 0.88f, h * 0.64f), stroke.width, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.88f, h * 0.36f), Offset(w * 0.66f, h * 0.64f), stroke.width, StrokeCap.Round)
             }
         }
     }

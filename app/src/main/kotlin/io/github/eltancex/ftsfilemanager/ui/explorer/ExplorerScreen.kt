@@ -83,6 +83,8 @@ import io.github.eltancex.ftsfilemanager.open.ExternalOpenResult
 import io.github.eltancex.ftsfilemanager.open.ExternalOpener
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.player.BuiltInAudioController
+import io.github.eltancex.ftsfilemanager.player.BuiltInVideoController
+import io.github.eltancex.ftsfilemanager.ui.player.FluentVideoPlayerOverlay
 import io.github.eltancex.ftsfilemanager.terminal.TerminalBackendResolver
 import io.github.eltancex.ftsfilemanager.terminal.TerminalSessionManager
 import io.github.eltancex.ftsfilemanager.privileged.BackendAwareOpsProvider
@@ -342,6 +344,22 @@ fun ExplorerScreen(
     }
     val audioState by audioController.state.collectAsState()
 
+    val videoController = remember(context, privilegedManager, remoteManager, audioController) {
+        BuiltInVideoController(
+            context = context,
+            privilegedManager = privilegedManager,
+            remoteManager = remoteManager,
+            resolveOps = ::resolveOps,
+            onBeforeStartPlayback = {
+                audioController.pauseForInAppMedia("已为内置视频播放暂停音乐")
+            },
+        )
+    }
+    DisposableEffect(videoController) {
+        onDispose { videoController.dispose() }
+    }
+    val videoState by videoController.state.collectAsState()
+
     val terminalManager = remember(privilegedManager, remoteManager) {
         TerminalSessionManager(
             privilegedManager = privilegedManager,
@@ -400,6 +418,20 @@ fun ExplorerScreen(
             backend = tab.backend,
             directoryPath = tab.path,
             expandDialog = true,
+        )
+    }
+
+    fun openVideoInBuiltInPlayer(entry: FsEntry, pane: PaneId = uiState.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && uiState.isSplitView) {
+            uiState.secondaryTab
+        } else {
+            uiState.activePrimaryTab
+        }
+        videoController.playVideo(
+            entry = entry,
+            siblingEntries = tab.entries,
+            backend = tab.backend,
+            directoryPath = tab.path,
         )
     }
 
@@ -672,6 +704,8 @@ fun ExplorerScreen(
     val latestIsFilterFocused by rememberUpdatedState(isFilterFocused)
     val latestGridColumns by rememberUpdatedState(activeGridColumns)
     val latestTerminalExpanded by rememberUpdatedState(isTerminalExpanded)
+    val latestVideoState by rememberUpdatedState(videoState)
+    val latestVideoController by rememberUpdatedState(videoController)
 
     fun stageRemoteIfNeededAndOpen(
         entry: FsEntry,
@@ -777,6 +811,14 @@ fun ExplorerScreen(
                     expandDialog = true,
                 )
             },
+            onOpenVideoPlayer = { target, siblings, backend, dirPath ->
+                videoController.playVideo(
+                    entry = target,
+                    siblingEntries = siblings,
+                    backend = backend,
+                    directoryPath = dirPath,
+                )
+            },
             useBuiltInOpenWithChooser = true,
         )
     }
@@ -792,6 +834,57 @@ fun ExplorerScreen(
 
     fun handleHardwareKeyDown(nativeEvent: AndroidKeyEvent): Boolean {
         if (latestTerminalExpanded) return false
+        val vidState = latestVideoState
+        if (vidState.isActive) {
+            val vidCtrl = latestVideoController
+            return when (nativeEvent.keyCode) {
+                AndroidKeyEvent.KEYCODE_SPACE, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    vidCtrl.togglePlayPause()
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                    vidCtrl.seekRelative(-10_000L)
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    vidCtrl.seekRelative(10_000L)
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_DPAD_UP -> {
+                    vidCtrl.adjustVolume(+0.10f)
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                    vidCtrl.adjustVolume(-0.10f)
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_F -> {
+                    vidCtrl.toggleFullscreen()
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_M -> {
+                    vidCtrl.toggleMute()
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_N, AndroidKeyEvent.KEYCODE_PAGE_DOWN -> {
+                    vidCtrl.nextVideo()
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_P, AndroidKeyEvent.KEYCODE_PAGE_UP -> {
+                    vidCtrl.previousVideo()
+                    true
+                }
+                AndroidKeyEvent.KEYCODE_ESCAPE -> {
+                    if (vidState.isFullscreen) {
+                        vidCtrl.setFullscreen(false)
+                    } else {
+                        vidCtrl.stopAndRelease()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
         val stateNow = latestUiState
         val cmd = ExplorerKeyboardHandler.resolve(
             keyCode = nativeEvent.keyCode,
@@ -1281,6 +1374,7 @@ fun ExplorerScreen(
                                         defaultAction == FileOpenAction.IMAGE_VIEWER -> "打开（内置图片查看）"
                                         defaultAction == FileOpenAction.PDF_VIEWER -> "打开（内置 PDF 阅读）"
                                         defaultAction == FileOpenAction.AUDIO_PLAYER -> "打开（内置音乐播放）"
+                                        defaultAction == FileOpenAction.VIDEO_PLAYER -> "打开（内置视频播放）"
                                         defaultAction == FileOpenAction.ARCHIVE_BROWSER -> "打开（浏览归档）"
                                         defaultAction == FileOpenAction.PRIVILEGED_APK_INSTALL ->
                                             if (menuTab.backend == AccessBackend.ROOT) "使用 Root 安装 APK" else "使用 Shizuku 安装 APK"
@@ -1384,6 +1478,16 @@ fun ExplorerScreen(
                                                     label = "内置音乐播放",
                                                     icon = FluentIcon.MusicNote,
                                                     onClick = { openAudioInBuiltInPlayer(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
+                                        if (BuiltInFileRouter.isVideoFileName(menuReq.entry.name) && defaultAction != FileOpenAction.VIDEO_PLAYER) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_video_player",
+                                                    label = "内置视频播放",
+                                                    icon = FluentIcon.VideoFilm,
+                                                    onClick = { openVideoInBuiltInPlayer(menuReq.entry, menuReq.pane) },
                                                 ),
                                             )
                                         }
@@ -1634,6 +1738,7 @@ fun ExplorerScreen(
                             onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
                             onOpenPdfViewer = { entry -> controller.openPdfViewerDialog(entry) },
                             onOpenAudioPlayer = { entry -> openAudioInBuiltInPlayer(entry, uiState.activePane) },
+                            onOpenVideoPlayer = { entry -> openVideoInBuiltInPlayer(entry, uiState.activePane) },
                             onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
                             onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
                             privilegedState = privilegedState,
@@ -2056,6 +2161,8 @@ fun ExplorerScreen(
                                     controller.openPdfViewerDialog(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.AUDIO_PLAYER ->
                                     openAudioInBuiltInPlayer(dialog.targetEntry, dialog.pane)
+                                BuiltInOpenTarget.VIDEO_PLAYER ->
+                                    openVideoInBuiltInPlayer(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.READ_ONLY_VIEWER ->
                                     controller.openFileViewerDialog(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.HEX_EDITOR ->
@@ -2199,6 +2306,7 @@ fun ExplorerScreen(
                             controller.dismissDialog()
                             onRequestExitApp {
                                 audioController.dispose()
+                                videoController.dispose()
                                 terminalManager.disposeAll()
                             }
                         }
@@ -2217,6 +2325,7 @@ fun ExplorerScreen(
                         controller.dismissDialog()
                         onRequestExitApp {
                             audioController.dispose()
+                            videoController.dispose()
                             terminalManager.disposeAll()
                         }
                     },
@@ -2302,6 +2411,40 @@ fun ExplorerScreen(
                 onCopyToClipboard = { text -> copyTextToSystemClipboard("终端输出", text) },
                 onReadClipboardText = ::readTextFromSystemClipboard,
                 onMinimize = terminalManager::minimize,
+            )
+        }
+
+        if (videoState.isActive) {
+            FluentVideoPlayerOverlay(
+                state = videoState,
+                hostActivity = hostActivity,
+                restoreImmersiveStatusBar = settings.immersiveStatusBar,
+                onAttachSurface = videoController::attachSurfaceView,
+                onDetachSurface = videoController::detachSurfaceView,
+                onTogglePlayPause = videoController::togglePlayPause,
+                onPrevious = videoController::previousVideo,
+                onNext = videoController::nextVideo,
+                onSeekTo = videoController::seekTo,
+                onSeekRelative = videoController::seekRelative,
+                onCycleSpeed = videoController::cyclePlaybackSpeed,
+                onCycleScaleMode = videoController::cycleScaleMode,
+                onToggleMute = videoController::toggleMute,
+                onToggleFullscreen = videoController::toggleFullscreen,
+                onSelectQueueIndex = videoController::playQueueIndex,
+                onClearStatusNote = videoController::clearStatusNote,
+                onOpenProperties = { target ->
+                    videoController.stopAndRelease()
+                    controller.openPropertiesDialog(target)
+                },
+                onOpenExternal = if (!videoState.backend.isPrivileged && controller.repository.isRealFileSystem) {
+                    { target ->
+                        videoController.stopAndRelease()
+                        stageRemoteIfNeededAndOpen(target) { ready -> onOpenExternal(ready) }
+                    }
+                } else {
+                    null
+                },
+                onClose = videoController::stopAndRelease,
             )
         }
     }

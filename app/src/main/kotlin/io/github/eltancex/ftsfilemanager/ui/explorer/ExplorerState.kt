@@ -769,6 +769,7 @@ class ExplorerController(
         settings: AppSettings = AppSettings(),
         onExternalComponentOpen: ((FsEntry, DefaultOpenTarget.ExternalApp, String?, PaneId) -> Unit)? = null,
         onOpenAudioPlayer: ((FsEntry, List<FsEntry>, AccessBackend, String) -> Unit)? = null,
+        onOpenVideoPlayer: ((FsEntry, List<FsEntry>, AccessBackend, String) -> Unit)? = null,
         useBuiltInOpenWithChooser: Boolean = false,
     ) {
         if (entry.isDirectory) {
@@ -803,6 +804,13 @@ class ExplorerController(
                 FileOpenAction.AUDIO_PLAYER -> {
                     if (onOpenAudioPlayer != null) {
                         onOpenAudioPlayer(entry, tab.entries, tab.backend, tab.path)
+                    } else {
+                        openFileViewerDialog(entry, pane)
+                    }
+                }
+                FileOpenAction.VIDEO_PLAYER -> {
+                    if (onOpenVideoPlayer != null) {
+                        onOpenVideoPlayer(entry, tab.entries, tab.backend, tab.path)
                     } else {
                         openFileViewerDialog(entry, pane)
                     }

@@ -140,6 +140,7 @@ class AppSettingsRepository(
                 ?: AppSettings.DEFAULT_MAX_INLINE_IMAGE_BYTES,
             openPdfWithBuiltInViewer = map["openPdfWithBuiltInViewer"] as? Boolean ?: true,
             openAudioWithBuiltInPlayer = map["openAudioWithBuiltInPlayer"] as? Boolean ?: true,
+            openVideoWithBuiltInPlayer = map["openVideoWithBuiltInPlayer"] as? Boolean ?: true,
             pinnedQuickAccess = pinnedList,
             defaultOpenRules = defaultOpenRules,
         )
@@ -157,6 +158,7 @@ class AppSettingsRepository(
             put("maxInlineImageBytes", s.maxInlineImageBytes)
             put("openPdfWithBuiltInViewer", s.openPdfWithBuiltInViewer)
             put("openAudioWithBuiltInPlayer", s.openAudioWithBuiltInPlayer)
+            put("openVideoWithBuiltInPlayer", s.openVideoWithBuiltInPlayer)
             put(
                 "pinnedQuickAccess",
                 s.pinnedQuickAccess?.map { pin ->

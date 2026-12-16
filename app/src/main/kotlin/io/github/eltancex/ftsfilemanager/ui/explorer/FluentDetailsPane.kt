@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -80,6 +81,7 @@ fun FluentDetailsPane(
     onOpenImageViewer: (FsEntry) -> Unit = {},
     onOpenPdfViewer: (FsEntry) -> Unit = {},
     onOpenAudioPlayer: (FsEntry) -> Unit = {},
+    onOpenVideoPlayer: (FsEntry) -> Unit = {},
     onOpenArchive: (FsEntry) -> Unit = {},
     onOpenChecksum: (FsEntry) -> Unit = {},
     privilegedState: PrivilegedConnectionsState = PrivilegedConnectionsState(),
@@ -167,7 +169,12 @@ fun FluentDetailsPane(
                 }
                 if (entry.supportsThumbnail) {
                     val isPdfPreview = entry.extensionLower == "pdf"
-                    val targetThumbPx = if (isPdfPreview) 384 else 256
+                    val isVideoPreview = BuiltInFileRouter.isVideoFileName(entry.name)
+                    val targetThumbPx = when {
+                        isVideoPreview -> 480
+                        isPdfPreview -> 384
+                        else -> 256
+                    }
                     LaunchedEffect(entry.path, entry.modifiedEpochMs, tab.backend) {
                         previewBmp = when {
                             loadDetailsThumbnail != null -> loadDetailsThumbnail(entry, tab.backend, targetThumbPx)
@@ -178,18 +185,26 @@ fun FluentDetailsPane(
                 }
 
                 val pdfBadge = details?.pdfCompactBadge ?: details?.pdfInfoSummary
+                val videoBadge = details?.videoCompactBadge ?: details?.videoInfoSummary
+                val headerExtraBadge = pdfBadge ?: videoBadge
+                val headerExtraBadgeTag = when {
+                    pdfBadge != null -> "details_pdf_info"
+                    videoBadge != null -> "details_video_info"
+                    else -> null
+                }
                 PreviewHeaderCard(
                     category = entry.iconCategory,
                     thumbnail = previewBmp,
                     title = entry.name,
                     subtitle = "${entry.typeLabel} · ${PathFormat.formatBytes(entry.sizeBytes)}",
-                    extraBadge = pdfBadge,
-                    extraBadgeTag = if (pdfBadge != null) "details_pdf_info" else null,
+                    extraBadge = headerExtraBadge,
+                    extraBadgeTag = headerExtraBadgeTag,
                 )
                 val isTextFile = !entry.isDirectory && BuiltInFileRouter.isTextEditableFileName(entry.name)
                 val isImageFile = !entry.isDirectory && BuiltInFileRouter.isImageFileName(entry.name)
                 val isPdfFile = !entry.isDirectory && BuiltInFileRouter.isPdfFileName(entry.name)
                 val isAudioFile = !entry.isDirectory && BuiltInFileRouter.isAudioFileName(entry.name)
+                val isVideoFile = !entry.isDirectory && BuiltInFileRouter.isVideoFileName(entry.name)
                 val isApkFile = !entry.isDirectory && BuiltInFileRouter.isApkFileName(entry.name)
                 val quickInstallBackend: AccessBackend? = when {
                     !isApkFile || onInstallApkPrivileged == null -> null
@@ -237,6 +252,14 @@ fun FluentDetailsPane(
                             onClick = { onOpenAudioPlayer(entry) },
                             modifier = Modifier.testTag("details_open_audio_player"),
                         )
+                    } else if (isVideoFile) {
+                        FluentButton(
+                            label = "内置播放",
+                            leadingIcon = FluentIcon.VideoFilm,
+                            variant = FluentButtonVariant.ACCENT,
+                            onClick = { onOpenVideoPlayer(entry) },
+                            modifier = Modifier.testTag("details_open_video_player"),
+                        )
                     } else if (isApkFile && tab.backend.isPrivileged && quickInstallBackend != null) {
                         FluentButton(
                             label = if (quickInstallBackend == AccessBackend.ROOT) "Root 安装" else "Shizuku 安装",
@@ -263,7 +286,7 @@ fun FluentDetailsPane(
                             modifier = Modifier.testTag("details_install_apk_priv"),
                         )
                     }
-                    if (!entry.isDirectory && (isTextFile || isImageFile || isPdfFile || isAudioFile || tab.backend.isPrivileged)) {
+                    if (!entry.isDirectory && (isTextFile || isImageFile || isPdfFile || isAudioFile || isVideoFile || tab.backend.isPrivileged)) {
                         if (onOpenWith != null) {
                             FluentButton(
                                 label = "打开方式…",
@@ -283,7 +306,7 @@ fun FluentDetailsPane(
                     }
                     FluentButton(
                         label = "属性/权限",
-                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && !isPdfFile && !isAudioFile && !(isApkFile && tab.backend != AccessBackend.ORDINARY) && tab.backend != AccessBackend.ORDINARY)) {
+                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && !isPdfFile && !isAudioFile && !isVideoFile && !(isApkFile && tab.backend != AccessBackend.ORDINARY) && tab.backend != AccessBackend.ORDINARY)) {
                             FluentButtonVariant.ACCENT
                         } else {
                             FluentButtonVariant.STANDARD
@@ -398,6 +421,16 @@ fun FluentDetailsPane(
                     DetailMetaBlock(
                         label = "PDF 文档信息",
                         value = pdfInfo,
+                        monospace = true,
+                    )
+                }
+
+                val videoInfo = details?.videoInfoSummary
+                if (videoInfo != null) {
+                    FluentHorizontalDivider()
+                    DetailMetaBlock(
+                        label = "视频媒体信息",
+                        value = videoInfo,
                         monospace = true,
                     )
                 }
@@ -771,6 +804,40 @@ private fun PreviewHeaderCard(
                             .widthIn(max = 176.dp)
                             .heightIn(max = 196.dp),
                     )
+                }
+            } else if (category == FileIconCategory.VIDEO) {
+                val frameShape = RoundedCornerShape(FluentTokens.CornerMedium)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(frameShape)
+                        .background(Color(0xFF0E1116))
+                        .border(FluentTokens.StrokeWidth, colors.strokeControl, frameShape)
+                        .testTag("details_video_preview_thumbnail"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        bitmap = thumbnail,
+                        contentDescription = "视频封面预览",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xB3000000)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FluentGlyph(
+                            icon = FluentIcon.Play,
+                            tint = Color.White,
+                            size = 12.dp,
+                        )
+                    }
                 }
             } else {
                 Image(

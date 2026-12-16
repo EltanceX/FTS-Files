@@ -16,6 +16,7 @@ enum class FileOpenAction {
     IMAGE_VIEWER,
     PDF_VIEWER,
     AUDIO_PLAYER,
+    VIDEO_PLAYER,
     ARCHIVE_BROWSER,
     PRIVILEGED_APK_INSTALL,
     EXTERNAL_COMPONENT,
@@ -66,6 +67,10 @@ object BuiltInFileRouter {
         "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr", "mid", "midi", "mka", "weba", "aiff", "aif",
     )
 
+    private val videoExtensions: Set<String> = setOf(
+        "mp4", "mkv", "mov", "webm", "m4v", "avi", "3gp", "3gpp", "ts", "m2ts", "flv", "wmv", "mpg", "mpeg",
+    )
+
     fun isTextEditableFileName(fileName: String): Boolean {
         val trimmed = fileName.trim()
         if (trimmed.isEmpty()) return false
@@ -96,6 +101,13 @@ object BuiltInFileRouter {
         val dotIndex = lower.lastIndexOf('.')
         if (dotIndex <= 0 || dotIndex >= lower.lastIndex) return false
         return lower.substring(dotIndex + 1) in audioExtensions
+    }
+
+    fun isVideoFileName(fileName: String): Boolean {
+        val lower = fileName.trim().lowercase(Locale.ROOT)
+        val dotIndex = lower.lastIndexOf('.')
+        if (dotIndex <= 0 || dotIndex >= lower.lastIndex) return false
+        return lower.substring(dotIndex + 1) in videoExtensions
     }
 
     fun isApkFileName(fileName: String): Boolean =
@@ -170,6 +182,12 @@ object BuiltInFileRouter {
                         BuiltInOpenTarget.AUDIO_PLAYER -> {
                             return FileOpenDecision(
                                 action = FileOpenAction.AUDIO_PLAYER,
+                                matchedRuleKey = ruleKey,
+                            )
+                        }
+                        BuiltInOpenTarget.VIDEO_PLAYER -> {
+                            return FileOpenDecision(
+                                action = FileOpenAction.VIDEO_PLAYER,
                                 matchedRuleKey = ruleKey,
                             )
                         }
@@ -272,6 +290,19 @@ object BuiltInFileRouter {
             }
         }
 
+        if (isVideoFileName(entry.name)) {
+            return if (settings.openVideoWithBuiltInPlayer) {
+                FileOpenDecision(FileOpenAction.VIDEO_PLAYER)
+            } else if (!backend.isPrivileged) {
+                FileOpenDecision(FileOpenAction.EXTERNAL)
+            } else {
+                FileOpenDecision(
+                    action = FileOpenAction.VIDEO_PLAYER,
+                    notice = "特权目录文件无法直接外开，已使用内置视频播放器打开",
+                )
+            }
+        }
+
         if (isTextEditableFileName(entry.name)) {
             if (settings.openTextWithBuiltInEditor) {
                 if (sizeBytes <= settings.maxInlineTextEditBytes) {
@@ -332,6 +363,12 @@ object BuiltInFileRouter {
             return FileOpenDecision(
                 action = FileOpenAction.AUDIO_PLAYER,
                 notice = "特权目录文件无法直接外开，已改用内置音乐播放器",
+            )
+        }
+        if (isVideoFileName(entry.name)) {
+            return FileOpenDecision(
+                action = FileOpenAction.VIDEO_PLAYER,
+                notice = "特权目录文件无法直接外开，已改用内置视频播放器",
             )
         }
         if (isTextEditableFileName(entry.name) && sizeBytes <= settings.maxInlineTextEditBytes) {

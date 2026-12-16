@@ -7,6 +7,8 @@ import android.os.Environment
 import android.os.storage.StorageManager
 import android.system.OsConstants
 import io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs
+import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.player.VideoMetadataProbe
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
 import io.github.eltancex.ftsfilemanager.viewer.PdfDocumentSession
@@ -389,12 +391,25 @@ class OrdinaryPosixVfsRepository(
             } else {
                 null
             }
+            val videoMeta = if (entry.kind == FsEntryKind.FILE && BuiltInFileRouter.isVideoFileName(entry.name)) {
+                VideoMetadataProbe.probeMetadata(
+                    context = context,
+                    path = entry.path,
+                    backend = backend,
+                    privilegedManager = privilegedManager,
+                    remoteManager = remoteManager,
+                )
+            } else {
+                null
+            }
             return EntryPreviewDetails(
                 selinuxContext = endpointDesc,
                 textSnippet = textSnippet,
                 apkInfoSummary = null,
                 pdfInfoSummary = pdfMeta?.formatSummary(),
                 pdfCompactBadge = pdfMeta?.formatCompactBadge(),
+                videoInfoSummary = videoMeta?.formatSummary(),
+                videoCompactBadge = videoMeta?.formatCompactBadge(),
             )
         }
         val service = if (backend != AccessBackend.ORDINARY) resolveConnectedPrivileged(entry.path, backend)?.second else null
@@ -433,6 +448,17 @@ class OrdinaryPosixVfsRepository(
         } else {
             null
         }
+        val videoMeta = if (entry.kind == FsEntryKind.FILE && BuiltInFileRouter.isVideoFileName(entry.name)) {
+            VideoMetadataProbe.probeMetadata(
+                context = context,
+                path = entry.path,
+                backend = backend,
+                privilegedManager = privilegedManager,
+                remoteManager = remoteManager,
+            )
+        } else {
+            null
+        }
         val okBrief = brief != null && brief.size >= 5 && brief[0] == 0L
         return EntryPreviewDetails(
             selinuxContext = selinux ?: "无读取权限或文件系统不支持",
@@ -440,6 +466,8 @@ class OrdinaryPosixVfsRepository(
             apkInfoSummary = apkSummary,
             pdfInfoSummary = pdfMeta?.formatSummary(),
             pdfCompactBadge = pdfMeta?.formatCompactBadge(),
+            videoInfoSummary = videoMeta?.formatSummary(),
+            videoCompactBadge = videoMeta?.formatCompactBadge(),
             rawModeBits = if (okBrief) (brief[2].toInt() and 0xFFF) else null,
             rawUid = if (okBrief) brief[3].toInt() else null,
             rawGid = if (okBrief) brief[4].toInt() else null,

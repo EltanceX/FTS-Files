@@ -149,6 +149,16 @@ fun FluentOpenWithDialog(
                     ),
                 )
             }
+            if (BuiltInFileRouter.isVideoFileName(entry.name)) {
+                add(
+                    BuiltInOptionUi(
+                        target = BuiltInOpenTarget.VIDEO_PLAYER,
+                        title = "内置视频播放器",
+                        subtitle = "ExoPlayer 硬件解码、一键全屏、倍速、同目录队列与远程流式直连",
+                        icon = FluentIcon.VideoFilm,
+                    ),
+                )
+            }
             if (ArchiveFormat.isSupportedArchive(entry.name)) {
                 add(
                     BuiltInOptionUi(
