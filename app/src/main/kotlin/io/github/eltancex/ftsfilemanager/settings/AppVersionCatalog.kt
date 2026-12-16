@@ -60,6 +60,18 @@ object AppVersionCatalog {
 
     val releaseHistory: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            version = "v1.5.0",
+            title = "内置基础视频/PDF 查看器、SMB 免填共享枚举与远程大文件零拷贝流式播放",
+            summary = "闭环 Issue #3 网络驱动器体验痛点，新增原生 PdfRenderer 内置 PDF 查看器与 Media3 ExoPlayer 自绘 Fluent 2 视频播放器，并打磨剪切虚化与界面入口。",
+            highlights = listOf(
+                "闭环 Issue #3 — SMB 共享名选填自动枚举：留空共享名直接通过纯 Kotlin IPC$ srvsvc 管道列举服务器全部共享文件夹，同一会话无缝跨共享浏览",
+                "闭环 Issue #3 — 远程大文件零拷贝流式供流：基于原生 StorageManager.openProxyFileDescriptor 提供 seekable 随机读流式通道，本地 0 字节拷贝即可流式播放并拖动多 GB SMB/SFTP 媒体与 PDF",
+                "新增内置基础 PDF 查看器与右侧预览：零三方重库原生 PdfRenderer 串行渲染 + 48 MiB LRU 高清缩放、页码跳转、夜间反色、API 35+ 密码解锁，配合红色 PDF 图标与右侧首页缩略图预览",
+                "新增内置基础视频播放器与右侧封面预览：仅引入 media3-exoplayer 纯内核（零 media3-ui，100% 自绘 Fluent 2 覆层），支持一键沉浸全屏、倍速、画面比例、同目录队列（自动过滤音频）、硬件快捷键、音乐播放器音频焦点互斥、SMB/SFTP 零拷贝流式直连与右侧 16:9 封面/时长/分辨率预览",
+                "界面精简与 Win11 剪切虚化：移除侧栏左下角「提取应用安装包」固定入口（保留顶部“...”溢出菜单入口），并在详情表/紧凑列表/大图标三种视图下对剪切文件应用 Win11 风格图标虚化",
+            ),
+        ),
+        AppReleaseNote(
             version = "v1.4.0",
             title = "内置 120Hz 终端模拟器、高级压缩包拓展与文件操作撤销/重做",
             summary = "新增零三方 UI 依赖的 120Hz 单 Canvas 内置终端模拟器、高级 ZIP/7z/tar.bz2/tar.xz 归档引擎、文件操作撤销/重做与设置页优雅退出。",

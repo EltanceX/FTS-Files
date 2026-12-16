@@ -15,6 +15,7 @@
 - [v1.5 Step 2：GitHub Issue #3（SMB 共享名选填自动枚举 + 远程大文件 `ProxyFileDescriptor` 流式供流）](v1.5-step2-issue3-smb-enum-streaming.md)：纯 Kotlin `IPC$` `srvsvc` `NetrShareEnum` 自动列举全部共享文件夹、多共享动态会话池与 `StorageManager.openProxyFileDescriptor` 零拷贝随机读流式外部播放。
 - [v1.5 Step 3：内置基础 PDF 查看器与右侧详情栏首页预览](v1.5-step3-pdf-viewer.md)：基于原生 `PdfRenderer` 的零依赖单线程串行渲染与 48 MiB LRU 高清缩放、本地/Root/Shizuku/SMB 流式多后端直读、夜间反色/跳页/API 35+ 密码解锁、红色 PDF 图标与右侧详情栏首页缩略图预览。
 - [v1.5 Step 4：内置基础视频播放器（`media3-exoplayer` 纯内核 + 自绘 Fluent 2 UI + SMB 流式直连 + 右侧视频封面预览）](v1.5-step4-video-player.md)：零 `media3-ui` 纯内核集成、多后端随机读流式 `DataSource`（实测 113 MiB / 1.33 GiB / 1.93 GiB SMB 大视频零本地拷贝直连与 50% 中段 Seek）、同目录队列过滤音频、音乐播放器音频焦点互斥、一键沉浸全屏与右侧 16:9 视频封面预览。
+- [v1.5 Step 5：v1.5.0 全量验收与 R8 Release 发布报告](v1.5-release-acceptance.md)：`128` 项 JVM 单测 + `61` 项真机全量回归、`lintDebug`/`lintVitalRelease` 零错误、16 KB ELF 对齐校验、R8 实机冷启动 `237 ms` / `8.34 MB` APK 与 SHA-256 校验清单（同步闭环 Issue #3）。
 
 ## v1.4 演进规划
 
