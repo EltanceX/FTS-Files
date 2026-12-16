@@ -117,6 +117,7 @@ import io.github.eltancex.ftsfilemanager.ui.remote.FluentRemoteProfileDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.openExternalBrowserUrl
 import io.github.eltancex.ftsfilemanager.ui.viewer.FluentImageViewerDialog
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
@@ -140,6 +141,7 @@ import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FolderSizeEngine
 import io.github.eltancex.ftsfilemanager.vfs.FolderSizeSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
+import io.github.eltancex.ftsfilemanager.vfs.FsEntryKind
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
@@ -682,6 +684,19 @@ fun ExplorerScreen(
             controller.showInfo("网络驱动器服务未初始化")
             return
         }
+        if (shouldStreamRemoteExternally(entry)) {
+            if (entry.sizeBytes != null && entry.sizeBytes >= 0L) {
+                onReadyLocalEntry(entry)
+            } else {
+                uiScope.launch {
+                    val resolvedSize = withContext(Dispatchers.IO) {
+                        runCatching { rm.getOrConnectDriverForPath(entry.path).stat(entry.path).sizeBytes }.getOrNull()
+                    }
+                    onReadyLocalEntry(entry.copy(sizeBytes = resolvedSize))
+                }
+            }
+            return
+        }
         controller.showInfo("正在缓存远程文件 ${entry.name}…")
         uiScope.launch {
             val staged = withContext(Dispatchers.IO) {
@@ -896,8 +911,14 @@ fun ExplorerScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Win11 24H2 Tab Strip
             FluentTabStrip(
-                tabs = uiState.primaryTabs.map {
-                    FluentTabItem(id = it.id, title = it.title, backend = it.backend)
+                tabs = uiState.primaryTabs.map { tab ->
+                    val displayTitle = if (PathFormat.isSmbPath(tab.path) && !PathFormat.canGoUp(tab.path)) {
+                        val pid = PathFormat.remoteProfileId(tab.path)
+                        remoteProfiles.firstOrNull { it.id == pid }?.displayName ?: tab.title
+                    } else {
+                        tab.title
+                    }
+                    FluentTabItem(id = tab.id, title = displayTitle, backend = tab.backend)
                 },
                 activeTabId = uiState.activePrimaryTabId,
                 onSelectTab = controller::selectTab,
@@ -2446,4 +2467,15 @@ private fun ExplorerPaneContainer(
             }
         }
     }
+}
+
+private const val REMOTE_DIRECT_STREAM_THRESHOLD_BYTES: Long = 16L * 1024L * 1024L
+
+internal fun shouldStreamRemoteExternally(entry: FsEntry): Boolean {
+    if (entry.kind != FsEntryKind.FILE) return false
+    if (!PathFormat.isSmbPath(entry.path) && !PathFormat.isSftpPath(entry.path)) return false
+    val category = entry.iconCategory
+    if (category == FileIconCategory.VIDEO || category == FileIconCategory.AUDIO) return true
+    if (entry.name.endsWith(".pdf", ignoreCase = true)) return true
+    return (entry.sizeBytes ?: 0L) > REMOTE_DIRECT_STREAM_THRESHOLD_BYTES
 }

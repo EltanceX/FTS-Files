@@ -34,6 +34,7 @@ interface RemoteVfsDriver : Closeable {
     fun unlinkSingle(remotePath: String): Int
     fun openInputStream(remotePath: String): InputStream
     fun openOutputStream(remotePath: String): OutputStream
+    fun openRandomAccess(remotePath: String): RemoteRandomAccessSource? = null
     fun readBoundedPreview(remotePath: String, maxBytes: Int): String?
     fun setLastModified(remotePath: String, epochMs: Long)
 }

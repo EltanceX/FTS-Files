@@ -91,6 +91,11 @@ class RemoteConnectionManager(
         return getOrConnectDriver(profileId)
     }
 
+    fun openRandomAccess(remotePath: String): RemoteRandomAccessSource? {
+        val driver = getOrConnectDriverForPath(remotePath)
+        return driver.openRandomAccess(remotePath)
+    }
+
     fun openSshShell(
         profileId: String,
         initialRemoteDir: String?,
@@ -113,7 +118,11 @@ class RemoteConnectionManager(
             if (res.errorMessage != null) {
                 throw IOException(res.errorMessage)
             }
-            "连接成功 · 根目录发现 ${res.entries.size} 个项目"
+            if (profile.protocol == RemoteProtocol.SMB && profile.shareName.isBlank()) {
+                "连接成功 · 发现 ${res.entries.size} 个共享文件夹"
+            } else {
+                "连接成功 · 根目录发现 ${res.entries.size} 个项目"
+            }
         } finally {
             runCatching { driver.close() }
         }

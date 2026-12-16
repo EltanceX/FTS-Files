@@ -157,7 +157,6 @@ fun FluentRemoteProfileDialog(
     }
     val canSubmit = host.trim().isNotEmpty() &&
         parsedPort != null &&
-        (protocol != RemoteProtocol.SMB || shareName.trim().isNotEmpty()) &&
         (!requiresUsername || username.trim().isNotEmpty()) &&
         (authMode != RemoteAuthMode.SSH_PRIVATE_KEY || privateKeyPem.trim().isNotEmpty())
 
@@ -298,11 +297,11 @@ fun FluentRemoteProfileDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            FormField(label = "共享名称 (Share)", modifier = Modifier.weight(1f)) {
+                            FormField(label = "共享名称 (Share · 可选)", modifier = Modifier.weight(1f)) {
                                 FluentTextBox(
                                     value = shareName,
                                     onValueChange = { shareName = it; testSuccessMsg = null; testErrorMsg = null },
-                                    placeholder = "例如：Shared",
+                                    placeholder = "留空自动列出全部共享",
                                     monospace = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     inputModifier = Modifier.testTag("remote_input_share"),
@@ -312,7 +311,7 @@ fun FluentRemoteProfileDialog(
                                 FluentTextBox(
                                     value = initialPath,
                                     onValueChange = { initialPath = it },
-                                    placeholder = "留空则从共享根目录进入",
+                                    placeholder = "填写共享名时生效",
                                     monospace = true,
                                     modifier = Modifier.fillMaxWidth(),
                                 )

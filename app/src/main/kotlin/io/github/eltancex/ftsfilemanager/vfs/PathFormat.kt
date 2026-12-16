@@ -76,8 +76,8 @@ object PathFormat {
         if (norm.startsWith(SMB_PREFIX)) {
             val rest = norm.removePrefix(SMB_PREFIX)
             val parts = rest.split('/').filter { it.isNotEmpty() }
-            // Share root is smb://<profileId>/<shareName> — cannot navigate above share root
-            if (parts.size <= 2) return norm
+            // Server root is smb://<profileId> — navigating up from smb://<profileId>/<shareName> returns smb://<profileId>
+            if (parts.size <= 1) return norm
             return SMB_PREFIX + parts.dropLast(1).joinToString("/")
         }
         val posixPrefix = posixRemotePrefix(norm)
@@ -99,7 +99,7 @@ object PathFormat {
         if (norm.startsWith(SMB_PREFIX)) {
             val rest = norm.removePrefix(SMB_PREFIX)
             val parts = rest.split('/').filter { it.isNotEmpty() }
-            return parts.lastOrNull() ?: "SMB"
+            return if (parts.size <= 1) "SMB" else parts.last()
         }
         val posixPrefix = posixRemotePrefix(norm)
         if (posixPrefix != null) {
@@ -131,15 +131,14 @@ object PathFormat {
         val norm = normalizePosixPath(normalizedPath)
         if (norm.startsWith(SMB_PREFIX)) {
             val parts = norm.removePrefix(SMB_PREFIX).split('/').filter { it.isNotEmpty() }
-            if (parts.size < 2) return listOf("SMB" to norm)
+            if (parts.isEmpty()) return listOf("SMB" to norm)
             val profileId = parts[0]
-            val shareName = parts[1]
-            val rootPath = "$SMB_PREFIX$profileId/$shareName"
-            val rootLabel = remoteRootLabelResolver?.invoke(profileId) ?: "SMB · $shareName"
-            val result = ArrayList<Pair<String, String>>(parts.size - 1)
-            result += rootLabel to rootPath
-            val acc = StringBuilder(rootPath)
-            for (i in 2 until parts.size) {
+            val serverRootPath = "$SMB_PREFIX$profileId"
+            val rootLabel = remoteRootLabelResolver?.invoke(profileId) ?: "SMB"
+            val result = ArrayList<Pair<String, String>>(parts.size)
+            result += rootLabel to serverRootPath
+            val acc = StringBuilder(serverRootPath)
+            for (i in 1 until parts.size) {
                 acc.append('/').append(parts[i])
                 result += parts[i] to acc.toString()
             }

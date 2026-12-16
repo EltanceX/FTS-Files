@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.FsEntryKind
+import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import java.io.File
 import java.io.IOException
 
@@ -288,6 +289,20 @@ object ExternalOpener {
         val directory = entry.kind == FsEntryKind.DIRECTORY
         require(directory || entry.kind == FsEntryKind.FILE) {
             "符号链接和特殊文件请打开所在目录或复制路径"
+        }
+        if (PathFormat.isRemotePath(entry.path)) {
+            require(!directory) { "远程目录不支持直接外部打开" }
+            val (uri, mime) = RemoteStreamProvider.issue(
+                context = context,
+                remotePath = entry.path,
+                displayName = entry.name,
+                sizeBytes = entry.sizeBytes ?: -1L,
+                mimeOverride = mimeOverride,
+            )
+            return Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri("FTS Files", uri)
+            }
         }
         val rawFile = File(entry.path)
         require(rawFile.path.toByteArray(Charsets.UTF_8).size < 4096) {

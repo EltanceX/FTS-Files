@@ -37,10 +37,15 @@ class V12Step4RemoteFsTest {
 
     @Test
     fun remotePathsNormalizeParentChildAndBreadcrumbsCorrectly() {
+        val smbServerRoot = PathFormat.normalizePosixPath("smb://p1/")
+        assertEquals("smb://p1", smbServerRoot)
+        assertFalse(PathFormat.canGoUp(smbServerRoot))
+        assertEquals("smb://p1", PathFormat.parentPath(smbServerRoot))
+
         val smbRoot = PathFormat.normalizePosixPath("smb://p1/Shared/")
         assertEquals("smb://p1/Shared", smbRoot)
-        assertFalse(PathFormat.canGoUp(smbRoot))
-        assertEquals("smb://p1/Shared", PathFormat.parentPath(smbRoot))
+        assertTrue(PathFormat.canGoUp(smbRoot))
+        assertEquals("smb://p1", PathFormat.parentPath(smbRoot))
         assertEquals("Shared", PathFormat.fileName(smbRoot))
 
         val smbChild = PathFormat.childPath(smbRoot, "hw/runtime.log.txt")
@@ -57,7 +62,8 @@ class V12Step4RemoteFsTest {
         val smbCrumbs = PathFormat.breadcrumbSegments(smbChild) { "SMB · 本机" }
         assertEquals(
             listOf(
-                "SMB · 本机" to "smb://p1/Shared",
+                "SMB · 本机" to "smb://p1",
+                "Shared" to "smb://p1/Shared",
                 "hw" to "smb://p1/Shared/hw",
                 "runtime.log.txt" to "smb://p1/Shared/hw/runtime.log.txt",
             ),

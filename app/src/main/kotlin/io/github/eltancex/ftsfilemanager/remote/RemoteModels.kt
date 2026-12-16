@@ -87,7 +87,10 @@ data class RemoteProfile(
     val displayName: String
         get() = name.trim().ifEmpty {
             when (protocol) {
-                RemoteProtocol.SMB -> "${host.trim()}/${shareName.trim()}"
+                RemoteProtocol.SMB -> {
+                    val cleanShare = shareName.trim().replace('\\', '/').trim('/')
+                    if (cleanShare.isEmpty()) host.trim() else "${host.trim()}/$cleanShare"
+                }
                 RemoteProtocol.SFTP -> "${username.trim().ifEmpty { "sftp" }}@${host.trim()}"
                 RemoteProtocol.FTP, RemoteProtocol.FTPS -> {
                     val user = if (authMode == RemoteAuthMode.GUEST_OR_ANONYMOUS) {
@@ -104,9 +107,13 @@ data class RemoteProfile(
         get() = when (protocol) {
             RemoteProtocol.SMB -> {
                 val cleanShare = shareName.trim().replace('\\', '/').trim('/')
-                val base = "smb://$id/$cleanShare"
-                val sub = initialPath.trim().replace('\\', '/').trim('/')
-                if (sub.isEmpty()) base else "$base/$sub"
+                if (cleanShare.isEmpty()) {
+                    "smb://$id"
+                } else {
+                    val base = "smb://$id/$cleanShare"
+                    val sub = initialPath.trim().replace('\\', '/').trim('/')
+                    if (sub.isEmpty()) base else "$base/$sub"
+                }
             }
             RemoteProtocol.SFTP -> {
                 val cleanInit = PathFormat.normalizePosixPath(initialPath.ifBlank { "/" })
@@ -143,13 +150,21 @@ sealed interface ParsedRemotePath {
 
     data class Smb(
         override val profileId: String,
+        /** Share name on the SMB server, or empty string for the SMB server root (`smb://<profileId>`). */
         val shareName: String,
-        /** Relative path using backslash separators for SMBJ DiskShare API, empty string for share root. */
+        /** Relative path using backslash separators for SMBJ DiskShare API, empty string for share/server root. */
         val smbRelativePath: String,
     ) : ParsedRemotePath {
-        val shareRootVirtualPath: String get() = "smb://$profileId/$shareName"
+        val isServerRoot: Boolean get() = shareName.isEmpty()
+        val serverRootVirtualPath: String get() = "smb://$profileId"
+        val shareRootVirtualPath: String
+            get() = if (shareName.isEmpty()) serverRootVirtualPath else "smb://$profileId/$shareName"
+
         fun childVirtualPath(childName: String): String {
             val clean = childName.trim().replace('\\', '/').trim('/')
+            if (shareName.isEmpty()) {
+                return "$serverRootVirtualPath/$clean"
+            }
             val relPosix = smbRelativePath.replace('\\', '/').trim('/')
             return if (relPosix.isEmpty()) {
                 "$shareRootVirtualPath/$clean"
@@ -191,8 +206,11 @@ sealed interface ParsedRemotePath {
             val norm = PathFormat.normalizePosixPath(rawPath)
             if (norm.startsWith("smb://")) {
                 val parts = norm.removePrefix("smb://").split('/').filter { it.isNotEmpty() }
-                if (parts.size < 2) return null
+                if (parts.isEmpty()) return null
                 val profileId = parts[0]
+                if (parts.size == 1) {
+                    return Smb(profileId = profileId, shareName = "", smbRelativePath = "")
+                }
                 val shareName = parts[1]
                 val rel = if (parts.size == 2) "" else parts.drop(2).joinToString("\\")
                 return Smb(profileId = profileId, shareName = shareName, smbRelativePath = rel)

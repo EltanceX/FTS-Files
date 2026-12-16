@@ -345,6 +345,95 @@ class SftpVfsDriver(
         }
     }
 
+    override fun openRandomAccess(remotePath: String): RemoteRandomAccessSource {
+        val parsed = ParsedRemotePath.parse(remotePath) as? ParsedRemotePath.Sftp
+            ?: throw IOException("无效的 SFTP 路径: $remotePath")
+        val st = stat(remotePath)
+        if (!st.exists || st.isDirectory) {
+            throw IOException("远程 SFTP 文件不存在或是目录: ${parsed.remotePosixPath}")
+        }
+        val totalSize = (st.sizeBytes ?: 0L).coerceAtLeast(0L)
+        return object : RemoteRandomAccessSource {
+            private val ioLock = Any()
+            private var channel: ChannelSftp? = null
+            private var stream: InputStream? = null
+            private var streamOffset: Long = 0L
+            private var closed = false
+
+            override val sizeBytes: Long = totalSize
+
+            private fun resetStreamLocked() {
+                runCatching { stream?.close() }
+                runCatching { channel?.disconnect() }
+                stream = null
+                channel = null
+                streamOffset = 0L
+            }
+
+            private fun ensureStreamAtLocked(targetOffset: Long): InputStream {
+                val curStream = stream
+                val curCh = channel
+                if (curStream != null && curCh != null && curCh.isConnected) {
+                    if (streamOffset == targetOffset) return curStream
+                    val gap = targetOffset - streamOffset
+                    if (gap in 1L..65_536L) {
+                        // Drain small forward gap to avoid reopening an SFTP channel
+                        var remain = gap
+                        val scratch = ByteArray(8192)
+                        while (remain > 0L) {
+                            val n = curStream.read(scratch, 0, minOf(scratch.size.toLong(), remain).toInt())
+                            if (n <= 0) break
+                            streamOffset += n
+                            remain -= n
+                        }
+                        if (streamOffset == targetOffset) return curStream
+                    }
+                }
+                resetStreamLocked()
+                val freshCh = openDedicatedStreamChannel()
+                return try {
+                    val freshIn = freshCh.get(parsed.remotePosixPath, null, targetOffset)
+                    channel = freshCh
+                    stream = freshIn
+                    streamOffset = targetOffset
+                    freshIn
+                } catch (err: Exception) {
+                    runCatching { freshCh.disconnect() }
+                    throw IOException("无法定位 SFTP 随机读偏移 ($targetOffset): ${err.message}", err)
+                }
+            }
+
+            override fun readAt(fileOffset: Long, buffer: ByteArray, bufferOffset: Int, length: Int): Int {
+                if (fileOffset < 0L || fileOffset >= totalSize) return -1
+                if (length <= 0) return 0
+                val clamped = minOf(length.toLong(), totalSize - fileOffset).toInt()
+                synchronized(ioLock) {
+                    if (closed) throw IOException("SFTP 随机读句柄已关闭")
+                    return try {
+                        val input = ensureStreamAtLocked(fileOffset)
+                        val n = input.read(buffer, bufferOffset, clamped)
+                        if (n > 0) streamOffset += n
+                        n
+                    } catch (firstErr: Exception) {
+                        resetStreamLocked()
+                        val retryIn = ensureStreamAtLocked(fileOffset)
+                        val n = retryIn.read(buffer, bufferOffset, clamped)
+                        if (n > 0) streamOffset += n
+                        n
+                    }
+                }
+            }
+
+            override fun close() {
+                synchronized(ioLock) {
+                    if (closed) return
+                    closed = true
+                    resetStreamLocked()
+                }
+            }
+        }
+    }
+
     override fun openOutputStream(remotePath: String): OutputStream {
         val parsed = ParsedRemotePath.parse(remotePath) as? ParsedRemotePath.Sftp
             ?: throw IOException("无效的 SFTP 路径: $remotePath")

@@ -28,13 +28,20 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.EnumSet
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
  * SMB 2.0.2 / 2.1 / 3.0 / 3.1.1 remote driver powered by `com.hierynomus:smbj`.
- * Supports Windows 10/11 Everyone/Guest/Anonymous shares as well as NTLM username/password/domain.
+ *
+ * Supports:
+ * - Windows 10/11 Everyone/Guest/Anonymous shares as well as NTLM username/password/domain.
+ * - Optional share name: when `profile.shareName` is empty (or when browsing `smb://<id>`),
+ *   enumerates all visible disk shares via `IPC$` `srvsvc` `NetrShareEnum` and dynamically caches
+ *   multiple [DiskShare] connections over the same authenticated [Session].
+ * - Zero-copy random-access reads (`openRandomAccess`) for streaming large videos/PDFs directly.
  */
 class SmbVfsDriver(
     override val profile: RemoteProfile,
@@ -43,33 +50,29 @@ class SmbVfsDriver(
     private var client: SMBClient? = null
     private var connection: Connection? = null
     private var session: Session? = null
-    private var share: DiskShare? = null
-    private var connectedShareName: String = ""
+    private val openShares = LinkedHashMap<String, DiskShare>(8, 0.75f, true)
 
     fun connect() {
         connLock.withLock {
-            ensureShareLocked(profile.shareName.trim().replace('\\', '/').trim('/'))
+            ensureSessionLocked()
+            val configuredShare = profile.shareName.trim().replace('\\', '/').trim('/')
+            if (configuredShare.isNotEmpty()) {
+                ensureShareLocked(configuredShare)
+            }
         }
     }
 
     override fun isConnected(): Boolean = connLock.withLock {
         val c = connection
-        val s = share
-        c != null && c.isConnected && s != null && s.isConnected
+        val s = session
+        c != null && c.isConnected && s != null
     }
 
-    private fun ensureShareLocked(targetShareName: String): DiskShare {
-        val cleanShare = targetShareName.ifBlank { profile.shareName.trim().replace('\\', '/').trim('/') }
-        if (cleanShare.isEmpty()) {
-            throw IOException("SMB 共享名不能为空（例如 Shared）")
-        }
-        val existingShare = share
+    private fun ensureSessionLocked(): Session {
         val existingConn = connection
-        if (existingConn != null && existingConn.isConnected &&
-            existingShare != null && existingShare.isConnected &&
-            connectedShareName.equals(cleanShare, ignoreCase = true)
-        ) {
-            return existingShare
+        val existingSess = session
+        if (existingConn != null && existingConn.isConnected && existingSess != null) {
+            return existingSess
         }
 
         closeLocked()
@@ -104,15 +107,10 @@ class SmbVfsDriver(
             try {
                 val conn = smbClient.connect(profile.host.trim(), profile.port)
                 val sess = authenticateWithFallback(conn)
-                val rawShare = sess.connectShare(cleanShare)
-                val diskShare = rawShare as? DiskShare
-                    ?: throw IOException("共享 \"$cleanShare\" 不是文件磁盘共享")
                 client = smbClient
                 connection = conn
                 session = sess
-                share = diskShare
-                connectedShareName = cleanShare
-                return diskShare
+                return sess
             } catch (err: Exception) {
                 lastErr = err
                 runCatching { smbClient.close() }
@@ -120,9 +118,46 @@ class SmbVfsDriver(
             }
         }
         throw IOException(
-            "SMB 连接失败 (${profile.host}:${profile.port}/$cleanShare): ${lastErr?.message ?: lastErr?.javaClass?.simpleName ?: "未知错误"}",
+            "SMB 连接失败 (${profile.host}:${profile.port}): ${lastErr?.message ?: lastErr?.javaClass?.simpleName ?: "未知错误"}",
             lastErr,
         )
+    }
+
+    private fun ensureShareLocked(targetShareName: String): DiskShare {
+        val cleanShare = targetShareName.trim().replace('\\', '/').trim('/')
+        if (cleanShare.isEmpty()) {
+            throw IOException("未指定 SMB 共享名，请先进入一个共享文件夹")
+        }
+        val sess = ensureSessionLocked()
+        val key = cleanShare.lowercase(Locale.ROOT)
+        val cached = openShares[key]
+        if (cached != null && cached.isConnected) {
+            return cached
+        }
+        if (cached != null) {
+            openShares.remove(key)
+            runCatching { cached.close() }
+        }
+        val rawShare = try {
+            sess.connectShare(cleanShare)
+        } catch (err: Exception) {
+            throw IOException(
+                "无法连接共享 \"$cleanShare\" (${profile.host}:${profile.port}): ${err.message ?: err.javaClass.simpleName}",
+                err,
+            )
+        }
+        val diskShare = rawShare as? DiskShare
+            ?: run {
+                runCatching { rawShare.close() }
+                throw IOException("共享 \"$cleanShare\" 不是文件磁盘共享")
+            }
+        openShares[key] = diskShare
+        while (openShares.size > MAX_CACHED_SHARES) {
+            val oldest = openShares.entries.firstOrNull() ?: break
+            openShares.remove(oldest.key)
+            runCatching { oldest.value.close() }
+        }
+        return diskShare
     }
 
     private fun authenticateWithFallback(conn: Connection): Session {
@@ -144,17 +179,44 @@ class SmbVfsDriver(
         return conn.authenticate(auth)
     }
 
+    private inline fun <T> withSession(block: (Session) -> T): T {
+        return connLock.withLock {
+            val sess = ensureSessionLocked()
+            try {
+                block(sess)
+            } catch (firstErr: Exception) {
+                val broken = connection?.isConnected != true
+                if (broken) {
+                    closeLocked()
+                    val fresh = ensureSessionLocked()
+                    block(fresh)
+                } else {
+                    throw firstErr
+                }
+            }
+        }
+    }
+
     private inline fun <T> withShare(remotePath: String, block: (DiskShare, ParsedRemotePath.Smb) -> T): T {
         val parsed = ParsedRemotePath.parse(remotePath) as? ParsedRemotePath.Smb
             ?: throw IOException("无效的 SMB 路径: $remotePath")
+        if (parsed.isServerRoot) {
+            throw IOException("SMB 服务器根目录不支持此文件操作，请先进入具体共享文件夹")
+        }
         return connLock.withLock {
             val diskShare = ensureShareLocked(parsed.shareName)
             try {
                 block(diskShare, parsed)
             } catch (firstErr: Exception) {
-                // Retry once on stale/reset socket
-                val broken = connection?.isConnected != true || share?.isConnected != true
+                // Retry once on stale/reset socket or evicted share tree
+                val broken = connection?.isConnected != true || !diskShare.isConnected
                 if (broken) {
+                    if (connection?.isConnected != true) {
+                        closeLocked()
+                    } else {
+                        val key = parsed.shareName.lowercase(Locale.ROOT)
+                        openShares.remove(key)?.let { runCatching { it.close() } }
+                    }
                     val fresh = ensureShareLocked(parsed.shareName)
                     block(fresh, parsed)
                 } else {
@@ -165,9 +227,20 @@ class SmbVfsDriver(
     }
 
     override fun listDirectory(remotePath: String): VfsListResult {
+        val parsed = ParsedRemotePath.parse(remotePath) as? ParsedRemotePath.Smb
+            ?: return VfsListResult(
+                entries = emptyList(),
+                errorMessage = "无效的 SMB 路径: $remotePath",
+                effectiveBackend = AccessBackend.SMB,
+            )
+
+        if (parsed.isServerRoot) {
+            return listServerShares(parsed)
+        }
+
         return try {
-            withShare(remotePath) { diskShare, parsed ->
-                val rawItems = diskShare.list(parsed.smbRelativePath)
+            withShare(remotePath) { diskShare, p ->
+                val rawItems = diskShare.list(p.smbRelativePath)
                 val entries = ArrayList<FsEntry>(rawItems.size)
                 for (item in rawItems) {
                     val name = item.fileName ?: continue
@@ -184,7 +257,7 @@ class SmbVfsDriver(
                         else -> "-rw-r--r--"
                     }
                     entries += FsEntry(
-                        path = parsed.childVirtualPath(name),
+                        path = p.childVirtualPath(name),
                         name = name,
                         kind = kind,
                         sizeBytes = size,
@@ -193,7 +266,7 @@ class SmbVfsDriver(
                         typeLabel = RemoteFormatters.typeLabelFor(name, kind),
                         posixMode = mode,
                         owner = "SMB",
-                        selinuxContext = "smb://${profile.host}/${parsed.shareName}",
+                        selinuxContext = "smb://${profile.host}/${p.shareName}",
                         isReadOnlyMount = false,
                     )
                 }
@@ -223,10 +296,63 @@ class SmbVfsDriver(
         }
     }
 
+    private fun listServerShares(parsed: ParsedRemotePath.Smb): VfsListResult {
+        return try {
+            val shares = withSession { sess ->
+                val raw = SmbShareEnumerator.enumerateShares(sess, profile.host.trim())
+                SmbShareEnumerator.filterVisibleDiskShares(raw, includeSpecial = false)
+            }
+            val entries = shares.map { share ->
+                FsEntry(
+                    path = parsed.childVirtualPath(share.name),
+                    name = share.name,
+                    kind = FsEntryKind.DIRECTORY,
+                    sizeBytes = null,
+                    modifiedLabel = "—",
+                    modifiedEpochMs = 0L,
+                    typeLabel = if (share.remark.isNotBlank()) "共享文件夹 · ${share.remark}" else "共享文件夹",
+                    posixMode = "drwxr-xr-x",
+                    owner = "SMB",
+                    selinuxContext = "smb://${profile.host}/${share.name}",
+                    isReadOnlyMount = false,
+                )
+            }
+            VfsListResult(
+                entries = entries,
+                isReadOnlyMount = true,
+                effectiveBackend = AccessBackend.SMB,
+            )
+        } catch (err: Exception) {
+            val fallbackShare = profile.shareName.trim().replace('\\', '/').trim('/')
+            val hint = if (fallbackShare.isEmpty()) {
+                "无法自动枚举共享列表（${err.message ?: "IPC$ 受限"}），可在配置中手动填写「共享名称」后重连"
+            } else {
+                err.message ?: "无法枚举 SMB 共享列表"
+            }
+            VfsListResult(
+                entries = emptyList(),
+                isReadOnlyMount = true,
+                errorMessage = hint,
+                effectiveBackend = AccessBackend.SMB,
+            )
+        }
+    }
+
     override fun stat(remotePath: String): RemoteStat {
+        val parsed = ParsedRemotePath.parse(remotePath) as? ParsedRemotePath.Smb
+            ?: return RemoteStat(exists = false)
+        if (parsed.isServerRoot) {
+            return RemoteStat(
+                exists = true,
+                isDirectory = true,
+                posixMode = "dr-xr-xr-x",
+                owner = "SMB",
+                isReadOnly = true,
+            )
+        }
         return runCatching {
-            withShare(remotePath) { diskShare, parsed ->
-                if (parsed.smbRelativePath.isEmpty()) {
+            withShare(remotePath) { diskShare, p ->
+                if (p.smbRelativePath.isEmpty()) {
                     return@withShare RemoteStat(
                         exists = true,
                         isDirectory = true,
@@ -234,12 +360,12 @@ class SmbVfsDriver(
                         owner = "SMB",
                     )
                 }
-                val isDir = diskShare.folderExists(parsed.smbRelativePath)
-                val isFile = if (isDir) false else diskShare.fileExists(parsed.smbRelativePath)
+                val isDir = diskShare.folderExists(p.smbRelativePath)
+                val isFile = if (isDir) false else diskShare.fileExists(p.smbRelativePath)
                 if (!isDir && !isFile) {
                     return@withShare RemoteStat(exists = false)
                 }
-                val info = runCatching { diskShare.getFileInformation(parsed.smbRelativePath) }.getOrNull()
+                val info = runCatching { diskShare.getFileInformation(p.smbRelativePath) }.getOrNull()
                 val mtime = runCatching { info?.basicInformation?.lastWriteTime?.toEpochMillis() ?: 0L }.getOrDefault(0L)
                 val size = if (isDir) null else info?.standardInformation?.endOfFile?.coerceAtLeast(0L)
                 val ro = info?.basicInformation?.fileAttributes?.let {
@@ -366,6 +492,69 @@ class SmbVfsDriver(
         }
     }
 
+    override fun openRandomAccess(remotePath: String): RemoteRandomAccessSource {
+        val initialFile = openReadOnlySmbFile(remotePath)
+        val totalSize = try {
+            initialFile.fileInformation.standardInformation.endOfFile.coerceAtLeast(0L)
+        } catch (err: Exception) {
+            runCatching { initialFile.close() }
+            throw IOException("无法获取 SMB 文件长度: ${err.message ?: err.javaClass.simpleName}", err)
+        }
+        return object : RemoteRandomAccessSource {
+            private val ioLock = Any()
+            private var handle: SmbFile? = initialFile
+            private var closed = false
+
+            override val sizeBytes: Long = totalSize
+
+            override fun readAt(fileOffset: Long, buffer: ByteArray, bufferOffset: Int, length: Int): Int {
+                if (fileOffset < 0L || fileOffset >= totalSize) return -1
+                if (length <= 0) return 0
+                val clampedLen = minOf(length.toLong(), totalSize - fileOffset).toInt()
+                synchronized(ioLock) {
+                    if (closed) throw IOException("SMB 随机读句柄已关闭")
+                    val cur = handle ?: openReadOnlySmbFile(remotePath).also { handle = it }
+                    return try {
+                        cur.read(buffer, fileOffset, bufferOffset, clampedLen)
+                    } catch (firstErr: Exception) {
+                        // Reopen once in case of idle SMB socket/tree timeout during long paused playback
+                        runCatching { cur.close() }
+                        handle = null
+                        val fresh = openReadOnlySmbFile(remotePath).also { handle = it }
+                        try {
+                            fresh.read(buffer, fileOffset, bufferOffset, clampedLen)
+                        } catch (secondErr: Exception) {
+                            throw IOException("SMB 随机读取失败 (offset=$fileOffset): ${secondErr.message ?: firstErr.message}", secondErr)
+                        }
+                    }
+                }
+            }
+
+            override fun close() {
+                synchronized(ioLock) {
+                    if (closed) return
+                    closed = true
+                    runCatching { handle?.close() }
+                    handle = null
+                }
+            }
+        }
+    }
+
+    private fun openReadOnlySmbFile(remotePath: String): SmbFile = withShare(remotePath) { diskShare, parsed ->
+        if (parsed.smbRelativePath.isEmpty()) {
+            throw IOException("无法以文件方式打开 SMB 共享根目录")
+        }
+        diskShare.openFile(
+            parsed.smbRelativePath,
+            EnumSet.of(AccessMask.GENERIC_READ),
+            null,
+            SMB2ShareAccess.ALL,
+            SMB2CreateDisposition.FILE_OPEN,
+            EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE),
+        )
+    }
+
     override fun openOutputStream(remotePath: String): OutputStream {
         return withShare(remotePath) { diskShare, parsed ->
             val smbFile: SmbFile = diskShare.openFile(
@@ -443,20 +632,23 @@ class SmbVfsDriver(
     }
 
     private fun closeLocked() {
-        runCatching { share?.close() }
+        openShares.values.forEach { runCatching { it.close() } }
+        openShares.clear()
         runCatching { session?.close() }
         runCatching { connection?.close() }
         runCatching { client?.close() }
-        share = null
         session = null
         connection = null
         client = null
-        connectedShareName = ""
     }
 
     override fun close() {
         connLock.withLock {
             closeLocked()
         }
+    }
+
+    companion object {
+        private const val MAX_CACHED_SHARES = 8
     }
 }

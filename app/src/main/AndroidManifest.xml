@@ -91,6 +91,12 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+
+        <provider
+            android:name=".open.RemoteStreamProvider"
+            android:authorities="${applicationId}.remote-stream"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 
 </manifest>
