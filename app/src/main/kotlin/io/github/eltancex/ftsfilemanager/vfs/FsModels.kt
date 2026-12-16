@@ -57,6 +57,7 @@ data class FsEntry(
                 "kt", "kts", "java", "cpp", "cc", "h", "hpp", "c", "py", "rs", "sh", "ps1", "xml", "json", "toml", "yaml", "yml" ->
                     FileIconCategory.CODE
                 "md", "txt", "log", "csv", "conf", "prop" -> FileIconCategory.DOCUMENT
+                "pdf" -> FileIconCategory.PDF
                 "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "zst", "7z", "rar", "jar" ->
                     FileIconCategory.ARCHIVE
                 "png", "jpg", "jpeg", "jfif", "webp", "svg", "gif", "bmp", "heic", "heif", "avif", "ico" ->
@@ -82,6 +83,7 @@ data class FsEntry(
             "png", "jpg", "jpeg", "webp", "gif", "bmp",
             "mp4", "mkv", "mov", "webm",
             "apk",
+            "pdf",
         )
     }
 }
@@ -158,6 +160,8 @@ data class EntryPreviewDetails(
     val selinuxContext: String? = null,
     val textSnippet: String? = null,
     val apkInfoSummary: String? = null,
+    val pdfInfoSummary: String? = null,
+    val pdfCompactBadge: String? = null,
     val rawUid: Int? = null,
     val rawGid: Int? = null,
     val rawModeBits: Int? = null,

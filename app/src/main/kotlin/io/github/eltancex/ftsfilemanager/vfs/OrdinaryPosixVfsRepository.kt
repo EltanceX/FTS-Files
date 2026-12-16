@@ -9,6 +9,7 @@ import android.system.OsConstants
 import io.github.eltancex.ftsfilemanager.nativebridge.NativePosixFs
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
+import io.github.eltancex.ftsfilemanager.viewer.PdfDocumentSession
 import java.io.File
 
 class OrdinaryPosixVfsRepository(
@@ -377,10 +378,23 @@ class OrdinaryPosixVfsRepository(
             } else {
                 entry.selinuxContext
             }
+            val pdfMeta = if (entry.kind == FsEntryKind.FILE && entry.extensionLower == "pdf") {
+                PdfDocumentSession.probeQuickMetadata(
+                    context = context,
+                    path = entry.path,
+                    backend = backend,
+                    privilegedManager = privilegedManager,
+                    remoteManager = remoteManager,
+                )
+            } else {
+                null
+            }
             return EntryPreviewDetails(
                 selinuxContext = endpointDesc,
                 textSnippet = textSnippet,
                 apkInfoSummary = null,
+                pdfInfoSummary = pdfMeta?.formatSummary(),
+                pdfCompactBadge = pdfMeta?.formatCompactBadge(),
             )
         }
         val service = if (backend != AccessBackend.ORDINARY) resolveConnectedPrivileged(entry.path, backend)?.second else null
@@ -408,11 +422,24 @@ class OrdinaryPosixVfsRepository(
         } else {
             null
         }
+        val pdfMeta = if (entry.kind == FsEntryKind.FILE && entry.extensionLower == "pdf") {
+            PdfDocumentSession.probeQuickMetadata(
+                context = context,
+                path = entry.path,
+                backend = backend,
+                privilegedManager = privilegedManager,
+                remoteManager = remoteManager,
+            )
+        } else {
+            null
+        }
         val okBrief = brief != null && brief.size >= 5 && brief[0] == 0L
         return EntryPreviewDetails(
             selinuxContext = selinux ?: "无读取权限或文件系统不支持",
             textSnippet = textSnippet,
             apkInfoSummary = apkSummary,
+            pdfInfoSummary = pdfMeta?.formatSummary(),
+            pdfCompactBadge = pdfMeta?.formatCompactBadge(),
             rawModeBits = if (okBrief) (brief[2].toInt() and 0xFFF) else null,
             rawUid = if (okBrief) brief[3].toInt() else null,
             rawGid = if (okBrief) brief[4].toInt() else null,

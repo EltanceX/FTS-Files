@@ -364,6 +364,18 @@ fun FluentSettingsDialog(
                 FluentHorizontalDivider()
 
                 SettingsSwitchRow(
+                    title = "PDF 文档默认启动内置 PDF 查看器",
+                    subtitle = "打开本地、Root / Shizuku 或 SMB / SFTP 中的 PDF 文档时直接使用内置查看器，支持高清缩放、跳页与夜间反色。",
+                    checked = settings.openPdfWithBuiltInViewer,
+                    switchTag = "settings_switch_pdf_viewer",
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(openPdfWithBuiltInViewer = enabled) }
+                    },
+                )
+
+                FluentHorizontalDivider()
+
+                SettingsSwitchRow(
                     title = "音频文件默认启动内置音乐播放器",
                     subtitle = "打开 MP3 / FLAC / M4A / AAC / OGG / WAV / OPUS 等音频时直接使用内置播放器，支持收起至底部迷你条边浏览边播。",
                     checked = settings.openAudioWithBuiltInPlayer,

@@ -389,6 +389,7 @@ fun FluentBadge(
             text = text,
             style = typography.monoCaption.copy(color = foreground),
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

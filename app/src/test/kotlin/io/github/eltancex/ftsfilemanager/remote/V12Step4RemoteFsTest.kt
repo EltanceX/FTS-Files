@@ -233,8 +233,12 @@ class V12Step4RemoteFsTest {
             BuiltInFileRouter.resolveDefaultOpen(remoteEntry("bundle.zip"), AccessBackend.SFTP, settings).action,
         )
         assertEquals(
-            FileOpenAction.EXTERNAL,
+            FileOpenAction.PDF_VIEWER,
             BuiltInFileRouter.resolveDefaultOpen(remoteEntry("manual.pdf"), AccessBackend.SMB, settings).action,
+        )
+        assertEquals(
+            FileOpenAction.EXTERNAL,
+            BuiltInFileRouter.resolveDefaultOpen(remoteEntry("report.docx"), AccessBackend.SMB, settings).action,
         )
         assertEquals(
             FileOpenAction.EXTERNAL,

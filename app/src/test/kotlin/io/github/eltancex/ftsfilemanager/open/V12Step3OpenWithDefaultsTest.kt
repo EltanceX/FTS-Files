@@ -179,20 +179,21 @@ class V12Step3OpenWithDefaultsTest {
             override val isRealFileSystem: Boolean = true
         }
         val controller = ExplorerController(repository = realLikeRepo)
-        val pdfEntry = fakeFile("spec.pdf", 4096L)
+        val docEntry = fakeFile("spec.docx", 4096L)
 
         // Without saved rule + useBuiltInOpenWithChooser=true -> opens FluentOpenWithDialog
         controller.openEntry(
-            entry = pdfEntry,
+            entry = docEntry,
             pane = PaneId.PRIMARY,
             settings = AppSettings(),
             useBuiltInOpenWithChooser = true,
         )
         val dialog = controller.state.activeDialog
         assertTrue(dialog is ExplorerDialogState.OpenWith)
-        assertEquals(pdfEntry.path, (dialog as ExplorerDialogState.OpenWith).targetEntry.path)
+        assertEquals(docEntry.path, (dialog as ExplorerDialogState.OpenWith).targetEntry.path)
 
-        // With saved external rule -> invokes onExternalComponentOpen directly
+        // With saved external rule -> invokes onExternalComponentOpen directly (even overriding built-in PDF default)
+        val pdfEntry = fakeFile("spec.pdf", 4096L)
         val extTarget = DefaultOpenTarget.ExternalApp("com.pdf.app", "com.pdf.app.Main", "PDF App")
         var capturedTarget: DefaultOpenTarget.ExternalApp? = null
         var capturedRuleKey: String? = null

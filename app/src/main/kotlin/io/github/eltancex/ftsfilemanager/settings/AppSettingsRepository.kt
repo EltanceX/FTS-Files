@@ -138,6 +138,7 @@ class AppSettingsRepository(
             openImagesWithBuiltInViewer = map["openImagesWithBuiltInViewer"] as? Boolean ?: true,
             maxInlineImageBytes = (map["maxInlineImageBytes"] as? Number)?.toLong()
                 ?: AppSettings.DEFAULT_MAX_INLINE_IMAGE_BYTES,
+            openPdfWithBuiltInViewer = map["openPdfWithBuiltInViewer"] as? Boolean ?: true,
             openAudioWithBuiltInPlayer = map["openAudioWithBuiltInPlayer"] as? Boolean ?: true,
             pinnedQuickAccess = pinnedList,
             defaultOpenRules = defaultOpenRules,
@@ -154,6 +155,7 @@ class AppSettingsRepository(
             put("maxInlineTextEditBytes", s.maxInlineTextEditBytes)
             put("openImagesWithBuiltInViewer", s.openImagesWithBuiltInViewer)
             put("maxInlineImageBytes", s.maxInlineImageBytes)
+            put("openPdfWithBuiltInViewer", s.openPdfWithBuiltInViewer)
             put("openAudioWithBuiltInPlayer", s.openAudioWithBuiltInPlayer)
             put(
                 "pinnedQuickAccess",

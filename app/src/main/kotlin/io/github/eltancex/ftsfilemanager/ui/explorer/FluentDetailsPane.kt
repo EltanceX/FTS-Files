@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -28,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -75,6 +78,7 @@ fun FluentDetailsPane(
     onOpenHexEditor: (FsEntry) -> Unit = {},
     onOpenTextEditor: (FsEntry) -> Unit = {},
     onOpenImageViewer: (FsEntry) -> Unit = {},
+    onOpenPdfViewer: (FsEntry) -> Unit = {},
     onOpenAudioPlayer: (FsEntry) -> Unit = {},
     onOpenArchive: (FsEntry) -> Unit = {},
     onOpenChecksum: (FsEntry) -> Unit = {},
@@ -88,6 +92,7 @@ fun FluentDetailsPane(
     onCancelSelectionSizeMeasure: (() -> Unit)? = null,
     loadEntryDetails: suspend (FsEntry, AccessBackend) -> EntryPreviewDetails,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
+    loadDetailsThumbnail: (suspend (FsEntry, AccessBackend, Int) -> ImageBitmap?)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -160,20 +165,30 @@ fun FluentDetailsPane(
                 LaunchedEffect(entry.path, entry.modifiedEpochMs, tab.backend) {
                     details = withContext(Dispatchers.IO) { loadEntryDetails(entry, tab.backend) }
                 }
-                if (loadThumbnail != null && tab.backend == AccessBackend.ORDINARY && entry.supportsThumbnail) {
-                    LaunchedEffect(entry.path, entry.modifiedEpochMs) {
-                        previewBmp = loadThumbnail(entry, 256)
+                if (entry.supportsThumbnail) {
+                    val isPdfPreview = entry.extensionLower == "pdf"
+                    val targetThumbPx = if (isPdfPreview) 384 else 256
+                    LaunchedEffect(entry.path, entry.modifiedEpochMs, tab.backend) {
+                        previewBmp = when {
+                            loadDetailsThumbnail != null -> loadDetailsThumbnail(entry, tab.backend, targetThumbPx)
+                            loadThumbnail != null && tab.backend == AccessBackend.ORDINARY -> loadThumbnail(entry, targetThumbPx)
+                            else -> null
+                        }
                     }
                 }
 
+                val pdfBadge = details?.pdfCompactBadge ?: details?.pdfInfoSummary
                 PreviewHeaderCard(
                     category = entry.iconCategory,
                     thumbnail = previewBmp,
                     title = entry.name,
                     subtitle = "${entry.typeLabel} · ${PathFormat.formatBytes(entry.sizeBytes)}",
+                    extraBadge = pdfBadge,
+                    extraBadgeTag = if (pdfBadge != null) "details_pdf_info" else null,
                 )
                 val isTextFile = !entry.isDirectory && BuiltInFileRouter.isTextEditableFileName(entry.name)
                 val isImageFile = !entry.isDirectory && BuiltInFileRouter.isImageFileName(entry.name)
+                val isPdfFile = !entry.isDirectory && BuiltInFileRouter.isPdfFileName(entry.name)
                 val isAudioFile = !entry.isDirectory && BuiltInFileRouter.isAudioFileName(entry.name)
                 val isApkFile = !entry.isDirectory && BuiltInFileRouter.isApkFileName(entry.name)
                 val quickInstallBackend: AccessBackend? = when {
@@ -205,6 +220,14 @@ fun FluentDetailsPane(
                             variant = FluentButtonVariant.ACCENT,
                             onClick = { onOpenImageViewer(entry) },
                             modifier = Modifier.testTag("details_open_image_viewer"),
+                        )
+                    } else if (isPdfFile) {
+                        FluentButton(
+                            label = "内置阅读",
+                            leadingIcon = FluentIcon.Eye,
+                            variant = FluentButtonVariant.ACCENT,
+                            onClick = { onOpenPdfViewer(entry) },
+                            modifier = Modifier.testTag("details_open_pdf_viewer"),
                         )
                     } else if (isAudioFile) {
                         FluentButton(
@@ -240,7 +263,7 @@ fun FluentDetailsPane(
                             modifier = Modifier.testTag("details_install_apk_priv"),
                         )
                     }
-                    if (!entry.isDirectory && (isTextFile || isImageFile || isAudioFile || tab.backend.isPrivileged)) {
+                    if (!entry.isDirectory && (isTextFile || isImageFile || isPdfFile || isAudioFile || tab.backend.isPrivileged)) {
                         if (onOpenWith != null) {
                             FluentButton(
                                 label = "打开方式…",
@@ -260,7 +283,7 @@ fun FluentDetailsPane(
                     }
                     FluentButton(
                         label = "属性/权限",
-                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && !isAudioFile && !(isApkFile && tab.backend != AccessBackend.ORDINARY) && tab.backend != AccessBackend.ORDINARY)) {
+                        variant = if (entry.isDirectory || (!isTextFile && !isImageFile && !isPdfFile && !isAudioFile && !(isApkFile && tab.backend != AccessBackend.ORDINARY) && tab.backend != AccessBackend.ORDINARY)) {
                             FluentButtonVariant.ACCENT
                         } else {
                             FluentButtonVariant.STANDARD
@@ -367,6 +390,16 @@ fun FluentDetailsPane(
                 if (apkInfo != null) {
                     FluentHorizontalDivider()
                     DetailMetaBlock("APK 包信息", apkInfo, monospace = true)
+                }
+
+                val pdfInfo = details?.pdfInfoSummary
+                if (pdfInfo != null) {
+                    FluentHorizontalDivider()
+                    DetailMetaBlock(
+                        label = "PDF 文档信息",
+                        value = pdfInfo,
+                        monospace = true,
+                    )
                 }
 
                 val snippet = details?.textSnippet ?: entry.previewSnippet
@@ -703,6 +736,8 @@ private fun PreviewHeaderCard(
     thumbnail: ImageBitmap?,
     title: String,
     subtitle: String,
+    extraBadge: String? = null,
+    extraBadgeTag: String? = null,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -718,14 +753,35 @@ private fun PreviewHeaderCard(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (thumbnail != null) {
-            Image(
-                bitmap = thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .size(96.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-            )
+            if (category == FileIconCategory.PDF) {
+                val paperShape = RoundedCornerShape(FluentTokens.CornerSmall)
+                Box(
+                    modifier = Modifier
+                        .shadow(4.dp, paperShape)
+                        .clip(paperShape)
+                        .background(Color.White)
+                        .border(FluentTokens.StrokeWidth, colors.strokeControl, paperShape)
+                        .testTag("details_pdf_preview_thumbnail"),
+                ) {
+                    Image(
+                        bitmap = thumbnail,
+                        contentDescription = "PDF 首页预览",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .widthIn(max = 176.dp)
+                            .heightIn(max = 196.dp),
+                    )
+                }
+            } else {
+                Image(
+                    bitmap = thumbnail,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                )
+            }
         } else {
             FluentFileBadgeIcon(category = category, size = 48.dp)
         }
@@ -741,6 +797,14 @@ private fun PreviewHeaderCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (!extraBadge.isNullOrBlank()) {
+            FluentBadge(
+                text = extraBadge,
+                background = colors.accentSubtle,
+                foreground = colors.accent,
+                modifier = if (extraBadgeTag != null) Modifier.testTag(extraBadgeTag) else Modifier,
+            )
+        }
     }
 }
 
@@ -749,10 +813,14 @@ private fun DetailMetaBlock(
     label: String,
     value: String,
     monospace: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         BasicText(
             text = label,
             style = typography.caption.copy(color = colors.textSecondary),

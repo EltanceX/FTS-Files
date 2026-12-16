@@ -60,6 +60,7 @@ data class FluentColors(
     val audioRose: Color,
     val videoOrange: Color,
     val apkTeal: Color,
+    val pdfRed: Color,
 )
 
 @Immutable
@@ -131,6 +132,7 @@ object FluentTokens {
         audioRose = Color(0xFFE11D48),
         videoOrange = Color(0xFFEA580C),
         apkTeal = Color(0xFF0D9488),
+        pdfRed = Color(0xFFDC2626),
     )
 
     val DarkColors = FluentColors(
@@ -180,6 +182,7 @@ object FluentTokens {
         audioRose = Color(0xFFFB7185),
         videoOrange = Color(0xFFFB923C),
         apkTeal = Color(0xFF2DD4BF),
+        pdfRed = Color(0xFFF87171),
     )
 
     val DefaultTypography = FluentTypography(

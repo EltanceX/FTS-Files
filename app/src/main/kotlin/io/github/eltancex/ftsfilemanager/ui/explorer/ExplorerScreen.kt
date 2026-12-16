@@ -117,6 +117,7 @@ import io.github.eltancex.ftsfilemanager.ui.remote.FluentRemoteProfileDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.openExternalBrowserUrl
 import io.github.eltancex.ftsfilemanager.ui.viewer.FluentImageViewerDialog
+import io.github.eltancex.ftsfilemanager.ui.viewer.FluentPdfViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
@@ -178,6 +179,7 @@ fun ExplorerScreen(
     onOpenNewWindow: (String) -> Unit = {},
     onOpenExternal: (FsEntry) -> Unit = {},
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
+    loadDetailsThumbnail: (suspend (FsEntry, AccessBackend, Int) -> ImageBitmap?)? = null,
     getCachedThumbnail: ((FsEntry, Int) -> ImageBitmap?)? = null,
     settings: AppSettings = AppSettings(),
     hasSavedSession: Boolean = false,
@@ -1277,6 +1279,7 @@ fun ExplorerScreen(
                                         menuReq.entry.isDirectory -> "打开文件夹"
                                         defaultAction == FileOpenAction.TEXT_EDITOR -> "打开（内置文本编辑）"
                                         defaultAction == FileOpenAction.IMAGE_VIEWER -> "打开（内置图片查看）"
+                                        defaultAction == FileOpenAction.PDF_VIEWER -> "打开（内置 PDF 阅读）"
                                         defaultAction == FileOpenAction.AUDIO_PLAYER -> "打开（内置音乐播放）"
                                         defaultAction == FileOpenAction.ARCHIVE_BROWSER -> "打开（浏览归档）"
                                         defaultAction == FileOpenAction.PRIVILEGED_APK_INSTALL ->
@@ -1361,6 +1364,16 @@ fun ExplorerScreen(
                                                     label = "内置图片查看",
                                                     icon = FluentIcon.Eye,
                                                     onClick = { controller.openImageViewerDialog(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
+                                        if (BuiltInFileRouter.isPdfFileName(menuReq.entry.name) && defaultAction != FileOpenAction.PDF_VIEWER) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_pdf_viewer",
+                                                    label = "内置 PDF 阅读",
+                                                    icon = FluentIcon.Eye,
+                                                    onClick = { controller.openPdfViewerDialog(menuReq.entry, menuReq.pane) },
                                                 ),
                                             )
                                         }
@@ -1619,6 +1632,7 @@ fun ExplorerScreen(
                             onOpenHexEditor = { entry -> controller.openHexEditorDialog(entry) },
                             onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
                             onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
+                            onOpenPdfViewer = { entry -> controller.openPdfViewerDialog(entry) },
                             onOpenAudioPlayer = { entry -> openAudioInBuiltInPlayer(entry, uiState.activePane) },
                             onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
                             onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
@@ -1636,6 +1650,7 @@ fun ExplorerScreen(
                             onCancelSelectionSizeMeasure = ::cancelManualSelectionSizeMeasure,
                             loadEntryDetails = controller.repository::loadEntryDetails,
                             loadThumbnail = loadThumbnail,
+                            loadDetailsThumbnail = loadDetailsThumbnail,
                             modifier = Modifier.width(292.dp),
                         )
                     }
@@ -1978,6 +1993,21 @@ fun ExplorerScreen(
                     onDismiss = controller::dismissDialog,
                 )
             }
+            is ExplorerDialogState.PdfViewer -> {
+                FluentPdfViewerDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    privilegedManager = privilegedManager,
+                    remoteManager = remoteManager,
+                    onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
+                    onOpenExternal = if (!dialog.backend.isPrivileged) {
+                        { entry -> controller.openOpenWithDialog(entry) }
+                    } else {
+                        null
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
             is ExplorerDialogState.BatchRename -> {
                 FluentBatchRenameDialog(
                     targets = dialog.targets,
@@ -2022,6 +2052,8 @@ fun ExplorerScreen(
                                     controller.openTextEditorDialog(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.IMAGE_VIEWER ->
                                     controller.openImageViewerDialog(dialog.targetEntry, dialog.pane)
+                                BuiltInOpenTarget.PDF_VIEWER ->
+                                    controller.openPdfViewerDialog(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.AUDIO_PLAYER ->
                                     openAudioInBuiltInPlayer(dialog.targetEntry, dialog.pane)
                                 BuiltInOpenTarget.READ_ONLY_VIEWER ->

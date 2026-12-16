@@ -12,7 +12,11 @@ import android.util.LruCache
 import android.util.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
+import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
+import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
+import io.github.eltancex.ftsfilemanager.viewer.PdfDocumentSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -32,8 +36,8 @@ class MediaPreviewLoader(
     // Cap concurrent heavy image/video/APK thumbnail decodes so fast fling never saturates CPU cores
     private val decodeSemaphore = Semaphore(permits = 2)
 
-    private fun cacheKey(entry: FsEntry, targetPx: Int): String =
-        "${entry.path}:${entry.modifiedEpochMs}:$targetPx"
+    private fun cacheKey(entry: FsEntry, targetPx: Int, backend: AccessBackend = AccessBackend.ORDINARY): String =
+        "${backend.name}:${entry.path}:${entry.modifiedEpochMs}:$targetPx"
 
     fun getCachedThumbnail(entry: FsEntry, targetPx: Int): ImageBitmap? {
         if (!entry.supportsThumbnail) return null
@@ -53,6 +57,19 @@ class MediaPreviewLoader(
                         "png", "jpg", "jpeg", "webp", "gif", "bmp" -> decodeImageSampled(entry.path, targetPx)
                         "mp4", "mkv", "mov", "webm" -> decodeVideoThumb(entry.path, targetPx)
                         "apk" -> decodeApkIcon(entry.path, targetPx)
+                        "pdf" -> {
+                            val size = entry.sizeBytes ?: 0L
+                            if (size in 1L..MAX_LIST_PDF_THUMB_BYTES) {
+                                PdfDocumentSession.renderFirstPageThumbnail(
+                                    context = context,
+                                    path = entry.path,
+                                    backend = AccessBackend.ORDINARY,
+                                    targetMaxSidePx = targetPx,
+                                )
+                            } else {
+                                null
+                            }
+                        }
                         else -> null
                     }
                 }.getOrNull()
@@ -62,6 +79,47 @@ class MediaPreviewLoader(
         val imageBitmap = decoded.asImageBitmap()
         cache.put(key, imageBitmap)
         return imageBitmap
+    }
+
+    /**
+     * Multi-backend details-pane preview loader: supports hi-res PDF page-1 preview across
+     * Ordinary, Root/Shizuku, and SMB/SFTP streaming paths, as well as ordinary image/video/APK.
+     */
+    suspend fun loadDetailsPreview(
+        entry: FsEntry,
+        backend: AccessBackend,
+        targetPx: Int,
+        privilegedManager: PrivilegedBackendManager? = null,
+        remoteManager: RemoteConnectionManager? = null,
+    ): ImageBitmap? {
+        if (!entry.supportsThumbnail) return null
+        if (entry.extensionLower != "pdf") {
+            return if (backend == AccessBackend.ORDINARY) loadThumbnail(entry, targetPx) else null
+        }
+        val key = cacheKey(entry, targetPx, backend)
+        cache.get(key)?.let { return it }
+
+        val decoded = decodeSemaphore.withPermit {
+            cache.get(key)?.let { return it }
+            withContext(Dispatchers.IO) {
+                PdfDocumentSession.renderFirstPageThumbnail(
+                    context = context,
+                    path = entry.path,
+                    backend = backend,
+                    targetMaxSidePx = targetPx,
+                    privilegedManager = privilegedManager,
+                    remoteManager = remoteManager,
+                )
+            }
+        } ?: return null
+
+        val imageBitmap = decoded.asImageBitmap()
+        cache.put(key, imageBitmap)
+        return imageBitmap
+    }
+
+    companion object {
+        private const val MAX_LIST_PDF_THUMB_BYTES = 80L * 1024L * 1024L
     }
 
     private fun decodeImageSampled(path: String, targetPx: Int): Bitmap? {

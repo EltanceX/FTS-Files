@@ -129,6 +129,16 @@ fun FluentOpenWithDialog(
                     ),
                 )
             }
+            if (BuiltInFileRouter.isPdfFileName(entry.name)) {
+                add(
+                    BuiltInOptionUi(
+                        target = BuiltInOpenTarget.PDF_VIEWER,
+                        title = "内置 PDF 查看器",
+                        subtitle = "连续滚动、高清缩放、页码跳转、夜间反色与远程流式直读",
+                        icon = FluentIcon.Eye,
+                    ),
+                )
+            }
             if (BuiltInFileRouter.isAudioFileName(entry.name)) {
                 add(
                     BuiltInOptionUi(

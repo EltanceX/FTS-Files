@@ -158,6 +158,11 @@ sealed interface ExplorerDialogState {
         val backend: AccessBackend,
     ) : ExplorerDialogState
 
+    data class PdfViewer(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
+
     data class BatchRename(
         val targets: List<FsEntry>,
         val siblingNames: Set<String>,
@@ -794,6 +799,7 @@ class ExplorerController(
                 FileOpenAction.ARCHIVE_BROWSER -> openArchiveBrowserDialog(entry)
                 FileOpenAction.TEXT_EDITOR -> openTextEditorDialog(entry, pane)
                 FileOpenAction.IMAGE_VIEWER -> openImageViewerDialog(entry, pane)
+                FileOpenAction.PDF_VIEWER -> openPdfViewerDialog(entry, pane)
                 FileOpenAction.AUDIO_PLAYER -> {
                     if (onOpenAudioPlayer != null) {
                         onOpenAudioPlayer(entry, tab.entries, tab.backend, tab.path)
@@ -1844,6 +1850,23 @@ class ExplorerController(
                 activeDialog = ExplorerDialogState.ImageViewer(
                     targetEntry = target,
                     siblingImages = gallery,
+                    backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openPdfViewerDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory) {
+            showInfo("内置 PDF 查看器仅支持 PDF 文档")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.PdfViewer(
+                    targetEntry = target,
                     backend = tab.backend,
                 ),
             ),

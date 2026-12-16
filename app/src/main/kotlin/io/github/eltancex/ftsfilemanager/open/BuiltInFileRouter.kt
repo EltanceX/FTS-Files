@@ -14,6 +14,7 @@ enum class FileOpenAction {
     READ_ONLY_VIEWER,
     HEX_EDITOR,
     IMAGE_VIEWER,
+    PDF_VIEWER,
     AUDIO_PLAYER,
     ARCHIVE_BROWSER,
     PRIVILEGED_APK_INSTALL,
@@ -100,6 +101,9 @@ object BuiltInFileRouter {
     fun isApkFileName(fileName: String): Boolean =
         fileName.trim().endsWith(".apk", ignoreCase = true)
 
+    fun isPdfFileName(fileName: String): Boolean =
+        fileName.trim().endsWith(".pdf", ignoreCase = true)
+
     /**
      * Normalizes a file name into a lowercase extension rule key (without leading dot),
      * e.g. `"Report.PDF" -> "pdf"`, `"backup.tar.gz" -> "tar.gz"`.
@@ -154,6 +158,12 @@ object BuiltInFileRouter {
                         BuiltInOpenTarget.IMAGE_VIEWER -> {
                             return FileOpenDecision(
                                 action = FileOpenAction.IMAGE_VIEWER,
+                                matchedRuleKey = ruleKey,
+                            )
+                        }
+                        BuiltInOpenTarget.PDF_VIEWER -> {
+                            return FileOpenDecision(
+                                action = FileOpenAction.PDF_VIEWER,
                                 matchedRuleKey = ruleKey,
                             )
                         }
@@ -236,6 +246,19 @@ object BuiltInFileRouter {
             }
         }
 
+        if (isPdfFileName(entry.name)) {
+            return if (settings.openPdfWithBuiltInViewer) {
+                FileOpenDecision(FileOpenAction.PDF_VIEWER)
+            } else if (!backend.isPrivileged) {
+                FileOpenDecision(FileOpenAction.EXTERNAL)
+            } else {
+                FileOpenDecision(
+                    action = FileOpenAction.PDF_VIEWER,
+                    notice = "特权目录文件无法直接外开，已使用内置 PDF 查看器打开",
+                )
+            }
+        }
+
         if (isAudioFileName(entry.name)) {
             return if (settings.openAudioWithBuiltInPlayer) {
                 FileOpenDecision(FileOpenAction.AUDIO_PLAYER)
@@ -297,6 +320,12 @@ object BuiltInFileRouter {
             return FileOpenDecision(
                 action = FileOpenAction.IMAGE_VIEWER,
                 notice = "特权目录文件无法直接外开，已改用内置图片查看器",
+            )
+        }
+        if (isPdfFileName(entry.name)) {
+            return FileOpenDecision(
+                action = FileOpenAction.PDF_VIEWER,
+                notice = "特权目录文件无法直接外开，已改用内置 PDF 查看器",
             )
         }
         if (isAudioFileName(entry.name)) {

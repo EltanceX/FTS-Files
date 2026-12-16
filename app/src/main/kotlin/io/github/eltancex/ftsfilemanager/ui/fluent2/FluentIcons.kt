@@ -865,6 +865,7 @@ enum class FileIconCategory {
     AUDIO,
     VIDEO,
     APK,
+    PDF,
     BINARY,
 }
 
@@ -1060,6 +1061,48 @@ fun FluentFileBadgeIcon(
                             drawCircle(eyeColor, radius = eyeRadius, center = leftEye)
                             drawCircle(eyeColor, radius = eyeRadius, center = rightEye)
                             drawRoundRect(trayColor, trayTopLeft, traySize, trayCorner)
+                        }
+                    }
+                    FileIconCategory.PDF -> {
+                        // Distinctive crimson-red Fluent 2 folded PDF sheet with bold red ribbon banner
+                        val red = colors.pdfRed
+                        val pageFill = colors.layerContent
+                        val foldFill = red.copy(alpha = if (colors.isDark) 0.28f else 0.16f)
+                        val stroke = Stroke(width = w * 0.075f, join = StrokeJoin.Round)
+                        val sheet = Path().apply {
+                            moveTo(w * 0.20f, h * 0.10f)
+                            lineTo(w * 0.60f, h * 0.10f)
+                            lineTo(w * 0.82f, h * 0.32f)
+                            lineTo(w * 0.82f, h * 0.90f)
+                            lineTo(w * 0.20f, h * 0.90f)
+                            close()
+                        }
+                        val fold = Path().apply {
+                            moveTo(w * 0.60f, h * 0.10f)
+                            lineTo(w * 0.60f, h * 0.32f)
+                            lineTo(w * 0.82f, h * 0.32f)
+                            close()
+                        }
+                        val ribbonTopLeft = Offset(w * 0.12f, h * 0.44f)
+                        val ribbonSize = Size(w * 0.76f, h * 0.26f)
+                        val ribbonCorner = CornerRadius(w * 0.08f, w * 0.08f)
+                        val barStrokeW = w * 0.068f
+                        val l1Start = Offset(w * 0.27f, h * 0.57f)
+                        val l1End = Offset(w * 0.50f, h * 0.57f)
+                        val dotCenter = Offset(w * 0.66f, h * 0.57f)
+                        val dotRadius = w * 0.048f
+                        val footerStart = Offset(w * 0.31f, h * 0.79f)
+                        val footerEnd = Offset(w * 0.67f, h * 0.79f)
+                        val footerW = w * 0.065f
+                        onDrawBehind {
+                            drawPath(sheet, pageFill)
+                            drawPath(fold, foldFill)
+                            drawPath(sheet, red, style = stroke)
+                            drawPath(fold, red.copy(alpha = 0.75f), style = stroke)
+                            drawRoundRect(red, ribbonTopLeft, ribbonSize, ribbonCorner)
+                            drawLine(Color.White, l1Start, l1End, barStrokeW, StrokeCap.Round)
+                            drawCircle(Color.White, radius = dotRadius, center = dotCenter)
+                            drawLine(red.copy(alpha = 0.55f), footerStart, footerEnd, footerW, StrokeCap.Round)
                         }
                     }
                     else -> {

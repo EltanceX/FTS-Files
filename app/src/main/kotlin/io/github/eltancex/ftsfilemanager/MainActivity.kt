@@ -250,6 +250,19 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     loadThumbnail = if (useMock) null else previewLoader::loadThumbnail,
+                    loadDetailsThumbnail = if (useMock) {
+                        null
+                    } else {
+                        { entry, backend, targetPx ->
+                            previewLoader.loadDetailsPreview(
+                                entry = entry,
+                                backend = backend,
+                                targetPx = targetPx,
+                                privilegedManager = privilegedManager,
+                                remoteManager = remoteManager,
+                            )
+                        }
+                    },
                     getCachedThumbnail = if (useMock) null else previewLoader::getCachedThumbnail,
                     settings = currentSettings,
                     hasSavedSession = hasSavedSession,
