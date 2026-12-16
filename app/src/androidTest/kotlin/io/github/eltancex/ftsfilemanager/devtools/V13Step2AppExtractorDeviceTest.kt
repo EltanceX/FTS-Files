@@ -133,7 +133,10 @@ class V13Step2AppExtractorDeviceTest {
         val activity = requireNotNull(launched)
         try {
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("tree_open_app_extractor").assertIsDisplayed().performClick()
+            composeRule.onNodeWithTag("tree_open_app_extractor").assertDoesNotExist()
+            composeRule.onNodeWithTag("cmd_overflow").assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("menu_entry_dev_app_extractor").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("app_extractor_dialog_root").assertIsDisplayed()
 

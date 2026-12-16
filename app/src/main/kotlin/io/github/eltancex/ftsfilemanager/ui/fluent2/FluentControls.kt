@@ -543,6 +543,7 @@ fun FluentMenuFlyout(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .testTag("menu_entry_${entry.id}")
                             .padding(horizontal = 4.dp)
                             .clip(RoundedCornerShape(FluentTokens.CornerSmall))
                             .background(if (hovered && entry.enabled) colors.subtleHover else Color.Transparent)

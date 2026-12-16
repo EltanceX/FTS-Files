@@ -833,6 +833,7 @@ fun ExplorerScreen(
             ExplorerKeyCommand.ClearSelectionOrDismiss -> {
                 contextMenu = null
                 controller.clearSelection()
+                controller.clearCutClipboard()
             }
             is ExplorerKeyCommand.MoveSelection -> {
                 contextMenu = null
@@ -1052,7 +1053,6 @@ fun ExplorerScreen(
                                 handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
                             },
                             onDropPinFolder = ::handleDropPinToQuickAccess,
-                            onOpenAppExtractor = controller::openAppExtractorDialog,
                             modifier = Modifier.width(if (isExpanded) 216.dp else 188.dp),
                         )
                         FluentVerticalDivider()
@@ -1064,7 +1064,13 @@ fun ExplorerScreen(
                             .fillMaxHeight(),
                     ) {
                         val totalCenterWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+                        val primaryCutPaths = remember(uiState.clipboard, uiState.activePrimaryTab.backend) {
+                            resolveCutPathsForBackend(uiState.clipboard, uiState.activePrimaryTab.backend)
+                        }
                         if (uiState.isSplitView && isMedium) {
+                            val secondaryCutPaths = remember(uiState.clipboard, uiState.secondaryTab.backend) {
+                                resolveCutPathsForBackend(uiState.clipboard, uiState.secondaryTab.backend)
+                            }
                             Row(modifier = Modifier.fillMaxSize()) {
                                 ExplorerPaneContainer(
                                     paneId = PaneId.PRIMARY,
@@ -1074,6 +1080,7 @@ fun ExplorerScreen(
                                     viewMode = uiState.viewMode,
                                     isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                     columnWidths = uiState.columnWidths,
+                                    cutPaths = primaryCutPaths,
                                     onPointerTypeDetected = controller::reportPointerDesktop,
                                     onFocusPane = { focusExplorerPane(PaneId.PRIMARY) },
                                     onSelectSingle = { p -> controller.selectSingle(p, PaneId.PRIMARY) },
@@ -1140,6 +1147,7 @@ fun ExplorerScreen(
                                     viewMode = uiState.viewMode,
                                     isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                     columnWidths = uiState.columnWidths,
+                                    cutPaths = secondaryCutPaths,
                                     onPointerTypeDetected = controller::reportPointerDesktop,
                                     onFocusPane = { focusExplorerPane(PaneId.SECONDARY) },
                                     onSelectSingle = { p -> controller.selectSingle(p, PaneId.SECONDARY) },
@@ -1185,6 +1193,7 @@ fun ExplorerScreen(
                                 viewMode = uiState.viewMode,
                                 isDesktopInteraction = uiState.effectiveDesktopInteraction,
                                 columnWidths = uiState.columnWidths,
+                                cutPaths = primaryCutPaths,
                                 onPointerTypeDetected = controller::reportPointerDesktop,
                                 onFocusPane = { focusExplorerPane(PaneId.PRIMARY) },
                                 onSelectSingle = { p -> controller.selectSingle(p, PaneId.PRIMARY) },
@@ -1658,10 +1667,6 @@ fun ExplorerScreen(
                                 handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
                             },
                             onDropPinFolder = ::handleDropPinToQuickAccess,
-                            onOpenAppExtractor = {
-                                compactDrawerOpen = false
-                                controller.openAppExtractorDialog()
-                            },
                             modifier = Modifier
                                 .width(248.dp)
                                 .clickable(enabled = false, onClick = {}),
@@ -2259,6 +2264,7 @@ private fun ExplorerPaneContainer(
     viewMode: ViewLayoutMode,
     isDesktopInteraction: Boolean,
     columnWidths: ColumnWidthState,
+    cutPaths: Set<String> = emptySet(),
     onPointerTypeDetected: (Boolean) -> Unit,
     onFocusPane: () -> Unit,
     onSelectSingle: (String) -> Unit,
@@ -2394,6 +2400,7 @@ private fun ExplorerPaneContainer(
                 viewMode = viewMode,
                 isDesktopInteraction = isDesktopInteraction,
                 columnWidths = columnWidths,
+                cutPaths = cutPaths,
                 onPointerTypeDetected = onPointerTypeDetected,
                 onFocusPane = onFocusPane,
                 onSelectSingle = onSelectSingle,

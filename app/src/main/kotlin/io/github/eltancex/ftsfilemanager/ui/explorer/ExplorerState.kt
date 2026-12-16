@@ -1212,6 +1212,13 @@ class ExplorerController(
         showInfo("已剪切 ${tab.selectedPaths.size} 个项目")
     }
 
+    fun clearCutClipboard() {
+        val clip = state.clipboard ?: return
+        if (clip.mode == ClipboardMode.CUT) {
+            setState(state.copy(clipboard = null))
+        }
+    }
+
     fun pasteClipboard(pane: PaneId = state.activePane) {
         val clip = state.clipboard ?: return
         if (!repository.supportsWriteMutations) {
@@ -2047,4 +2054,14 @@ class ExplorerController(
     fun dismissInfo() {
         setState(state.copy(infoMessage = null, infoCanQuickUndo = false))
     }
+}
+
+internal fun resolveCutPathsForBackend(
+    clipboard: ClipboardState?,
+    backend: AccessBackend,
+): Set<String> {
+    if (clipboard == null || clipboard.mode != ClipboardMode.CUT || clipboard.sourceBackend != backend) {
+        return emptySet()
+    }
+    return clipboard.sourcePaths.toSet()
 }

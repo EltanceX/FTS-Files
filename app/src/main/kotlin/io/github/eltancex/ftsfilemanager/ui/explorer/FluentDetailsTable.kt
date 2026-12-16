@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -77,6 +78,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,6 +109,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val DOUBLE_CLICK_WINDOW_MS = 380L
+internal const val CUT_ICON_ALPHA = 0.42f
 private val RowShape = RoundedCornerShape(FluentTokens.CornerSmall)
 private val GridTileShape = RoundedCornerShape(FluentTokens.CornerMedium)
 private val ThumbSmallShape = RoundedCornerShape(3.dp)
@@ -132,6 +135,7 @@ fun FluentFileViewport(
     viewMode: ViewLayoutMode,
     isDesktopInteraction: Boolean,
     columnWidths: ColumnWidthState,
+    cutPaths: Set<String> = emptySet(),
     onPointerTypeDetected: (Boolean) -> Unit,
     onFocusPane: () -> Unit,
     onSelectSingle: (String) -> Unit,
@@ -532,6 +536,7 @@ fun FluentFileViewport(
                                     entry = entry,
                                     selected = entry.path in tab.selectedPaths,
                                     focused = entry.path == tab.focusedEntryPath,
+                                    isCut = entry.path in cutPaths,
                                     anySelected = tab.selectedPaths.isNotEmpty(),
                                     isDesktopInteraction = isDesktopInteraction,
                                     rowStyles = rowStyles,
@@ -585,6 +590,7 @@ fun FluentFileViewport(
                                     rowHeight = rowHeight,
                                     selected = entry.path in tab.selectedPaths,
                                     focused = entry.path == tab.focusedEntryPath,
+                                    isCut = entry.path in cutPaths,
                                     anySelected = tab.selectedPaths.isNotEmpty(),
                                     isDesktopInteraction = isDesktopInteraction,
                                     columnWidths = columnWidths,
@@ -852,6 +858,7 @@ private fun FileDetailsRow(
     rowHeight: Dp,
     selected: Boolean,
     focused: Boolean,
+    isCut: Boolean,
     anySelected: Boolean,
     isDesktopInteraction: Boolean,
     columnWidths: ColumnWidthState,
@@ -1051,17 +1058,29 @@ private fun FileDetailsRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val bmp = thumbnail
+            val cutIconModifier = if (isCut) {
+                Modifier
+                    .testTag("entry_icon_${entry.name}")
+                    .semantics { stateDescription = "已剪切" }
+                    .graphicsLayer { alpha = CUT_ICON_ALPHA }
+            } else {
+                Modifier.testTag("entry_icon_${entry.name}")
+            }
             if (bmp != null) {
                 Image(
                     bitmap = bmp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
+                    modifier = cutIconModifier
                         .size(20.dp)
                         .clip(ThumbSmallShape),
                 )
             } else {
-                FluentFileBadgeIcon(category = entry.iconCategory, size = 19.dp)
+                FluentFileBadgeIcon(
+                    category = entry.iconCategory,
+                    size = 19.dp,
+                    modifier = cutIconModifier,
+                )
             }
             BasicText(
                 text = if (entry.symlinkTarget != null) "${entry.name} → ${entry.symlinkTarget}" else entry.name,
@@ -1179,6 +1198,7 @@ private fun FileGridTile(
     entry: FsEntry,
     selected: Boolean,
     focused: Boolean,
+    isCut: Boolean,
     anySelected: Boolean,
     isDesktopInteraction: Boolean,
     rowStyles: RowTextStyles,
@@ -1371,17 +1391,29 @@ private fun FileGridTile(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val bmp = thumbnail
+            val cutIconModifier = if (isCut) {
+                Modifier
+                    .testTag("entry_icon_${entry.name}")
+                    .semantics { stateDescription = "已剪切" }
+                    .graphicsLayer { alpha = CUT_ICON_ALPHA }
+            } else {
+                Modifier.testTag("entry_icon_${entry.name}")
+            }
             if (bmp != null) {
                 Image(
                     bitmap = bmp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
+                    modifier = cutIconModifier
                         .size(56.dp)
                         .clip(ThumbGridShape),
                 )
             } else {
-                FluentFileBadgeIcon(category = entry.iconCategory, size = 44.dp)
+                FluentFileBadgeIcon(
+                    category = entry.iconCategory,
+                    size = 44.dp,
+                    modifier = cutIconModifier,
+                )
             }
             BasicText(
                 text = entry.name,

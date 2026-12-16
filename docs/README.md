@@ -8,6 +8,11 @@
 - [首版实现步骤与验收标准](v1-implementation-steps.md)：从 Phase 0 基线到 Phase 6 开发者增强的分阶段交付计划、本机工具链及调试平板基线。
 - [开源项目与本地参考基线](open-source-references.md)：Android VFS/Root/Shizuku、Win11 Fluent 2 交互标杆、Compose Fluent 组件库以及 `disksize-android` / `rtpath` 可复用资产对照。
 
+## v1.5 演进规划
+
+- [v1.5 详细实现方案与分步路线图](v1.5-plan.md)：移除左下角 APK 提取入口与 Win11 剪切图标虚化、Issue #3（SMB 免填共享名枚举与远程大文件 `ProxyFileDescriptor` 流式直连）、内置基础 PDF 查看器（`PdfRenderer`）与内置基础视频播放器（`media3-exoplayer` 纯内核 + 自绘 Fluent 2 UI）。
+- [v1.5 Step 1：移除左下角「提取应用安装包」入口与 Win11 剪切文件图标虚化](v1.5-step1-ui-polish-cut-ghost.md)：精简侧栏底部仅保留 `"..."` 溢出菜单 APK 提取入口，详情/紧凑/网格视图剪切图标 `0.42f` 虚化与 `Esc`/复制/粘贴状态闭环。
+
 ## v1.4 演进规划
 
 - [v1.4 详细实现方案与分步路线图](v1.4-plan.md)：设置页「退出程序」优雅关闭、文件操作撤销/重做（`Ctrl+Z` / `Ctrl+Y`）、压缩包拓展（高级 ZIP 级别/加密/分卷 + `7z`/`tar.bz2`/`tar.xz`）与内置 120Hz 终端模拟器。
