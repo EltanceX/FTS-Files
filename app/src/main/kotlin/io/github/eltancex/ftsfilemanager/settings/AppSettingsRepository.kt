@@ -141,6 +141,15 @@ class AppSettingsRepository(
             openPdfWithBuiltInViewer = map["openPdfWithBuiltInViewer"] as? Boolean ?: true,
             openAudioWithBuiltInPlayer = map["openAudioWithBuiltInPlayer"] as? Boolean ?: true,
             openVideoWithBuiltInPlayer = map["openVideoWithBuiltInPlayer"] as? Boolean ?: true,
+            leftSidebarWidthDp = (map["leftSidebarWidthDp"] as? Number)?.toFloat()
+                ?.let(PaneLayoutBounds::clampLeftSidebarWidth)
+                ?: PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP,
+            detailsPaneWidthDp = (map["detailsPaneWidthDp"] as? Number)?.toFloat()
+                ?.let(PaneLayoutBounds::clampDetailsPaneWidth)
+                ?: PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP,
+            previewPaneWidthDp = (map["previewPaneWidthDp"] as? Number)?.toFloat()
+                ?.coerceIn(PaneLayoutBounds.MIN_PREVIEW_PANE_DP, PaneLayoutBounds.MAX_PREVIEW_PANE_DP)
+                ?: PaneLayoutBounds.DEFAULT_PREVIEW_PANE_DP,
             pinnedQuickAccess = pinnedList,
             defaultOpenRules = defaultOpenRules,
         )
@@ -159,6 +168,15 @@ class AppSettingsRepository(
             put("openPdfWithBuiltInViewer", s.openPdfWithBuiltInViewer)
             put("openAudioWithBuiltInPlayer", s.openAudioWithBuiltInPlayer)
             put("openVideoWithBuiltInPlayer", s.openVideoWithBuiltInPlayer)
+            put("leftSidebarWidthDp", PaneLayoutBounds.clampLeftSidebarWidth(s.leftSidebarWidthDp).toDouble())
+            put("detailsPaneWidthDp", PaneLayoutBounds.clampDetailsPaneWidth(s.detailsPaneWidthDp).toDouble())
+            put(
+                "previewPaneWidthDp",
+                s.previewPaneWidthDp.coerceIn(
+                    PaneLayoutBounds.MIN_PREVIEW_PANE_DP,
+                    PaneLayoutBounds.MAX_PREVIEW_PANE_DP,
+                ).toDouble(),
+            )
             put(
                 "pinnedQuickAccess",
                 s.pinnedQuickAccess?.map { pin ->

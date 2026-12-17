@@ -83,6 +83,88 @@ sealed interface DefaultOpenTarget {
     }
 }
 
+/**
+ * Pure, JVM-testable sidebar width clamping & responsive workspace layout bounds.
+ * Guarantees the center file viewport always retains a usable minimum width even in narrow
+ * multi-window / freeform layouts while honoring user-dragged sidebar widths on tablets.
+ */
+object PaneLayoutBounds {
+    const val MIN_LEFT_SIDEBAR_DP = 160f
+    const val MAX_LEFT_SIDEBAR_DP = 380f
+    const val DEFAULT_LEFT_SIDEBAR_DP = 216f
+    const val DEFAULT_COMPACT_LEFT_SIDEBAR_DP = 188f
+
+    const val MIN_DETAILS_PANE_DP = 240f
+    const val MAX_DETAILS_PANE_DP = 520f
+    const val DEFAULT_DETAILS_PANE_DP = 292f
+
+    const val MIN_PREVIEW_PANE_DP = 260f
+    const val MAX_PREVIEW_PANE_DP = 680f
+    const val DEFAULT_PREVIEW_PANE_DP = 420f
+    const val MAX_PREVIEW_WIDTH_FRACTION = 0.58f
+
+    const val MIN_CENTER_VIEWPORT_DP = 320f
+    const val SPLITTER_HANDLE_DP = 8f
+
+    fun clampLeftSidebarWidth(widthDp: Float): Float =
+        widthDp.coerceIn(MIN_LEFT_SIDEBAR_DP, MAX_LEFT_SIDEBAR_DP)
+
+    fun clampDetailsPaneWidth(widthDp: Float): Float =
+        widthDp.coerceIn(MIN_DETAILS_PANE_DP, MAX_DETAILS_PANE_DP)
+
+    fun clampPreviewPaneWidth(widthDp: Float, workspaceWidthDp: Float = 1280f): Float {
+        val dynamicMax = (workspaceWidthDp * MAX_PREVIEW_WIDTH_FRACTION)
+            .coerceIn(MIN_PREVIEW_PANE_DP, MAX_PREVIEW_PANE_DP)
+        return widthDp.coerceIn(MIN_PREVIEW_PANE_DP, dynamicMax)
+    }
+
+    fun resolveEffectiveWidths(
+        workspaceWidthDp: Float,
+        showLeft: Boolean,
+        showRight: Boolean,
+        isPreviewMode: Boolean,
+        preferredLeftDp: Float,
+        preferredRightDp: Float,
+    ): Pair<Float, Float> {
+        val splittersCount = (if (showLeft) 1 else 0) + (if (showRight) 1 else 0)
+        val splitterOverhead = splittersCount * SPLITTER_HANDLE_DP
+        val maxSidebarsBudget = (workspaceWidthDp - MIN_CENTER_VIEWPORT_DP - splitterOverhead)
+            .coerceAtLeast(0f)
+
+        var left = if (showLeft) clampLeftSidebarWidth(preferredLeftDp) else 0f
+        var right = if (showRight) {
+            if (isPreviewMode) {
+                clampPreviewPaneWidth(preferredRightDp, workspaceWidthDp)
+            } else {
+                clampDetailsPaneWidth(preferredRightDp)
+            }
+        } else {
+            0f
+        }
+
+        if (left + right > maxSidebarsBudget) {
+            var overflow = (left + right) - maxSidebarsBudget
+            if (showRight && overflow > 0f) {
+                val minRight = if (isPreviewMode) MIN_PREVIEW_PANE_DP else MIN_DETAILS_PANE_DP
+                val shrinkRight = (right - minRight).coerceAtLeast(0f).coerceAtMost(overflow)
+                right -= shrinkRight
+                overflow -= shrinkRight
+            }
+            if (showLeft && overflow > 0f) {
+                val shrinkLeft = (left - MIN_LEFT_SIDEBAR_DP).coerceAtLeast(0f).coerceAtMost(overflow)
+                left -= shrinkLeft
+                overflow -= shrinkLeft
+            }
+            if (overflow > 0f && (left + right) > 0f) {
+                val scale = (maxSidebarsBudget / (left + right)).coerceIn(0f, 1f)
+                left *= scale
+                right *= scale
+            }
+        }
+        return left to right
+    }
+}
+
 data class AppSettings(
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val immersiveStatusBar: Boolean = false,
@@ -95,6 +177,9 @@ data class AppSettings(
     val openPdfWithBuiltInViewer: Boolean = true,
     val openAudioWithBuiltInPlayer: Boolean = true,
     val openVideoWithBuiltInPlayer: Boolean = true,
+    val leftSidebarWidthDp: Float = PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP,
+    val detailsPaneWidthDp: Float = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP,
+    val previewPaneWidthDp: Float = PaneLayoutBounds.DEFAULT_PREVIEW_PANE_DP,
     val pinnedQuickAccess: List<PinnedQuickAccessItem>? = null,
     val defaultOpenRules: Map<String, DefaultOpenTarget> = emptyMap(),
 ) {

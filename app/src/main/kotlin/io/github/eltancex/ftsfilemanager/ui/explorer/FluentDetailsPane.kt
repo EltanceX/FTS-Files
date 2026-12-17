@@ -101,13 +101,15 @@ fun FluentDetailsPane(
     val typography = FluentThemeAccessor.typography
     val selected = tab.selectedEntries
     var probeExpanded by remember { mutableStateOf(false) }
+    val detailsScrollState = rememberScrollState()
 
     Column(
         modifier = modifier
             .fillMaxHeight()
             .testTag("details_pane")
             .background(colors.layerChrome)
-            .verticalScroll(rememberScrollState())
+            .trackpadUnpressedMouseScroll(detailsScrollState)
+            .verticalScroll(detailsScrollState)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

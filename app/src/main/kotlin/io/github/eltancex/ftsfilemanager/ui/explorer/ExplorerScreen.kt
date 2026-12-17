@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +99,7 @@ import io.github.eltancex.ftsfilemanager.settings.AppBuildInfo
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.settings.BuiltInOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
+import io.github.eltancex.ftsfilemanager.settings.PaneLayoutBounds
 import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentApkInstallDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentAppExtractorDialog
@@ -137,7 +139,6 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTextBox
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTreeView
-import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentVerticalDivider
 import io.github.eltancex.ftsfilemanager.ui.jobs.FluentConflictDialog
 import io.github.eltancex.ftsfilemanager.ui.jobs.FluentJobProgressCard
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
@@ -212,6 +213,14 @@ fun ExplorerScreen(
     val filterFocusRequester = remember { FocusRequester() }
     var isFilterFocused by remember { mutableStateOf(false) }
     var activeGridColumns by remember { mutableIntStateOf(4) }
+    var liveLeftSidebarWidthDp by remember { mutableFloatStateOf(settings.leftSidebarWidthDp) }
+    var liveDetailsPaneWidthDp by remember { mutableFloatStateOf(settings.detailsPaneWidthDp) }
+    LaunchedEffect(settings.leftSidebarWidthDp) {
+        liveLeftSidebarWidthDp = PaneLayoutBounds.clampLeftSidebarWidth(settings.leftSidebarWidthDp)
+    }
+    LaunchedEffect(settings.detailsPaneWidthDp) {
+        liveDetailsPaneWidthDp = PaneLayoutBounds.clampDetailsPaneWidth(settings.detailsPaneWidthDp)
+    }
     val searchEngine = remember(controller.repository, privilegedManager) {
         FileSearchEngine(controller.repository, privilegedManager)
     }
@@ -1133,11 +1142,22 @@ fun ExplorerScreen(
             FluentHorizontalDivider()
 
             // 4. Main Workspace
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
+                val workspaceWidthDp = maxWidth.value
+                val showRightPane = isExpanded && uiState.showDetailsPane && !uiState.isSplitView
+                val (effectiveLeftWidthDp, effectiveRightWidthDp) = PaneLayoutBounds.resolveEffectiveWidths(
+                    workspaceWidthDp = workspaceWidthDp,
+                    showLeft = isMedium,
+                    showRight = showRightPane,
+                    isPreviewMode = false,
+                    preferredLeftDp = liveLeftSidebarWidthDp,
+                    preferredRightDp = liveDetailsPaneWidthDp,
+                )
+
                 Row(modifier = Modifier.fillMaxSize()) {
                     if (isMedium) {
                         FluentTreeView(
@@ -1169,9 +1189,31 @@ fun ExplorerScreen(
                                 handleSystemDrop(dragEvent, loc.path, loc.backend, loc.title)
                             },
                             onDropPinFolder = ::handleDropPinToQuickAccess,
-                            modifier = Modifier.width(if (isExpanded) 216.dp else 188.dp),
+                            modifier = Modifier
+                                .width(effectiveLeftWidthDp.dp)
+                                .testTag("left_sidebar_pane"),
                         )
-                        FluentVerticalDivider()
+                        FluentPaneResizeSplitter(
+                            contentDescriptionText = "调整左侧导航栏宽度",
+                            currentWidthDp = effectiveLeftWidthDp,
+                            onDragDeltaFromStartDp = { startWidthDp, totalDeltaDp ->
+                                val splitterOverhead = (if (showRightPane) 2 else 1) * PaneLayoutBounds.SPLITTER_HANDLE_DP
+                                val maxAllowed = (workspaceWidthDp - PaneLayoutBounds.MIN_CENTER_VIEWPORT_DP - effectiveRightWidthDp - splitterOverhead)
+                                    .coerceIn(PaneLayoutBounds.MIN_LEFT_SIDEBAR_DP, PaneLayoutBounds.MAX_LEFT_SIDEBAR_DP)
+                                liveLeftSidebarWidthDp = (startWidthDp + totalDeltaDp)
+                                    .coerceIn(PaneLayoutBounds.MIN_LEFT_SIDEBAR_DP, maxAllowed)
+                            },
+                            onDragFinished = {
+                                val persisted = PaneLayoutBounds.clampLeftSidebarWidth(liveLeftSidebarWidthDp)
+                                onUpdateSettings { it.copy(leftSidebarWidthDp = persisted) }
+                            },
+                            onDoubleTapReset = {
+                                liveLeftSidebarWidthDp = PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP
+                                onUpdateSettings { it.copy(leftSidebarWidthDp = PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP) }
+                                controller.showInfo("已重置左侧边栏宽度 (${PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP.toInt()} dp)")
+                            },
+                            modifier = Modifier.testTag("left_sidebar_resize_handle"),
+                        )
                     }
 
                     BoxWithConstraints(
@@ -1718,8 +1760,28 @@ fun ExplorerScreen(
                         }
                     }
 
-                    if (isExpanded && uiState.showDetailsPane && !uiState.isSplitView) {
-                        FluentVerticalDivider()
+                    if (showRightPane) {
+                        FluentPaneResizeSplitter(
+                            contentDescriptionText = "调整右侧边栏宽度",
+                            currentWidthDp = effectiveRightWidthDp,
+                            onDragDeltaFromStartDp = { startWidthDp, totalDeltaDp ->
+                                val splitterOverhead = (if (isMedium) 2 else 1) * PaneLayoutBounds.SPLITTER_HANDLE_DP
+                                val maxAllowed = (workspaceWidthDp - PaneLayoutBounds.MIN_CENTER_VIEWPORT_DP - effectiveLeftWidthDp - splitterOverhead)
+                                    .coerceIn(PaneLayoutBounds.MIN_DETAILS_PANE_DP, PaneLayoutBounds.MAX_DETAILS_PANE_DP)
+                                liveDetailsPaneWidthDp = (startWidthDp - totalDeltaDp)
+                                    .coerceIn(PaneLayoutBounds.MIN_DETAILS_PANE_DP, maxAllowed)
+                            },
+                            onDragFinished = {
+                                val persisted = PaneLayoutBounds.clampDetailsPaneWidth(liveDetailsPaneWidthDp)
+                                onUpdateSettings { it.copy(detailsPaneWidthDp = persisted) }
+                            },
+                            onDoubleTapReset = {
+                                liveDetailsPaneWidthDp = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP
+                                onUpdateSettings { it.copy(detailsPaneWidthDp = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP) }
+                                controller.showInfo("已重置右侧边栏宽度 (${PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP.toInt()} dp)")
+                            },
+                            modifier = Modifier.testTag("right_sidebar_resize_handle"),
+                        )
                         FluentDetailsPane(
                             tab = focusedTab,
                             capabilities = capabilities,
@@ -1756,7 +1818,7 @@ fun ExplorerScreen(
                             loadEntryDetails = controller.repository::loadEntryDetails,
                             loadThumbnail = loadThumbnail,
                             loadDetailsThumbnail = loadDetailsThumbnail,
-                            modifier = Modifier.width(292.dp),
+                            modifier = Modifier.width(effectiveRightWidthDp.dp),
                         )
                     }
                 }

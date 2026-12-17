@@ -8,6 +8,11 @@
 - [首版实现步骤与验收标准](v1-implementation-steps.md)：从 Phase 0 基线到 Phase 6 开发者增强的分阶段交付计划、本机工具链及调试平板基线。
 - [开源项目与本地参考基线](open-source-references.md)：Android VFS/Root/Shizuku、Win11 Fluent 2 交互标杆、Compose Fluent 组件库以及 `disksize-android` / `rtpath` 可复用资产对照。
 
+## v1.6 演进规划
+
+- [v1.6 详细实现方案与分步路线图](v1.6-plan.md)：闭环 Issue #4（触控板双指滚动兼容性根治）、左右侧边栏宽度拖拽调节与持久化、Win11 风格右侧预览窗格（支持多页 PDF 实时滚动预览）、详细信息视图顶部列头自定义、内置 PDF 阅读器锚点缩放与左右双页视图，以及内置音乐播放器升级（ExoPlayer 纯音轨内核、视频仅播音频、与其他应用混音及 0–100% 独立相对音量）。
+- [v1.6 Step 1：GitHub Issue #4 触控板双指滚动修复与左右侧边栏宽度拖拽持久化](v1.6-step1-trackpad-sidebar-resize.md)：新增 `PointerInputGuards` 指针守卫与 `trackpadUnpressedMouseScroll` 桥接根治平板键盘触控板双指滚动截胡，新增 Root 坐标 1:1 跟踪的 `FluentPaneResizeSplitter` 左右侧栏分隔把手（含双击重置与宽度持久化）。
+
 ## v1.5 演进规划
 
 - [v1.5 详细实现方案与分步路线图](v1.5-plan.md)：移除左下角 APK 提取入口与 Win11 剪切图标虚化、Issue #3（SMB 免填共享名枚举与远程大文件 `ProxyFileDescriptor` 流式直连）、内置基础 PDF 查看器（`PdfRenderer`）与内置基础视频播放器（`media3-exoplayer` 纯内核 + 自绘 Fluent 2 UI）。

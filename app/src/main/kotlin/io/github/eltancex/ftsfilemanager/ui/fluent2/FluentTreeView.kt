@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
+import io.github.eltancex.ftsfilemanager.ui.explorer.trackpadUnpressedMouseScroll
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.NavTreeLocation
 import io.github.eltancex.ftsfilemanager.vfs.NavTreeSection
@@ -79,6 +80,8 @@ fun FluentTreeView(
     }
     var menuTargetKey by remember { mutableStateOf<String?>(null) }
 
+    val treeScrollState = rememberScrollState()
+
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -88,7 +91,8 @@ fun FluentTreeView(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .trackpadUnpressedMouseScroll(treeScrollState)
+                .verticalScroll(treeScrollState)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {

@@ -278,10 +278,13 @@ fun FluentFileViewport(
                             ctrlHeldRef.value = event.keyboardModifiers.isCtrlPressed
                             shiftHeldRef.value = event.keyboardModifiers.isShiftPressed
                             val pType = event.changes.firstOrNull()?.type
-                            if (pType == PointerType.Mouse || pType == PointerType.Stylus) {
-                                onPointerTypeDetected(true)
-                            } else if (pType == PointerType.Touch && event.type == PointerEventType.Press) {
-                                onPointerTypeDetected(false)
+                            if (pType != null) {
+                                PointerInputGuards.maybeRecordTrackpadTelemetry(pType, event)
+                                if (pType == PointerType.Mouse || pType == PointerType.Stylus) {
+                                    onPointerTypeDetected(true)
+                                } else if (PointerInputGuards.shouldSwitchToTouchInteraction(pType, event)) {
+                                    onPointerTypeDetected(false)
+                                }
                             }
                         }
                     }
@@ -345,7 +348,7 @@ fun FluentFileViewport(
                             )
                             val isMouseOrStylus = down.type == PointerType.Mouse || down.type == PointerType.Stylus
                             if (!isMouseOrStylus) {
-                                // Touch blank-area tap (only if no child consumed it on Main pass)
+                                // Touch or synthetic trackpad finger swipe: never steal scroll; only clear on stationary tap
                                 val finalEvent = awaitPointerEvent(PointerEventPass.Final)
                                 val downChange = finalEvent.changes.firstOrNull { it.id == down.id }
                                 if (downChange == null || downChange.isConsumed) return@awaitEachGesture
@@ -369,7 +372,11 @@ fun FluentFileViewport(
                             }
 
                             latestOnPointerTypeDetected(true)
-                            if (currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
+                            // Guard (Issue #4): require real primary mouse button (or stylus nib) and never
+                            // hijack unpressed touchpad two-finger scroll gestures in the Initial pass!
+                            if (!PointerInputGuards.shouldStartMouseOrStylusPrimaryDrag(down.type, currentEvent)) {
+                                return@awaitEachGesture
+                            }
                             if (latestTab.entries.isEmpty()) return@awaitEachGesture
 
                             val boxCoords = marqueeBoxCoordsRef.value?.takeIf { it.isAttached } ?: return@awaitEachGesture
@@ -525,7 +532,9 @@ fun FluentFileViewport(
                             contentPadding = PaddingValues(12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .trackpadUnpressedMouseScroll(gridState),
                         ) {
                             items(
                                 items = tab.entries,
@@ -578,7 +587,9 @@ fun FluentFileViewport(
                             state = listState,
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .trackpadUnpressedMouseScroll(listState),
                         ) {
                             items(
                                 items = tab.entries,
@@ -989,7 +1000,7 @@ private fun FileDetailsRow(
                                 latestRightClick(IntOffset(global.x.roundToInt(), global.y.roundToInt()))
                                 return@awaitEachGesture
                             }
-                            if (down.type != PointerType.Mouse && down.type != PointerType.Stylus) {
+                            if (!PointerInputGuards.shouldStartMouseOrStylusPrimaryDrag(down.type, currentEvent)) {
                                 return@awaitEachGesture
                             }
                             val start = down.position
@@ -1314,7 +1325,7 @@ private fun FileGridTile(
                                 latestRightClick(IntOffset(global.x.roundToInt(), global.y.roundToInt()))
                                 return@awaitEachGesture
                             }
-                            if (down.type != PointerType.Mouse && down.type != PointerType.Stylus) {
+                            if (!PointerInputGuards.shouldStartMouseOrStylusPrimaryDrag(down.type, currentEvent)) {
                                 return@awaitEachGesture
                             }
                             val start = down.position
