@@ -75,7 +75,8 @@ class V15Step3PdfViewerTest {
 
     @Test
     fun zoomQuantizationAndPageJumpParsingHandleEdgeCases() {
-        assertEquals(1.0f, PdfViewerMath.quantizeZoomBucket(0.5f), 0.001f)
+        assertEquals(PdfViewerMath.MIN_ZOOM, PdfViewerMath.quantizeZoomBucket(0.15f), 0.001f)
+        assertEquals(0.5f, PdfViewerMath.quantizeZoomBucket(0.5f), 0.001f)
         assertEquals(1.25f, PdfViewerMath.quantizeZoomBucket(1.23f), 0.001f)
         assertEquals(2.5f, PdfViewerMath.quantizeZoomBucket(2.48f), 0.001f)
         assertEquals(4.0f, PdfViewerMath.quantizeZoomBucket(6.0f), 0.001f)

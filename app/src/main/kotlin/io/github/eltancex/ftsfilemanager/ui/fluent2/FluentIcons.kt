@@ -81,6 +81,8 @@ enum class FluentIcon {
     FullscreenExit,
     VolumeUp,
     VolumeOff,
+    PageSingle,
+    PageTwoSpread,
 }
 
 @Composable
@@ -1025,6 +1027,35 @@ fun FluentGlyph(
                 )
                 drawLine(tint, Offset(w * 0.66f, h * 0.36f), Offset(w * 0.88f, h * 0.64f), stroke.width, StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.88f, h * 0.36f), Offset(w * 0.66f, h * 0.64f), stroke.width, StrokeCap.Round)
+            }
+            FluentIcon.PageSingle -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.24f, h * 0.14f),
+                    size = Size(w * 0.52f, h * 0.72f),
+                    cornerRadius = CornerRadius(w * 0.07f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.36f, h * 0.36f), Offset(w * 0.64f, h * 0.36f), stroke.width * 0.85f, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.36f, h * 0.52f), Offset(w * 0.64f, h * 0.52f), stroke.width * 0.85f, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.36f, h * 0.68f), Offset(w * 0.54f, h * 0.68f), stroke.width * 0.85f, StrokeCap.Round)
+            }
+            FluentIcon.PageTwoSpread -> {
+                val r = CornerRadius(w * 0.06f)
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.12f, h * 0.18f),
+                    size = Size(w * 0.35f, h * 0.64f),
+                    cornerRadius = r,
+                    style = stroke,
+                )
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.53f, h * 0.18f),
+                    size = Size(w * 0.35f, h * 0.64f),
+                    cornerRadius = r,
+                    style = stroke,
+                )
             }
         }
     }
