@@ -24,6 +24,8 @@ sealed interface ExplorerKeyCommand {
     data object GoBack : ExplorerKeyCommand
     data object GoForward : ExplorerKeyCommand
     data object ToggleDetailsPane : ExplorerKeyCommand
+    data object TogglePreviewPane : ExplorerKeyCommand
+    data object ToggleRightPane : ExplorerKeyCommand
     data object OpenProperties : ExplorerKeyCommand
     data object Rename : ExplorerKeyCommand
     data object Refresh : ExplorerKeyCommand
@@ -146,7 +148,10 @@ object ExplorerKeyboardHandler {
             isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_SLASH -> ExplorerKeyCommand.ShowShortcuts
             isAltPressed && !isCtrlPressed && keyCode == KeyEvent.KEYCODE_DPAD_LEFT -> ExplorerKeyCommand.GoBack
             isAltPressed && !isCtrlPressed && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT -> ExplorerKeyCommand.GoForward
-            isAltPressed && !isCtrlPressed && keyCode == KeyEvent.KEYCODE_P -> ExplorerKeyCommand.ToggleDetailsPane
+            isAltPressed && !isCtrlPressed && isShiftPressed && keyCode == KeyEvent.KEYCODE_P ->
+                ExplorerKeyCommand.ToggleDetailsPane
+            isAltPressed && !isCtrlPressed && !isShiftPressed && keyCode == KeyEvent.KEYCODE_P ->
+                ExplorerKeyCommand.TogglePreviewPane
             isAltPressed && !isCtrlPressed && (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) ->
                 ExplorerKeyCommand.OpenProperties
             !isCtrlPressed && !isAltPressed && !isShiftPressed &&
@@ -157,7 +162,7 @@ object ExplorerKeyboardHandler {
             !isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_F1 -> ExplorerKeyCommand.ShowShortcuts
             !isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_FORWARD_DEL -> ExplorerKeyCommand.Delete
             !isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_DEL -> ExplorerKeyCommand.GoUp
-            !isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_SPACE -> ExplorerKeyCommand.ToggleDetailsPane
+            !isCtrlPressed && !isAltPressed && keyCode == KeyEvent.KEYCODE_SPACE -> ExplorerKeyCommand.ToggleRightPane
             keyCode == KeyEvent.KEYCODE_ESCAPE -> ExplorerKeyCommand.ClearSelectionOrDismiss
             else -> null
         }

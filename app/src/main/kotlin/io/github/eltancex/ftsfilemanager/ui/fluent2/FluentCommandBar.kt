@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.diagnostics.DiagnosticErrorSnapshot
 import io.github.eltancex.ftsfilemanager.privileged.ConnectionPhase
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedConnectionsState
+import io.github.eltancex.ftsfilemanager.vfs.RightPaneMode
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
@@ -35,7 +36,8 @@ fun FluentCommandBar(
     sortDirection: SortDirection,
     viewMode: ViewLayoutMode,
     showHidden: Boolean,
-    showDetailsPane: Boolean,
+    rightPaneMode: RightPaneMode,
+    lastActiveRightPaneMode: RightPaneMode = RightPaneMode.DETAILS,
     canShowDetailsToggle: Boolean,
     privilegedState: PrivilegedConnectionsState,
     onCreateFolder: () -> Unit,
@@ -72,6 +74,8 @@ fun FluentCommandBar(
     onCopyCurrentPath: () -> Unit,
     onOpenNewWindow: () -> Unit = {},
     onToggleDetailsPane: () -> Unit,
+    onTogglePreviewPane: () -> Unit = {},
+    onToggleRightPane: () -> Unit = onToggleDetailsPane,
     onConnectRoot: () -> Unit,
     onDisconnectRoot: () -> Unit,
     onConnectShizuku: () -> Unit,
@@ -260,6 +264,7 @@ fun FluentCommandBar(
                 FluentMenuFlyout(
                     expanded = viewMenuOpen,
                     onDismissRequest = { viewMenuOpen = false },
+                    minWidth = 228.dp,
                     entries = listOf(
                         FluentMenuEntry(
                             id = "view_details",
@@ -281,6 +286,25 @@ fun FluentCommandBar(
                             icon = FluentIcon.ViewGrid,
                             checked = viewMode == ViewLayoutMode.GRID,
                             onClick = { onSelectViewMode(ViewLayoutMode.GRID) },
+                        ),
+                        FluentMenuEntry.divider("view_panes_div"),
+                        FluentMenuEntry(
+                            id = "view_details_pane",
+                            label = "详细信息窗格",
+                            icon = FluentIcon.PanelRightDetails,
+                            shortcut = "Alt+Shift+P",
+                            checked = rightPaneMode == RightPaneMode.DETAILS,
+                            enabled = canShowDetailsToggle,
+                            onClick = onToggleDetailsPane,
+                        ),
+                        FluentMenuEntry(
+                            id = "view_preview_pane",
+                            label = "预览窗格",
+                            icon = FluentIcon.PanelRightPreview,
+                            shortcut = "Alt+P",
+                            checked = rightPaneMode == RightPaneMode.PREVIEW,
+                            enabled = canShowDetailsToggle,
+                            onClick = onTogglePreviewPane,
                         ),
                         FluentMenuEntry.divider("view_div"),
                         FluentMenuEntry(
@@ -486,11 +510,17 @@ fun FluentCommandBar(
 
         if (canShowDetailsToggle) {
             FluentVerticalDivider(height = 20.dp)
+            val buttonTargetMode = if (rightPaneMode != RightPaneMode.NONE) {
+                rightPaneMode
+            } else {
+                lastActiveRightPaneMode
+            }
+            val isPreviewButton = buttonTargetMode == RightPaneMode.PREVIEW
             FluentButton(
-                label = "详细信息",
-                leadingIcon = FluentIcon.PanelRight,
-                active = showDetailsPane,
-                onClick = onToggleDetailsPane,
+                label = if (isPreviewButton) "预览" else "详细信息",
+                leadingIcon = if (isPreviewButton) FluentIcon.PanelRightPreview else FluentIcon.PanelRightDetails,
+                active = rightPaneMode != RightPaneMode.NONE,
+                onClick = onToggleRightPane,
                 modifier = Modifier.testTag("cmd_details_pane"),
             )
         }

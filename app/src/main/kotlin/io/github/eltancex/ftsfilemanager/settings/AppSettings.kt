@@ -2,6 +2,7 @@ package io.github.eltancex.ftsfilemanager.settings
 
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
+import io.github.eltancex.ftsfilemanager.vfs.RightPaneMode
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
@@ -204,4 +205,5 @@ data class ExplorerSessionSnapshot(
     val secondaryTab: SavedTabSnapshot? = null,
     val isSplitView: Boolean = false,
     val viewMode: ViewLayoutMode = ViewLayoutMode.DETAILS,
+    val rightPaneMode: RightPaneMode = RightPaneMode.DETAILS,
 )

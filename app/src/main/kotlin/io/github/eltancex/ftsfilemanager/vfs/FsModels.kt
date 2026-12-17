@@ -107,6 +107,12 @@ enum class ViewLayoutMode(val label: String) {
     GRID("大图标"),
 }
 
+enum class RightPaneMode(val label: String) {
+    NONE("无"),
+    DETAILS("详细信息"),
+    PREVIEW("预览"),
+}
+
 enum class InputInteractionMode(val label: String) {
     AUTO("自动感知"),
     DESKTOP("键鼠模式"),

@@ -40,6 +40,8 @@ enum class FluentIcon {
     EyeOff,
     SplitPane,
     PanelRight,
+    PanelRightDetails,
+    PanelRightPreview,
     MoreHorizontal,
     MoreVertical,
     Shield,
@@ -328,7 +330,7 @@ fun FluentGlyph(
                 )
                 drawLine(tint, Offset(w * 0.5f, h * 0.2f), Offset(w * 0.5f, h * 0.8f), stroke.width)
             }
-            FluentIcon.PanelRight -> {
+            FluentIcon.PanelRight, FluentIcon.PanelRightDetails -> {
                 drawRoundRect(
                     tint,
                     Offset(w * 0.14f, h * 0.2f),
@@ -336,7 +338,23 @@ fun FluentGlyph(
                     CornerRadius(w * 0.08f),
                     style = stroke,
                 )
-                drawLine(tint, Offset(w * 0.62f, h * 0.2f), Offset(w * 0.62f, h * 0.8f), stroke.width)
+                drawLine(tint, Offset(w * 0.56f, h * 0.2f), Offset(w * 0.56f, h * 0.8f), stroke.width)
+                if (icon == FluentIcon.PanelRightDetails) {
+                    val lineStroke = stroke.width * 0.85f
+                    drawLine(tint, Offset(w * 0.65f, h * 0.36f), Offset(w * 0.78f, h * 0.36f), lineStroke, StrokeCap.Round)
+                    drawLine(tint, Offset(w * 0.65f, h * 0.5f), Offset(w * 0.78f, h * 0.5f), lineStroke, StrokeCap.Round)
+                    drawLine(tint, Offset(w * 0.65f, h * 0.64f), Offset(w * 0.75f, h * 0.64f), lineStroke, StrokeCap.Round)
+                }
+            }
+            FluentIcon.PanelRightPreview -> {
+                drawRoundRect(
+                    tint,
+                    Offset(w * 0.14f, h * 0.2f),
+                    Size(w * 0.72f, h * 0.6f),
+                    CornerRadius(w * 0.08f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.52f, h * 0.2f), Offset(w * 0.52f, h * 0.8f), stroke.width)
             }
             FluentIcon.MoreHorizontal -> {
                 for (x in listOf(0.24f, 0.5f, 0.76f)) {

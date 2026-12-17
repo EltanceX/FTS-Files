@@ -3,6 +3,7 @@ package io.github.eltancex.ftsfilemanager.settings
 import android.content.Context
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
+import io.github.eltancex.ftsfilemanager.vfs.RightPaneMode
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
@@ -60,12 +61,16 @@ class AppSettingsRepository(
             val viewMode = runCatching {
                 ViewLayoutMode.valueOf(map["viewMode"] as? String ?: ViewLayoutMode.DETAILS.name)
             }.getOrDefault(ViewLayoutMode.DETAILS)
+            val rightPaneMode = runCatching {
+                RightPaneMode.valueOf(map["rightPaneMode"] as? String ?: RightPaneMode.DETAILS.name)
+            }.getOrDefault(RightPaneMode.DETAILS)
             return ExplorerSessionSnapshot(
                 primaryTabs = primaryList,
                 activePrimaryIndex = activeIndex,
                 secondaryTab = secondary,
                 isSplitView = isSplit,
                 viewMode = viewMode,
+                rightPaneMode = rightPaneMode,
             )
         }
     }
@@ -79,6 +84,7 @@ class AppSettingsRepository(
                 put("secondaryTab", snapshot.secondaryTab?.let(::encodeTabSnapshot))
                 put("isSplitView", snapshot.isSplitView)
                 put("viewMode", snapshot.viewMode.name)
+                put("rightPaneMode", snapshot.rightPaneMode.name)
             }
             writeAtomic(sessionFile, SimpleJsonCodec.encode(payload))
             _sessionExists.value = sessionFile.isFile

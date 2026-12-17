@@ -147,6 +147,7 @@ import io.github.eltancex.ftsfilemanager.vfs.FolderSizeSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.FsEntryKind
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+import io.github.eltancex.ftsfilemanager.vfs.RightPaneMode
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
 import kotlinx.coroutines.Dispatchers
@@ -215,11 +216,18 @@ fun ExplorerScreen(
     var activeGridColumns by remember { mutableIntStateOf(4) }
     var liveLeftSidebarWidthDp by remember { mutableFloatStateOf(settings.leftSidebarWidthDp) }
     var liveDetailsPaneWidthDp by remember { mutableFloatStateOf(settings.detailsPaneWidthDp) }
+    var livePreviewPaneWidthDp by remember { mutableFloatStateOf(settings.previewPaneWidthDp) }
     LaunchedEffect(settings.leftSidebarWidthDp) {
         liveLeftSidebarWidthDp = PaneLayoutBounds.clampLeftSidebarWidth(settings.leftSidebarWidthDp)
     }
     LaunchedEffect(settings.detailsPaneWidthDp) {
         liveDetailsPaneWidthDp = PaneLayoutBounds.clampDetailsPaneWidth(settings.detailsPaneWidthDp)
+    }
+    LaunchedEffect(settings.previewPaneWidthDp) {
+        livePreviewPaneWidthDp = settings.previewPaneWidthDp.coerceIn(
+            PaneLayoutBounds.MIN_PREVIEW_PANE_DP,
+            PaneLayoutBounds.MAX_PREVIEW_PANE_DP,
+        )
     }
     val searchEngine = remember(controller.repository, privilegedManager) {
         FileSearchEngine(controller.repository, privilegedManager)
@@ -943,6 +951,8 @@ fun ExplorerScreen(
             ExplorerKeyCommand.GoBack -> controller.goBack()
             ExplorerKeyCommand.GoForward -> controller.goForward()
             ExplorerKeyCommand.ToggleDetailsPane -> controller.toggleDetailsPane()
+            ExplorerKeyCommand.TogglePreviewPane -> controller.togglePreviewPane()
+            ExplorerKeyCommand.ToggleRightPane -> controller.toggleRightPane()
             ExplorerKeyCommand.OpenProperties -> controller.openPropertiesDialog()
             ExplorerKeyCommand.Rename -> controller.openRenameDialog()
             ExplorerKeyCommand.Refresh -> controller.refresh()
@@ -1082,7 +1092,8 @@ fun ExplorerScreen(
                 sortDirection = focusedTab.sortDirection,
                 viewMode = uiState.viewMode,
                 showHidden = focusedTab.showHidden,
-                showDetailsPane = uiState.showDetailsPane,
+                rightPaneMode = uiState.rightPaneMode,
+                lastActiveRightPaneMode = uiState.lastActiveRightPaneMode,
                 canShowDetailsToggle = isExpanded && !uiState.isSplitView,
                 privilegedState = privilegedState,
                 onCreateFolder = { controller.openCreateDialog(isDirectory = true) },
@@ -1126,6 +1137,8 @@ fun ExplorerScreen(
                 onCopyCurrentPath = { copyPathToSystemClipboard(focusedTab.path) },
                 onOpenNewWindow = { onOpenNewWindow(focusedTab.path) },
                 onToggleDetailsPane = controller::toggleDetailsPane,
+                onTogglePreviewPane = controller::togglePreviewPane,
+                onToggleRightPane = controller::toggleRightPane,
                 onConnectRoot = { requestPrivilegedBackend(AccessBackend.ROOT) },
                 onDisconnectRoot = {
                     privilegedManager?.disconnectRoot()
@@ -1148,14 +1161,15 @@ fun ExplorerScreen(
                     .fillMaxWidth(),
             ) {
                 val workspaceWidthDp = maxWidth.value
-                val showRightPane = isExpanded && uiState.showDetailsPane && !uiState.isSplitView
+                val showRightPane = isExpanded && uiState.hasRightPane && !uiState.isSplitView
+                val isPreviewMode = uiState.rightPaneMode == RightPaneMode.PREVIEW
                 val (effectiveLeftWidthDp, effectiveRightWidthDp) = PaneLayoutBounds.resolveEffectiveWidths(
                     workspaceWidthDp = workspaceWidthDp,
                     showLeft = isMedium,
                     showRight = showRightPane,
-                    isPreviewMode = false,
+                    isPreviewMode = isPreviewMode,
                     preferredLeftDp = liveLeftSidebarWidthDp,
-                    preferredRightDp = liveDetailsPaneWidthDp,
+                    preferredRightDp = if (isPreviewMode) livePreviewPaneWidthDp else liveDetailsPaneWidthDp,
                 )
 
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -1762,64 +1776,111 @@ fun ExplorerScreen(
 
                     if (showRightPane) {
                         FluentPaneResizeSplitter(
-                            contentDescriptionText = "调整右侧边栏宽度",
+                            contentDescriptionText = if (isPreviewMode) "调整右侧预览窗格宽度" else "调整右侧边栏宽度",
                             currentWidthDp = effectiveRightWidthDp,
                             onDragDeltaFromStartDp = { startWidthDp, totalDeltaDp ->
                                 val splitterOverhead = (if (isMedium) 2 else 1) * PaneLayoutBounds.SPLITTER_HANDLE_DP
-                                val maxAllowed = (workspaceWidthDp - PaneLayoutBounds.MIN_CENTER_VIEWPORT_DP - effectiveLeftWidthDp - splitterOverhead)
-                                    .coerceIn(PaneLayoutBounds.MIN_DETAILS_PANE_DP, PaneLayoutBounds.MAX_DETAILS_PANE_DP)
-                                liveDetailsPaneWidthDp = (startWidthDp - totalDeltaDp)
-                                    .coerceIn(PaneLayoutBounds.MIN_DETAILS_PANE_DP, maxAllowed)
+                                if (isPreviewMode) {
+                                    val dynamicMax = (workspaceWidthDp * PaneLayoutBounds.MAX_PREVIEW_WIDTH_FRACTION)
+                                        .coerceIn(PaneLayoutBounds.MIN_PREVIEW_PANE_DP, PaneLayoutBounds.MAX_PREVIEW_PANE_DP)
+                                    val viewportMax = (workspaceWidthDp - PaneLayoutBounds.MIN_CENTER_VIEWPORT_DP - effectiveLeftWidthDp - splitterOverhead)
+                                        .coerceIn(PaneLayoutBounds.MIN_PREVIEW_PANE_DP, dynamicMax)
+                                    livePreviewPaneWidthDp = (startWidthDp - totalDeltaDp)
+                                        .coerceIn(PaneLayoutBounds.MIN_PREVIEW_PANE_DP, viewportMax)
+                                } else {
+                                    val maxAllowed = (workspaceWidthDp - PaneLayoutBounds.MIN_CENTER_VIEWPORT_DP - effectiveLeftWidthDp - splitterOverhead)
+                                        .coerceIn(PaneLayoutBounds.MIN_DETAILS_PANE_DP, PaneLayoutBounds.MAX_DETAILS_PANE_DP)
+                                    liveDetailsPaneWidthDp = (startWidthDp - totalDeltaDp)
+                                        .coerceIn(PaneLayoutBounds.MIN_DETAILS_PANE_DP, maxAllowed)
+                                }
                             },
                             onDragFinished = {
-                                val persisted = PaneLayoutBounds.clampDetailsPaneWidth(liveDetailsPaneWidthDp)
-                                onUpdateSettings { it.copy(detailsPaneWidthDp = persisted) }
+                                if (isPreviewMode) {
+                                    val persisted = livePreviewPaneWidthDp.coerceIn(
+                                        PaneLayoutBounds.MIN_PREVIEW_PANE_DP,
+                                        PaneLayoutBounds.MAX_PREVIEW_PANE_DP,
+                                    )
+                                    onUpdateSettings { it.copy(previewPaneWidthDp = persisted) }
+                                } else {
+                                    val persisted = PaneLayoutBounds.clampDetailsPaneWidth(liveDetailsPaneWidthDp)
+                                    onUpdateSettings { it.copy(detailsPaneWidthDp = persisted) }
+                                }
                             },
                             onDoubleTapReset = {
-                                liveDetailsPaneWidthDp = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP
-                                onUpdateSettings { it.copy(detailsPaneWidthDp = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP) }
-                                controller.showInfo("已重置右侧边栏宽度 (${PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP.toInt()} dp)")
+                                if (isPreviewMode) {
+                                    livePreviewPaneWidthDp = PaneLayoutBounds.DEFAULT_PREVIEW_PANE_DP
+                                    onUpdateSettings { it.copy(previewPaneWidthDp = PaneLayoutBounds.DEFAULT_PREVIEW_PANE_DP) }
+                                    controller.showInfo("已重置右侧预览窗格宽度 (${PaneLayoutBounds.DEFAULT_PREVIEW_PANE_DP.toInt()} dp)")
+                                } else {
+                                    liveDetailsPaneWidthDp = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP
+                                    onUpdateSettings { it.copy(detailsPaneWidthDp = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP) }
+                                    controller.showInfo("已重置右侧边栏宽度 (${PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP.toInt()} dp)")
+                                }
                             },
                             modifier = Modifier.testTag("right_sidebar_resize_handle"),
                         )
-                        FluentDetailsPane(
-                            tab = focusedTab,
-                            capabilities = capabilities,
-                            windowWidthDp = windowWidthDp,
-                            windowHeightDp = windowHeightDp,
-                            supportsWriteMutations = controller.repository.supportsWriteMutations,
-                            onCopyPath = ::copyPathToSystemClipboard,
-                            onRenameEntry = { entry -> controller.openRenameDialog(entry) },
-                            onOpenExternal = onOpenExternal,
-                            onOpenWith = { entry -> controller.openOpenWithDialog(entry) },
-                            onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
-                            onOpenMultiProperties = { controller.openPropertiesDialog() },
-                            onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
-                            onOpenHexEditor = { entry -> controller.openHexEditorDialog(entry) },
-                            onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
-                            onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
-                            onOpenPdfViewer = { entry -> controller.openPdfViewerDialog(entry) },
-                            onOpenAudioPlayer = { entry -> openAudioInBuiltInPlayer(entry, uiState.activePane) },
-                            onOpenVideoPlayer = { entry -> openVideoInBuiltInPlayer(entry, uiState.activePane) },
-                            onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
-                            onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
-                            privilegedState = privilegedState,
-                            onInstallApkPrivileged = if (controller.repository.isRealFileSystem) {
-                                { entry, backend -> controller.openApkInstallDialog(entry, installBackend = backend) }
-                            } else {
-                                null
-                            },
-                            isPathPinned = ::isQuickPinned,
-                            onTogglePinPath = ::toggleQuickAccessPin,
-                            measureFolderSize = folderSizeEngine::measureDirectory,
-                            selectionSize = selectionSizeState,
-                            onStartSelectionSizeMeasure = ::startManualSelectionSizeMeasure,
-                            onCancelSelectionSizeMeasure = ::cancelManualSelectionSizeMeasure,
-                            loadEntryDetails = controller.repository::loadEntryDetails,
-                            loadThumbnail = loadThumbnail,
-                            loadDetailsThumbnail = loadDetailsThumbnail,
-                            modifier = Modifier.width(effectiveRightWidthDp.dp),
-                        )
+                        if (isPreviewMode) {
+                            FluentPreviewPane(
+                                tab = focusedTab,
+                                isRealFileSystem = controller.repository.isRealFileSystem,
+                                maxInlineImageBytes = settings.maxInlineImageBytes,
+                                privilegedManager = privilegedManager,
+                                remoteManager = remoteManager,
+                                resolveOps = ::resolveOps,
+                                loadEntryDetails = controller.repository::loadEntryDetails,
+                                loadDetailsThumbnail = loadDetailsThumbnail,
+                                onSwitchToDetailsPane = controller::toggleDetailsPane,
+                                onOpenDirectory = { dir -> controller.navigateTo(dir.path) },
+                                onOpenPdfViewer = { entry -> controller.openPdfViewerDialog(entry) },
+                                onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
+                                onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
+                                onOpenAudioPlayer = { entry -> openAudioInBuiltInPlayer(entry, uiState.activePane) },
+                                onOpenVideoPlayer = { entry -> openVideoInBuiltInPlayer(entry, uiState.activePane) },
+                                onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
+                                onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
+                                onOpenWith = { entry -> controller.openOpenWithDialog(entry) },
+                                modifier = Modifier.width(effectiveRightWidthDp.dp),
+                            )
+                        } else {
+                            FluentDetailsPane(
+                                tab = focusedTab,
+                                capabilities = capabilities,
+                                windowWidthDp = windowWidthDp,
+                                windowHeightDp = windowHeightDp,
+                                supportsWriteMutations = controller.repository.supportsWriteMutations,
+                                onCopyPath = ::copyPathToSystemClipboard,
+                                onRenameEntry = { entry -> controller.openRenameDialog(entry) },
+                                onOpenExternal = onOpenExternal,
+                                onOpenWith = { entry -> controller.openOpenWithDialog(entry) },
+                                onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
+                                onOpenMultiProperties = { controller.openPropertiesDialog() },
+                                onOpenViewer = { entry -> controller.openFileViewerDialog(entry) },
+                                onOpenHexEditor = { entry -> controller.openHexEditorDialog(entry) },
+                                onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
+                                onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
+                                onOpenPdfViewer = { entry -> controller.openPdfViewerDialog(entry) },
+                                onOpenAudioPlayer = { entry -> openAudioInBuiltInPlayer(entry, uiState.activePane) },
+                                onOpenVideoPlayer = { entry -> openVideoInBuiltInPlayer(entry, uiState.activePane) },
+                                onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
+                                onOpenChecksum = { entry -> controller.openChecksumDialog(entry) },
+                                privilegedState = privilegedState,
+                                onInstallApkPrivileged = if (controller.repository.isRealFileSystem) {
+                                    { entry, backend -> controller.openApkInstallDialog(entry, installBackend = backend) }
+                                } else {
+                                    null
+                                },
+                                isPathPinned = ::isQuickPinned,
+                                onTogglePinPath = ::toggleQuickAccessPin,
+                                measureFolderSize = folderSizeEngine::measureDirectory,
+                                selectionSize = selectionSizeState,
+                                onStartSelectionSizeMeasure = ::startManualSelectionSizeMeasure,
+                                onCancelSelectionSizeMeasure = ::cancelManualSelectionSizeMeasure,
+                                loadEntryDetails = controller.repository::loadEntryDetails,
+                                loadThumbnail = loadThumbnail,
+                                loadDetailsThumbnail = loadDetailsThumbnail,
+                                modifier = Modifier.width(effectiveRightWidthDp.dp),
+                            )
+                        }
                     }
                 }
 
@@ -2305,7 +2366,8 @@ fun ExplorerScreen(
                         "Ctrl+Z / Ctrl+Y" to "撤销 / 重做文件操作（重命名、移动、复制、新建）",
                         "Ctrl+Shift+N / F2 / Ctrl+R / Del" to "新建 / 重命名 / 批量重命名 / 删除",
                         "Alt+Enter" to "属性与权限 (chmod / chown / SELinux)",
-                        "Ctrl+H / Space / F5 / F1 (Ctrl+/)" to "隐藏项 / 详情栏 / 刷新 / 快捷键说明",
+                        "Alt+P / Alt+Shift+P" to "切换右侧预览窗格 / 详细信息窗格（互斥）",
+                        "Ctrl+H / Space / F5 / F1 (Ctrl+/)" to "隐藏项 / 右侧窗格开关 / 刷新 / 快捷键说明",
                         "Ctrl+," to "打开设置",
                         "编辑器: Ctrl+S / Z / Y / F" to "保存 / 撤销 / 重做 / 查找替换",
                         "图片查看: ←/→ / +/- / 0 / R" to "切换上下张 / 缩放 / 适应 / 旋转 90°",

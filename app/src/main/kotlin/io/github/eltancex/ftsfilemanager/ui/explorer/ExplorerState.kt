@@ -29,6 +29,7 @@ import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 import io.github.eltancex.ftsfilemanager.vfs.MockVfsRepository
 import io.github.eltancex.ftsfilemanager.vfs.NavTreeLocation
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+import io.github.eltancex.ftsfilemanager.vfs.RightPaneMode
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.VfsListResult
@@ -205,7 +206,8 @@ data class ExplorerUiState(
     val viewMode: ViewLayoutMode = ViewLayoutMode.DETAILS,
     val inputMode: InputInteractionMode = InputInteractionMode.AUTO,
     val lastDetectedPointerDesktop: Boolean = false,
-    val showDetailsPane: Boolean = true,
+    val rightPaneMode: RightPaneMode = RightPaneMode.DETAILS,
+    val lastActiveRightPaneMode: RightPaneMode = RightPaneMode.DETAILS,
     val isEditingAddress: Boolean = false,
     val clipboard: ClipboardState? = null,
     val columnWidths: ColumnWidthState = ColumnWidthState(),
@@ -225,6 +227,15 @@ data class ExplorerUiState(
             InputInteractionMode.TOUCH -> false
             InputInteractionMode.AUTO -> lastDetectedPointerDesktop
         }
+
+    val showDetailsPane: Boolean
+        get() = rightPaneMode == RightPaneMode.DETAILS
+
+    val showPreviewPane: Boolean
+        get() = rightPaneMode == RightPaneMode.PREVIEW
+
+    val hasRightPane: Boolean
+        get() = rightPaneMode != RightPaneMode.NONE
 }
 
 class ExplorerController(
@@ -315,6 +326,12 @@ class ExplorerController(
                 val secSpec = repository.initialSecondaryTab()
                 buildTab("pane-sec", secSpec.path, secSpec.backend, titleOverride = secSpec.title)
             }
+            val restoredRightMode = initialSession.rightPaneMode
+            val restoredLastActive = if (restoredRightMode != RightPaneMode.NONE) {
+                restoredRightMode
+            } else {
+                RightPaneMode.DETAILS
+            }
             return ExplorerUiState(
                 primaryTabs = restoredPrimary,
                 activePrimaryTabId = restoredPrimary[activeIdx].id,
@@ -322,6 +339,8 @@ class ExplorerController(
                 isSplitView = initialSession.isSplitView,
                 viewMode = initialSession.viewMode,
                 inputMode = initialInputMode,
+                rightPaneMode = restoredRightMode,
+                lastActiveRightPaneMode = restoredLastActive,
             )
         }
         val specs = repository.initialPrimaryTabs()
@@ -366,6 +385,7 @@ class ExplorerController(
             ),
             isSplitView = current.isSplitView,
             viewMode = current.viewMode,
+            rightPaneMode = current.rightPaneMode,
         )
     }
 
@@ -785,7 +805,7 @@ class ExplorerController(
         } else {
             selectSingle(entry.path, pane)
             if (!repository.isRealFileSystem) {
-                setState(state.copy(showDetailsPane = true))
+                ensureRightPaneVisible()
                 showInfo("预览文件: ${entry.name}")
                 return
             }
@@ -826,7 +846,7 @@ class ExplorerController(
                         useBuiltInOpenWithChooser -> openOpenWithDialog(entry, pane)
                         onExternalOpen != null -> onExternalOpen(entry)
                         else -> {
-                            setState(state.copy(showDetailsPane = true))
+                            ensureRightPaneVisible()
                             showInfo("预览文件: ${entry.name}")
                         }
                     }
@@ -836,7 +856,7 @@ class ExplorerController(
                         useBuiltInOpenWithChooser -> openOpenWithDialog(entry, pane)
                         onExternalOpen != null -> onExternalOpen(entry)
                         else -> {
-                            setState(state.copy(showDetailsPane = true))
+                            ensureRightPaneVisible()
                             showInfo("预览文件: ${entry.name}")
                         }
                     }
@@ -1004,8 +1024,54 @@ class ExplorerController(
         }
     }
 
+    private fun ensureRightPaneVisible() {
+        val cur = state
+        if (cur.rightPaneMode == RightPaneMode.NONE) {
+            val target = if (cur.lastActiveRightPaneMode != RightPaneMode.NONE) {
+                cur.lastActiveRightPaneMode
+            } else {
+                RightPaneMode.DETAILS
+            }
+            setState(cur.copy(rightPaneMode = target, lastActiveRightPaneMode = target))
+        }
+    }
+
+    fun setRightPaneMode(mode: RightPaneMode) {
+        val cur = state
+        val nextLast = if (mode != RightPaneMode.NONE) mode else cur.lastActiveRightPaneMode
+        setState(cur.copy(rightPaneMode = mode, lastActiveRightPaneMode = nextLast))
+    }
+
+    fun toggleRightPane() {
+        val cur = state
+        if (cur.rightPaneMode != RightPaneMode.NONE) {
+            setState(cur.copy(rightPaneMode = RightPaneMode.NONE, lastActiveRightPaneMode = cur.rightPaneMode))
+        } else {
+            val restored = if (cur.lastActiveRightPaneMode != RightPaneMode.NONE) {
+                cur.lastActiveRightPaneMode
+            } else {
+                RightPaneMode.DETAILS
+            }
+            setState(cur.copy(rightPaneMode = restored, lastActiveRightPaneMode = restored))
+        }
+    }
+
     fun toggleDetailsPane() {
-        setState(state.copy(showDetailsPane = !state.showDetailsPane))
+        val cur = state
+        if (cur.rightPaneMode == RightPaneMode.DETAILS) {
+            setState(cur.copy(rightPaneMode = RightPaneMode.NONE, lastActiveRightPaneMode = RightPaneMode.DETAILS))
+        } else {
+            setState(cur.copy(rightPaneMode = RightPaneMode.DETAILS, lastActiveRightPaneMode = RightPaneMode.DETAILS))
+        }
+    }
+
+    fun togglePreviewPane() {
+        val cur = state
+        if (cur.rightPaneMode == RightPaneMode.PREVIEW) {
+            setState(cur.copy(rightPaneMode = RightPaneMode.NONE, lastActiveRightPaneMode = RightPaneMode.PREVIEW))
+        } else {
+            setState(cur.copy(rightPaneMode = RightPaneMode.PREVIEW, lastActiveRightPaneMode = RightPaneMode.PREVIEW))
+        }
     }
 
     fun setEditingAddress(editing: Boolean) {
