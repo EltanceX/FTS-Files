@@ -1,6 +1,6 @@
 # FTS Files (FTS File Manager)
 
-[![Release](https://img.shields.io/badge/release-v1.5.0-0067C0?style=flat-square)](https://github.com/EltanceX/FTS-Files/releases/tag/v1.5.0)
+[![Release](https://img.shields.io/badge/release-v1.6.0-0067C0?style=flat-square)](https://github.com/EltanceX/FTS-Files/releases/tag/v1.6.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Stack](https://img.shields.io/badge/Kotlin%20%2B%20Compose%20%2B%20C%2B%2B20-7F52FF?style=flat-square)](#核心特性)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)](LICENSE)
@@ -15,15 +15,15 @@
 | :---: | :---: |
 | ![亮色模式实机截图](docs/images/screenshot-light-explorer.png) | ![暗色模式开发者权限弹窗](docs/images/screenshot-dark-permissions.png) |
 
-> 以上截图均采自 **Xiaomi Pad（Android 16 / API 36，3048×2032，KernelSU）** 上运行的 R8 混淆 Release 版（`v1.5.0` `arm64-v8a` 含内置视频播放器、PDF 查看器、120Hz 终端、高级归档、SMB/SFTP 零拷贝流式直连、Hex 编辑器、音乐播放器与 APK 提取器为 `8.34 MB`）。
+> 以上截图均采自 **Xiaomi Pad（Android 16 / API 36，3048×2032，KernelSU）** 上运行的 R8 混淆 Release 版（`v1.6.0` `arm64-v8a` 含内置音视频播放器、锚点缩放双页 PDF 查看器、Win11 预览窗格与列自定义、120Hz 终端、高级归档、SMB/SFTP 零拷贝流式直连、Hex 编辑器与 APK 提取器为 `8.47 MB`）。
 
 ---
 
 ## 核心特性
 
 ### 1. Win11 24H2 Fluent 2 平板优先界面与双模交互
-- **零第三方 UI 控件依赖**：自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 矢量图标集（含高辨识度音视频、压缩归档与 APK 专属徽标）与完整桌面级控件（融合式多标签栏、分段面包屑与 `Ctrl+L` 路径编辑、命令栏、可折叠导航树、可调列宽详情表 / 紧凑列表 / 大图标网格、右侧详情预览栏、状态栏多选总大小统计与浮层菜单）。
-- **0ms 即时响应 & 持久化键鼠/触控双模**：窗口级硬件键盘事件分发保障蓝牙键盘 `Ctrl+*` 100% 稳定触发，支持方向键 / `Shift+方向键` / `Home` / `End` / `PageUp` / `PageDown` 焦点导航与 `Enter` 直达打开、悬停高亮、0ms 单击选中 / 双击打开、`Ctrl`/`Shift` 多选、右键菜单、鼠标空白区矩形框选与 **Win11 风格剪切文件图标半透明虚化**；触控模式支持单击直达、复选框多选与平滑滚动，**模式切换支持持久化，重启后自动恢复**。
+- **零第三方 UI 控件依赖 & Win11 工作区深度定制**：自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 矢量图标集（含高辨识度音视频、PDF、压缩归档与 APK 专属徽标）与完整桌面级控件（融合式多标签栏、分段面包屑与 `Ctrl+L` 路径编辑、命令栏、可折叠导航树、**左右侧边栏宽度拖拽调节与双击重置持久化**、**详细信息表头右键/长按自定义列与同步水平滚动**、紧凑列表 / 大图标网格、**Win11 风格「预览窗格」（支持多页 PDF 实时连续滚动预览）与「详细信息窗格」互斥切换**、状态栏多选总大小统计与浮层菜单）。
+- **0ms 即时响应 & 持久化键鼠/触控双模（含触控板双指滚动兼容）**：窗口级硬件键盘事件分发保障蓝牙键盘 `Ctrl+*` 100% 稳定触发，内置 `PointerInputGuards` 与触控板无按键双指滑动桥接完美兼容平板外设键盘触控板；支持方向键 / `Shift+方向键` / `Home` / `End` / `PageUp` / `PageDown` 焦点导航与 `Enter` 直达打开、悬停高亮、0ms 单击选中 / 双击打开、`Ctrl`/`Shift` 多选、右键菜单、鼠标空白区矩形框选与 **Win11 风格剪切文件图标半透明虚化**；触控模式支持单击直达、复选框多选与平滑滚动，**模式切换支持持久化，重启后自动恢复**。
 - **双栏 Split View、系统级拖拽与多窗口**：支持左右分栏拖拽比例、文件行/网格直接起拖（Win11 圆角计数浮卡阴影）、拖入子文件夹/侧栏导航/快速访问（拖拽即固定）/面包屑/标签栏，支持通过 `SelectedDocumentsProvider`（`DRAG_FLAG_GLOBAL_URI_READ`）与外部应用/多窗口双向拖出与拖入文件。
 - **设置中心、版本详情、默认打开方式与优雅退出 (`Ctrl+,`)**：支持浅色/深色/跟随系统主题、沉浸式状态栏全屏铺满、启动时恢复上次标签页与双栏会话（或每次重置默认标签页）、快速访问项固定排序、按文件类型默认打开规则管理、二级「版本详情」页（运行环境诊断复制、离线更新日志与 GitHub Releases 外部跳转），以及底部「退出程序」一键优雅停止全部会话/后台服务并释放资源。
 
@@ -52,26 +52,26 @@
 - **单遍多算法校验和与比对**：单遍流式计算 `CRC32` / `MD5` / `SHA-1` / `SHA-256` / `SHA-512`，粘贴预期哈希自动识别算法并校验一致/不匹配。
 - **内置高性能文本编辑器、Hex 编辑器、图像/PDF 查看器、音视频播放器与安装包提取器**：
   - **内置基础视频播放器**：基于 `androidx.media3:media3-exoplayer` 纯内核（零 `media3-ui`，100% 自绘 Fluent 2 窗口覆层与一键沉浸全屏），支持本地、Root/Shizuku 零拷贝 FD 及 SMB/SFTP 零拷贝流式直连播放与随机 Seek、同目录视频队列（自动过滤纯音频）、`±10s` 快进退、`0.5x–2.0x` 倍速、`适应/填充/原始` 画面比例、双击手势、硬件键盘快捷键及与内置音乐播放器互斥音频焦点；右侧详情栏同步展示 16:9 视频封面帧与时长/分辨率。
-  - **内置基础 PDF 查看器**：基于 Android 原生 `PdfRenderer`（零三方重库），单线程串行渲染 + 48 MiB LRU 高清缩放（`1.0x–4.0x`）、页码跳转、柔和夜间反色与 API 35+ 密码解锁，支持本地/Root/Shizuku/SMB/SFTP 流式直读；右侧详情栏同步展示白纸首页预览与页数徽章。
+  - **内置 PDF 查看器**：基于 Android 原生 `PdfRenderer`（零三方重库），单线程串行渲染 + 48 MiB LRU 高清缩放（**`35%–400%` 零漂移锚点缩放：双指中点缩放+平移、单击按钮/双击视口中点缩放、`Ctrl+滚轮` 光标缩放**）、**单页 / 左右双页视图（附「封面单独」开关）**、页码跳转、柔和夜间反色与 API 35+ 密码解锁，支持本地/Root/Shizuku/SMB/SFTP 流式直读；右侧「预览窗格」同步提供多页连续白纸实时预览。
   - **内置文本编辑器**：采用原生 `DynamicLayout` 增量排版引擎，内建 `O(可见行)` 同步行号槽、异步防抖语法着色、超长单行极速纯文本保护与一键 **格式化 XML / JSON**、右侧可拖拽 Win11 滚动条与 `OverScroller` 惯性快滑、查找/替换（`Ctrl+F` / `Ctrl+H`）、合并撤销/重做、UTF-8 BOM 与 LF/CRLF 保留；保存采用内存备份 + 原地 FD 覆写（`O_WRONLY | O_TRUNC`），完整保留原有 `inode`、POSIX 权限、`UID:GID` 与 `SELinux Context`；超阈值（可配 `1–8 MiB`）自动降级至只读分页查看器。
   - **内置原地 Hex 编辑器**：专注安全原地覆写（不改变文件长度），采用 64 位连续虚拟滚动 + `64 KiB` 滑动 LRU 块缓存 + `Canvas.drawGlyphs` 120Hz 批量渲染，支持百 MB 级大文件与 Root/Shizuku 路径 `Os.pwrite` 原地保权保存、稀疏补丁撤销/重做、跨块流式 Hex/UTF-8 查找与 LE/BE Data Inspector。
   - **内置图片查看器**：直连三态 `PosixOpsAdapter`（普通 / Shizuku / Root 图像直看，不向外部泄露特权 URI），基于 `inJustDecodeBounds` + `inSampleSize` 防 OOM 自动降采样与 EXIF 方向自动扶正，支持双指捏合/双击/滚轮缩放（`0.5x ~ 8x`）、拖拽平移、90° 旋转、透明棋盘格切换与同目录左右切图。
-  - **内置基础音乐播放器**：零重媒体依赖原生 `MediaPlayer` 实现应用内播放弹窗 + 底部可收起迷你条，支持切目录/切标签页续播、封面与编解码参数展示、同目录队列、循环/随机、`0.75x–2.0x` 倍速、音频焦点与耳机拔出自动暂停，兼容普通路径、Root/Shizuku 零拷贝 FD 与远程协议受控缓存。
+  - **内置音乐播放器**：基于 `media3-exoplayer` 纯音轨内核（禁用视频轨解码、0 体积增量），实现应用内播放弹窗 + 底部可收起迷你条，**支持以「仅播音频」形式打开视频文件（自动提取视频封面、支持混合目录续播）**、**「允许与其他应用同时播放」混音开关**、**独立 `0%–100%` 相对音量控制条（与系统 Ducking 乘算联动）**、切目录/切标签页续播、封面与编解码参数展示、同目录队列、循环/随机、`0.75x–2.0x` 倍速与耳机拔出自动暂停，兼容普通路径、Root/Shizuku 零拷贝 FD 与 SMB/SFTP 2 GB+ 零拷贝流式直读。
   - **用户与系统安装包提取器**：支持单 APK 与 App Bundle Split `.apks` 零重压缩批量提取，内置国产 ROM `GET_INSTALLED_APPS` 运行时权限申请与引导，收拢于顶部命令栏 `"..."` 溢出菜单中一键直达。
 - **OOM 安全大文件查看器 & APK 深度解析**：基于 `FileChannel.position()` `O(1)` 随机分页浏览 50 MiB+ 大文件，支持 **文本/日志（带行号与自动换行开关）**、**JSON 格式化校验（兼容 UTF-8 BOM）**、**16 字节对齐 Hex + ASCII（支持 `0x...`/`64k` 偏移跳转）** 与 **APK 解析**（ABI、DEX、签名 SHA-256、权限清单）。
 - **正则批量重命名 (`Ctrl+R`)**：支持正则捕获组 `$1`、序号模板 `{n:03}`、前后缀、大小写转换、保留扩展名与实时冲突检测预览表。
 
 ---
 
-## 真机性能实测（v1.5.0）
+## 真机性能实测（v1.6.0）
 
 实测设备：Xiaomi Pad `24018RPACC`（Android 16 / API 36，`arm64-v8a`，3048×2032，120Hz，KernelSU）。
 
 | 指标 | 实测结果 | 备注 |
 | --- | --- | --- |
-| Release APK 体积 (`arm64-v8a`) | **`8.34 MB`** | R8 混淆 + 资源收缩 + 16 KB ELF 对齐（`x86_64` `8.33 MB` / `universal` `9.38 MB`） |
-| Release 冷启动耗时（3 次中位数） | **`237 ms`** | `am start -W`（`266 / 199 / 237 ms`） |
-| Release 内存占用（Dalvik / Native Heap） | **`6.4 MiB` / `28.3 MiB`** | 3048×2032 屏 Total PSS `173.3 MiB` |
+| Release APK 体积 (`arm64-v8a`) | **`8.47 MB`** | R8 混淆 + 资源收缩 + 16 KB ELF 对齐（`x86_64` `8.46 MB` / `universal` `9.50 MB`） |
+| Release 冷启动耗时（3 次中位数） | **`250 ms`** | `am start -W`（`269 / 228 / 250 ms`） |
+| Release 内存占用（Dalvik / Native Heap） | **`6.1 MiB` / `29.1 MiB`** | 3048×2032 屏 Total PSS `171.1 MiB` |
 | SMB `1.93 GiB` 视频流式直连与 50% Seek | **本地 `0 B` 拷贝** | 零拷贝提取封面/元信息 + ExoPlayer 流式秒开与中段 Seek，按需读 `< 96 MiB` |
 | 内置终端 120Hz 快速上下滑动 | **`0.00%` 掉帧（P50 `4.31 ms`）** | 220 帧 `0` 掉帧，自研纯 Kotlin VT + 单 Canvas 批渲染 |
 | 内置终端软键盘弹出 / 收回动画 | **`0.00%` 掉帧（0 px 回弹）** | 134 帧 `0` 掉帧，窗口内单管线 `WindowInsets` 零重排 |
@@ -82,7 +82,7 @@
 | 64 MiB 流式拷贝速率 | **`313.7 MiB/s`**（`204 ms`） | 运行堆内存仅 `16 MiB` |
 | 64 MiB 单遍 5 算法哈希 | **`247.1 MiB/s`**（`259 ms`） | CRC32 + MD5 + SHA-1/256/512 |
 
-完整压测数据与自动化测试清单（`128` 项 JVM 单元测试 + `61` 项真机仪器化测试）见 [v1.5.0 发布验收报告](docs/v1.5-release-acceptance.md)、[v1.4.0 发布验收报告](docs/v1.4-release-acceptance.md)、[v1.3.0 发布验收报告](docs/v1.3-release-acceptance.md)、[v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)、[v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md) 与 [v1.0.0 发布验收报告](docs/phase6-v1-release-acceptance.md)。
+完整压测数据与自动化测试清单（`157` 项 JVM 单元测试 + `69` 项真机仪器化测试）见 [v1.6.0 发布验收报告](docs/v1.6-release-acceptance.md)、[v1.5.0 发布验收报告](docs/v1.5-release-acceptance.md)、[v1.4.0 发布验收报告](docs/v1.4-release-acceptance.md)、[v1.3.0 发布验收报告](docs/v1.3-release-acceptance.md)、[v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)、[v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md) 与 [v1.0.0 发布验收报告](docs/phase6-v1-release-acceptance.md)。
 
 ---
 
@@ -102,7 +102,8 @@
 | `Ctrl+Shift+N` / `F2` / `Ctrl+R` / `Del` | 新建文件夹 / 重命名 / 正则批量重命名 / 删除 |
 | `Alt+Enter` | 打开属性、文件夹大小统计与开发者权限 (`chmod`/`chown`/`SELinux`) |
 | `Ctrl+,` | 打开 Fluent 2 设置中心（外观、沉浸式状态栏、启动会话、默认打开方式） |
-| `Ctrl+H` / `Space` / `F5` / `F1` (`Ctrl+/`) | 隐藏项 / 详情栏 / 刷新 / 快捷键说明 |
+| `Alt+P` / `Alt+Shift+P` / `Space` | 切换 Win11 右侧「预览窗格」/「详细信息窗格」/ 快速开关右侧窗格 |
+| `Ctrl+H` / `F5` / `F1` (`Ctrl+/`) | 隐藏项 / 刷新 / 快捷键说明 |
 
 ---
 
@@ -126,10 +127,10 @@
   -AndroidSdk 'I:\Software\Android\SDK' `
   -Jdk 'D:\Software Environment\java21'
 
-# 2. 构建 Debug APK、运行 JVM 单元测试（128 项）与 Android Lint
+# 2. 构建 Debug APK、运行 JVM 单元测试（157 项）与 Android Lint
 ./gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 
-# 3. 构建 v1.5.0 R8 Release 分 ABI + Universal APK 并生成 SHA256SUMS.txt
+# 3. 构建 v1.6.0 R8 Release 分 ABI + Universal APK 并生成 SHA256SUMS.txt
 #    （可选配置环境变量 FTS_KEYSTORE_PATH / FTS_KEYSTORE_PASSWORD / FTS_KEY_ALIAS / FTS_KEY_PASSWORD 使用正式发布签名）
 ./tools/build-release-apks.ps1
 
@@ -147,6 +148,7 @@ adb -s '<device-id>' shell am start -W -n io.github.eltancex.ftsfilemanager/.Mai
 ## 文档索引
 
 - [文档总目录](docs/README.md)
+- [v1.6 路线图与实施文档](docs/v1.6-plan.md)：[Step 1 Issue #4 触控板双指滚动与侧栏调宽](docs/v1.6-step1-trackpad-sidebar-resize.md) · [Step 2 Win11 预览窗格](docs/v1.6-step2-preview-pane.md) · [Step 3 详细信息列头自定义](docs/v1.6-step3-details-columns.md) · [Step 4 PDF 锚点缩放与双页视图](docs/v1.6-step4-pdf-reader.md) · [Step 5 音乐播放器增强](docs/v1.6-step5-music-player.md) · [v1.6.0 发布验收报告](docs/v1.6-release-acceptance.md)
 - [v1.5 路线图与实施文档](docs/v1.5-plan.md)：[Step 1 界面精简与剪切虚化](docs/v1.5-step1-ui-polish-cut-ghost.md) · [Step 2 Issue #3 SMB 免填共享与流式供流](docs/v1.5-step2-issue3-smb-enum-streaming.md) · [Step 3 内置 PDF 查看器](docs/v1.5-step3-pdf-viewer.md) · [Step 4 内置视频播放器](docs/v1.5-step4-video-player.md) · [v1.5.0 发布验收报告](docs/v1.5-release-acceptance.md)
 - [v1.4 路线图与实施文档](docs/v1.4-plan.md)：[Step 1 退出程序与文件撤销/重做](docs/v1.4-step1-undo-exit.md) · [Step 2 压缩包功能拓展](docs/v1.4-step2-archive-expansion.md) · [Step 3 内置 120Hz 终端模拟器](docs/v1.4-step3-terminal.md) · [v1.4.0 发布验收报告](docs/v1.4-release-acceptance.md)
 - [v1.3 路线图与实施文档](docs/v1.3-plan.md)：[Step 1 Root 加固、诊断导出与交互模式持久化](docs/v1.3-step1-root-diagnostics-input.md) · [Step 2 安装包提取器](docs/v1.3-step2-app-extractor.md) · [Step 3 内置 Hex 编辑器](docs/v1.3-step3-hex-editor.md) · [Step 4 内置音乐播放器与音视频图标](docs/v1.3-step4-music-player.md) · [v1.3.0 发布验收报告](docs/v1.3-release-acceptance.md)

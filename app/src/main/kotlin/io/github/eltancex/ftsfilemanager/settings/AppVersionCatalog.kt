@@ -60,6 +60,19 @@ object AppVersionCatalog {
 
     val releaseHistory: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            version = "v1.6.0",
+            title = "Issue #4 触控板双指滚动修复、Win11 预览窗格与列自定义、PDF 锚点缩放双页及音乐播放器增强",
+            summary = "根治平板键盘触控板双指滚动兼容性问题，全面升级 Win11 桌面级工作区定制能力、内置 PDF 阅读器缩放与双页排版，以及 ExoPlayer 纯音轨音乐播放器。",
+            highlights = listOf(
+                "闭环 Issue #4 — 触控板双指滚动兼容性根治：新增 PointerInputGuards 守卫与 unpressed-mouse 触控板双指滑动桥接，彻底解决平板外设键盘触控板两指滚动被行拖拽或框选截胡的问题",
+                "左右侧边栏宽度自由调节与持久化：新增 Win11 风格 FluentPaneResizeSplitter 分隔把手，支持拖拽调节、双击重置默认宽度与窄屏窗口自适应保护",
+                "Win11 风格右侧「预览窗格」（与「详细信息窗格」互斥切换）：支持视图菜单、命令栏按钮与 Alt+P / Alt+Shift+P 切换；选中 PDF 时在右侧实时连续滚动预览多页白纸内容（支持本地/Root/Shizuku/SMB/SFTP 流式直读）",
+                "详细信息视图顶部列头自定义：右键、触控长按或点击表头“···”弹出 Win11 列头菜单与「其他(M)...」弹窗，支持 9 项零额外 I/O 字段自由勾选、重排、调宽、单列/全列自适应、同步水平滚动与持久化",
+                "内置 PDF 阅读器升级：缩小下限扩展至 35%–400%，新增零漂移锚点缩放引擎（双指中点缩放+平移、单击按钮/双击视口中点缩放、Ctrl+滚轮光标缩放）与单页/左右双页视图（附带「封面单独」开关）",
+                "内置音乐播放器升级：底层迁移至 media3-exoplayer 纯音轨内核（0 体积增量、支持 SMB/SFTP 2 GB+ 零拷贝流式直连），支持以「仅播音频」形式打开视频文件、新增「允许与其他应用同时播放」混音开关与独立 0%–100% 相对音量滑块",
+            ),
+        ),
+        AppReleaseNote(
             version = "v1.5.0",
             title = "内置基础视频/PDF 查看器、SMB 免填共享枚举与远程大文件零拷贝流式播放",
             summary = "闭环 Issue #3 网络驱动器体验痛点，新增原生 PdfRenderer 内置 PDF 查看器与 Media3 ExoPlayer 自绘 Fluent 2 视频播放器，并打磨剪切虚化与界面入口。",
