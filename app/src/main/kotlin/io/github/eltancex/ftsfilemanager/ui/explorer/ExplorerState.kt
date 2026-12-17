@@ -193,6 +193,7 @@ sealed interface ExplorerDialogState {
     ) : ExplorerDialogState
 
     data object AppExtractor : ExplorerDialogState
+    data object ColumnChooser : ExplorerDialogState
     data object ExitAppConfirm : ExplorerDialogState
 }
 
@@ -587,6 +588,8 @@ class ExplorerController(
                 SortField.TYPE -> PathFormat.naturalCompare(a.typeLabel, b.typeLabel)
                 SortField.MODE -> a.posixMode.compareTo(b.posixMode)
                 SortField.SIZE -> (a.sizeBytes ?: -1L).compareTo(b.sizeBytes ?: -1L)
+                SortField.OWNER -> PathFormat.naturalCompare(a.owner, b.owner)
+                SortField.EXTENSION -> PathFormat.naturalCompare(a.extensionLower, b.extensionLower)
             }
             val directed = if (sortDirection == SortDirection.ASC) primary else -primary
             if (directed != 0) directed else PathFormat.naturalCompare(a.name, b.name)
@@ -1016,6 +1019,10 @@ class ExplorerController(
 
     fun openAppExtractorDialog() {
         setState(state.copy(activeDialog = ExplorerDialogState.AppExtractor))
+    }
+
+    fun openColumnChooserDialog() {
+        setState(state.copy(activeDialog = ExplorerDialogState.ColumnChooser))
     }
 
     fun reportPointerDesktop(isDesktopPointer: Boolean) {

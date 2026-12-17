@@ -264,22 +264,33 @@ fun FluentCheckbox(
     checked: Boolean,
     onToggle: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     contentDescription: String = "选择",
 ) {
     val colors = FluentThemeAccessor.colors
+    val fillBg = when {
+        checked && enabled -> colors.accent
+        checked && !enabled -> colors.strokeControl
+        else -> colors.layerContent
+    }
+    val strokeColor = when {
+        checked && enabled -> colors.accent
+        !enabled -> colors.strokeDivider
+        else -> colors.strokeControl
+    }
     Box(
         modifier = modifier
             .size(18.dp)
             .semantics { this.contentDescription = contentDescription }
             .clip(CheckboxShape)
-            .background(if (checked) colors.accent else colors.layerContent)
+            .background(fillBg)
             .border(
                 width = FluentTokens.StrokeWidth,
-                color = if (checked) colors.accent else colors.strokeControl,
+                color = strokeColor,
                 shape = CheckboxShape,
             )
             .then(
-                if (onToggle != null) {
+                if (onToggle != null && enabled) {
                     Modifier.clickable(
                         interactionSource = null,
                         indication = null,
@@ -292,7 +303,11 @@ fun FluentCheckbox(
         contentAlignment = Alignment.Center,
     ) {
         if (checked) {
-            FluentGlyph(icon = FluentIcon.Check, tint = colors.onAccent, size = 12.dp)
+            FluentGlyph(
+                icon = FluentIcon.Check,
+                tint = if (enabled) colors.onAccent else colors.textDisabled,
+                size = 12.dp,
+            )
         }
     }
 }
@@ -564,7 +579,11 @@ fun FluentMenuFlyout(
                     ) {
                         Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
                             when {
-                                entry.checked -> FluentGlyph(FluentIcon.Check, colors.accent, size = 14.dp)
+                                entry.checked -> FluentGlyph(
+                                    FluentIcon.Check,
+                                    if (entry.enabled) colors.accent else colors.textDisabled,
+                                    size = 14.dp,
+                                )
                                 entry.icon != null -> FluentGlyph(entry.icon, fg, size = 15.dp)
                             }
                         }

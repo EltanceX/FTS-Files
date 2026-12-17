@@ -99,6 +99,7 @@ import io.github.eltancex.ftsfilemanager.settings.AppBuildInfo
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.settings.BuiltInOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
+import io.github.eltancex.ftsfilemanager.settings.DetailsColumnConfig
 import io.github.eltancex.ftsfilemanager.settings.PaneLayoutBounds
 import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentApkInstallDialog
@@ -1251,7 +1252,7 @@ fun ExplorerScreen(
                                     showPaneHeader = true,
                                     viewMode = uiState.viewMode,
                                     isDesktopInteraction = uiState.effectiveDesktopInteraction,
-                                    columnWidths = uiState.columnWidths,
+                                    detailsColumnConfig = settings.detailsColumns,
                                     cutPaths = primaryCutPaths,
                                     onPointerTypeDetected = controller::reportPointerDesktop,
                                     onFocusPane = { focusExplorerPane(PaneId.PRIMARY) },
@@ -1265,7 +1266,10 @@ fun ExplorerScreen(
                                         contextMenu = ContextMenuRequest(PaneId.PRIMARY, e, off)
                                     },
                                     onClickSortColumn = { f -> controller.setSortField(f, PaneId.PRIMARY) },
-                                    onResizeColumn = controller::resizeColumn,
+                                    onUpdateDetailsColumnConfig = { transform ->
+                                        onUpdateSettings { cur -> cur.copy(detailsColumns = transform(cur.detailsColumns)) }
+                                    },
+                                    onOpenColumnChooser = controller::openColumnChooserDialog,
                                     onRequestAllFilesPermission = onRequestAllFilesPermission,
                                     onConnectPrivileged = ::requestPrivilegedBackend,
                                     onStartEntryDrag = { entry -> startEntryDrag(entry, uiState.activePrimaryTab) },
@@ -1318,7 +1322,7 @@ fun ExplorerScreen(
                                     showPaneHeader = true,
                                     viewMode = uiState.viewMode,
                                     isDesktopInteraction = uiState.effectiveDesktopInteraction,
-                                    columnWidths = uiState.columnWidths,
+                                    detailsColumnConfig = settings.detailsColumns,
                                     cutPaths = secondaryCutPaths,
                                     onPointerTypeDetected = controller::reportPointerDesktop,
                                     onFocusPane = { focusExplorerPane(PaneId.SECONDARY) },
@@ -1332,7 +1336,10 @@ fun ExplorerScreen(
                                         contextMenu = ContextMenuRequest(PaneId.SECONDARY, e, off)
                                     },
                                     onClickSortColumn = { f -> controller.setSortField(f, PaneId.SECONDARY) },
-                                    onResizeColumn = controller::resizeColumn,
+                                    onUpdateDetailsColumnConfig = { transform ->
+                                        onUpdateSettings { cur -> cur.copy(detailsColumns = transform(cur.detailsColumns)) }
+                                    },
+                                    onOpenColumnChooser = controller::openColumnChooserDialog,
                                     onRequestAllFilesPermission = onRequestAllFilesPermission,
                                     onConnectPrivileged = ::requestPrivilegedBackend,
                                     onStartEntryDrag = { entry -> startEntryDrag(entry, uiState.secondaryTab) },
@@ -1364,7 +1371,7 @@ fun ExplorerScreen(
                                 showPaneHeader = false,
                                 viewMode = uiState.viewMode,
                                 isDesktopInteraction = uiState.effectiveDesktopInteraction,
-                                columnWidths = uiState.columnWidths,
+                                detailsColumnConfig = settings.detailsColumns,
                                 cutPaths = primaryCutPaths,
                                 onPointerTypeDetected = controller::reportPointerDesktop,
                                 onFocusPane = { focusExplorerPane(PaneId.PRIMARY) },
@@ -1378,7 +1385,10 @@ fun ExplorerScreen(
                                     contextMenu = ContextMenuRequest(PaneId.PRIMARY, e, off)
                                 },
                                 onClickSortColumn = { f -> controller.setSortField(f, PaneId.PRIMARY) },
-                                onResizeColumn = controller::resizeColumn,
+                                onUpdateDetailsColumnConfig = { transform ->
+                                    onUpdateSettings { cur -> cur.copy(detailsColumns = transform(cur.detailsColumns)) }
+                                },
+                                onOpenColumnChooser = controller::openColumnChooserDialog,
                                 onRequestAllFilesPermission = onRequestAllFilesPermission,
                                 onConnectPrivileged = ::requestPrivilegedBackend,
                                 onStartEntryDrag = { entry -> startEntryDrag(entry, uiState.activePrimaryTab) },
@@ -2503,6 +2513,18 @@ fun ExplorerScreen(
                     onDismiss = controller::dismissDialog,
                 )
             }
+            ExplorerDialogState.ColumnChooser -> {
+                FluentColumnChooserDialog(
+                    initialConfig = settings.detailsColumns,
+                    currentEntries = focusedTab.entries,
+                    onApply = { updated ->
+                        onUpdateSettings { it.copy(detailsColumns = updated) }
+                        controller.dismissDialog()
+                        controller.showInfo("已更新详细信息列配置")
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
             null -> Unit
         }
 
@@ -2583,7 +2605,7 @@ private fun ExplorerPaneContainer(
     showPaneHeader: Boolean,
     viewMode: ViewLayoutMode,
     isDesktopInteraction: Boolean,
-    columnWidths: ColumnWidthState,
+    detailsColumnConfig: DetailsColumnConfig,
     cutPaths: Set<String> = emptySet(),
     onPointerTypeDetected: (Boolean) -> Unit,
     onFocusPane: () -> Unit,
@@ -2595,7 +2617,8 @@ private fun ExplorerPaneContainer(
     onOpenEntry: (FsEntry) -> Unit,
     onRequestContextMenu: (FsEntry, IntOffset) -> Unit,
     onClickSortColumn: (SortField) -> Unit,
-    onResizeColumn: (String, Float) -> Unit,
+    onUpdateDetailsColumnConfig: ((DetailsColumnConfig) -> DetailsColumnConfig) -> Unit,
+    onOpenColumnChooser: () -> Unit,
     onRequestAllFilesPermission: () -> Unit,
     onConnectPrivileged: (AccessBackend) -> Unit,
     onStartEntryDrag: (FsEntry) -> Boolean,
@@ -2719,7 +2742,7 @@ private fun ExplorerPaneContainer(
                 tab = tab,
                 viewMode = viewMode,
                 isDesktopInteraction = isDesktopInteraction,
-                columnWidths = columnWidths,
+                detailsColumnConfig = detailsColumnConfig,
                 cutPaths = cutPaths,
                 onPointerTypeDetected = onPointerTypeDetected,
                 onFocusPane = onFocusPane,
@@ -2731,7 +2754,8 @@ private fun ExplorerPaneContainer(
                 onOpenEntry = onOpenEntry,
                 onRequestContextMenu = onRequestContextMenu,
                 onClickSortColumn = onClickSortColumn,
-                onResizeColumn = onResizeColumn,
+                onUpdateDetailsColumnConfig = onUpdateDetailsColumnConfig,
+                onOpenColumnChooser = onOpenColumnChooser,
                 onRequestAllFilesPermission = onRequestAllFilesPermission,
                 onConnectPrivileged = onConnectPrivileged,
                 onStartEntryDrag = onStartEntryDrag,

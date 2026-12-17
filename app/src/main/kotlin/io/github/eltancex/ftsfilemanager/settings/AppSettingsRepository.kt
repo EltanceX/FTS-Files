@@ -156,6 +156,7 @@ class AppSettingsRepository(
             previewPaneWidthDp = (map["previewPaneWidthDp"] as? Number)?.toFloat()
                 ?.coerceIn(PaneLayoutBounds.MIN_PREVIEW_PANE_DP, PaneLayoutBounds.MAX_PREVIEW_PANE_DP)
                 ?: PaneLayoutBounds.DEFAULT_PREVIEW_PANE_DP,
+            detailsColumns = decodeDetailsColumns(map["detailsColumns"] as? Map<*, *>),
             pinnedQuickAccess = pinnedList,
             defaultOpenRules = defaultOpenRules,
         )
@@ -183,6 +184,7 @@ class AppSettingsRepository(
                     PaneLayoutBounds.MAX_PREVIEW_PANE_DP,
                 ).toDouble(),
             )
+            put("detailsColumns", encodeDetailsColumns(s.detailsColumns))
             put(
                 "pinnedQuickAccess",
                 s.pinnedQuickAccess?.map { pin ->
@@ -206,6 +208,52 @@ class AppSettingsRepository(
             )
         }
         return SimpleJsonCodec.encode(map)
+    }
+
+    private fun encodeDetailsColumns(config: DetailsColumnConfig): Map<String, Any?> {
+        val norm = config.normalized()
+        return LinkedHashMap<String, Any?>().apply {
+            put("order", norm.columnOrder.map { it.key })
+            put("visible", norm.columnOrder.filter { it in norm.visibleColumns }.map { it.key })
+            put(
+                "widthsDp",
+                LinkedHashMap<String, Any?>().apply {
+                    norm.widthsDp.forEach { (col, width) ->
+                        put(col.key, col.clampWidth(width).toDouble())
+                    }
+                },
+            )
+        }
+    }
+
+    private fun decodeDetailsColumns(obj: Map<*, *>?): DetailsColumnConfig {
+        if (obj == null) return DetailsColumnConfig.DEFAULT
+        val orderList = (obj["order"] as? List<*>)
+            ?.mapNotNull { DetailsColumnId.fromKey(it as? String) }
+            .orEmpty()
+            .ifEmpty { DetailsColumnConfig.DEFAULT_ORDER }
+        val visibleRaw = obj["visible"] as? List<*>
+        val visibleSet = if (visibleRaw != null) {
+            visibleRaw.mapNotNullTo(LinkedHashSet()) { DetailsColumnId.fromKey(it as? String) }
+        } else {
+            DetailsColumnConfig.DEFAULT_VISIBLE
+        }
+        val widthsMap = LinkedHashMap<DetailsColumnId, Float>()
+        val widthsRaw = obj["widthsDp"] as? Map<*, *>
+        if (widthsRaw != null) {
+            for ((k, v) in widthsRaw) {
+                val col = DetailsColumnId.fromKey(k as? String) ?: continue
+                val w = (v as? Number)?.toFloat() ?: continue
+                if (w.isFinite()) {
+                    widthsMap[col] = col.clampWidth(w)
+                }
+            }
+        }
+        return DetailsColumnConfig(
+            columnOrder = orderList,
+            visibleColumns = visibleSet,
+            widthsDp = widthsMap,
+        ).normalized()
     }
 
     private fun encodeDefaultOpenTarget(target: DefaultOpenTarget): Map<String, Any?> = when (target) {

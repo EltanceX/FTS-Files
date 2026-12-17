@@ -12,10 +12,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -86,6 +88,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
+import io.github.eltancex.ftsfilemanager.settings.DetailsColumnConfig
+import io.github.eltancex.ftsfilemanager.settings.DetailsColumnId
+import io.github.eltancex.ftsfilemanager.settings.RenderedDetailsTableLayout
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
@@ -94,6 +99,9 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentFileBadgeIcon
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentGlyph
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentHorizontalDivider
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIcon
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIconButton
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentMenuEntry
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentMenuFlyout
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
@@ -128,13 +136,18 @@ private class RowTextStyles(
     val gridNameHidden: TextStyle,
 )
 
+private data class HeaderMenuRequest(
+    val targetColumn: DetailsColumnId,
+    val offset: IntOffset,
+)
+
 @Composable
 fun FluentFileViewport(
     paneId: PaneId,
     tab: TabState,
     viewMode: ViewLayoutMode,
     isDesktopInteraction: Boolean,
-    columnWidths: ColumnWidthState,
+    detailsColumnConfig: DetailsColumnConfig = DetailsColumnConfig.DEFAULT,
     cutPaths: Set<String> = emptySet(),
     onPointerTypeDetected: (Boolean) -> Unit,
     onFocusPane: () -> Unit,
@@ -146,7 +159,8 @@ fun FluentFileViewport(
     onOpenEntry: (FsEntry) -> Unit,
     onRequestContextMenu: (FsEntry, IntOffset) -> Unit,
     onClickSortColumn: (SortField) -> Unit,
-    onResizeColumn: (String, Float) -> Unit,
+    onUpdateDetailsColumnConfig: ((DetailsColumnConfig) -> DetailsColumnConfig) -> Unit = {},
+    onOpenColumnChooser: () -> Unit = {},
     onRequestAllFilesPermission: () -> Unit,
     onConnectPrivileged: (AccessBackend) -> Unit = {},
     onStartEntryDrag: ((FsEntry) -> Boolean)? = null,
@@ -188,6 +202,13 @@ fun FluentFileViewport(
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
+    val tableHScrollState = rememberScrollState()
+    var liveColumnConfig by remember { mutableStateOf(detailsColumnConfig.normalized()) }
+    var headerMenuRequest by remember { mutableStateOf<HeaderMenuRequest?>(null) }
+
+    LaunchedEffect(detailsColumnConfig) {
+        liveColumnConfig = detailsColumnConfig.normalized()
+    }
 
     LaunchedEffect(tab.focusedEntryPath, tab.path, viewMode) {
         val focusedPath = tab.focusedEntryPath ?: return@LaunchedEffect
@@ -296,10 +317,18 @@ fun FluentFileViewport(
         LaunchedEffect(estimatedGridCols) {
             onGridColumnsChanged(estimatedGridCols)
         }
-        val showTypeCol = viewportWidth >= 520.dp && viewMode == ViewLayoutMode.DETAILS
-        val showModeCol = viewportWidth >= 640.dp && viewMode == ViewLayoutMode.DETAILS
-        val showOwnerCol = viewportWidth >= 800.dp && viewMode == ViewLayoutMode.DETAILS
-        val showModifiedCol = viewportWidth >= 420.dp && viewMode == ViewLayoutMode.DETAILS
+        val isCompactView = viewMode == ViewLayoutMode.COMPACT
+        val tableLayout = remember(liveColumnConfig, viewportWidth.value, isCompactView) {
+            liveColumnConfig.resolveTableLayout(
+                viewportWidthDp = viewportWidth.value,
+                compactMode = isCompactView,
+            )
+        }
+        LaunchedEffect(tableLayout.needsHorizontalScroll) {
+            if (!tableLayout.needsHorizontalScroll && tableHScrollState.value != 0) {
+                tableHScrollState.scrollTo(0)
+            }
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
             if (tab.requiresAllFilesPermission) {
@@ -310,22 +339,127 @@ fun FluentFileViewport(
             }
 
             if (viewMode != ViewLayoutMode.GRID) {
-                DetailsHeaderRow(
-                    sortField = tab.sortField,
-                    sortDirection = tab.sortDirection,
-                    columnWidths = columnWidths,
-                    showModified = showModifiedCol,
-                    showType = showTypeCol,
-                    showMode = showModeCol,
-                    showOwner = showOwnerCol,
-                    allSelected = tab.entries.isNotEmpty() && tab.selectedPaths.size == tab.entries.size,
-                    onToggleAll = {
-                        if (tab.selectedPaths.size == tab.entries.size) onClearSelection()
-                        else onMarqueeSelection(tab.entries.mapTo(LinkedHashSet()) { it.path })
-                    },
-                    onClickSort = onClickSortColumn,
-                    onResizeColumn = onResizeColumn,
-                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(tableHScrollState, enabled = tableLayout.needsHorizontalScroll),
+                    ) {
+                        DetailsHeaderRow(
+                            sortField = tab.sortField,
+                            sortDirection = tab.sortDirection,
+                            tableLayout = tableLayout,
+                            allSelected = tab.entries.isNotEmpty() && tab.selectedPaths.size == tab.entries.size,
+                            viewportCoordsRef = viewportCoordsRef,
+                            onToggleAll = {
+                                if (tab.selectedPaths.size == tab.entries.size) onClearSelection()
+                                else onMarqueeSelection(tab.entries.mapTo(LinkedHashSet()) { it.path })
+                            },
+                            onClickSort = onClickSortColumn,
+                            onResizeColumnLive = { col, startWidthDp, deltaDp ->
+                                liveColumnConfig = liveColumnConfig.resizeColumn(col, startWidthDp + deltaDp)
+                            },
+                            onResizeColumnFinished = {
+                                val finalConfig = liveColumnConfig
+                                onUpdateDetailsColumnConfig { finalConfig }
+                            },
+                            onDoubleTapAutoFitColumn = { col ->
+                                val fitted = liveColumnConfig.autoFitColumn(col, tab.entries)
+                                liveColumnConfig = fitted
+                                onUpdateDetailsColumnConfig { fitted }
+                            },
+                            onOpenHeaderMenu = { col, offset ->
+                                headerMenuRequest = HeaderMenuRequest(col, offset)
+                            },
+                            modifier = Modifier.width(tableLayout.tableWidthDp.dp),
+                        )
+                    }
+                    // Always-reachable Win11 column customization button at header far right
+                    if (!isCompactView) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .height(34.dp)
+                                .width(34.dp)
+                                .background(colors.layerSubChrome),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            FluentIconButton(
+                                icon = FluentIcon.MoreHorizontal,
+                                contentDescription = "自定义列头",
+                                iconSize = 14.dp,
+                                buttonSize = 26.dp,
+                                onClick = {
+                                    val menuX = with(density) { (viewportWidth - 240.dp).toPx().roundToInt().coerceAtLeast(8) }
+                                    val menuY = with(density) { 36.dp.toPx().roundToInt() }
+                                    headerMenuRequest = HeaderMenuRequest(
+                                        targetColumn = DetailsColumnId.NAME,
+                                        offset = IntOffset(menuX, menuY),
+                                    )
+                                },
+                                modifier = Modifier.testTag("details_header_columns_btn"),
+                            )
+                        }
+                    }
+
+                    val hdrMenu = headerMenuRequest
+                    if (hdrMenu != null) {
+                        FluentMenuFlyout(
+                            expanded = true,
+                            onDismissRequest = { headerMenuRequest = null },
+                            offset = hdrMenu.offset,
+                            minWidth = 236.dp,
+                            entries = buildList {
+                                add(
+                                    FluentMenuEntry(
+                                        id = "header_autofit_col",
+                                        label = "将列调整为合适的大小 (S)",
+                                        onClick = {
+                                            val fitted = liveColumnConfig.autoFitColumn(hdrMenu.targetColumn, tab.entries)
+                                            liveColumnConfig = fitted
+                                            onUpdateDetailsColumnConfig { fitted }
+                                        },
+                                    ),
+                                )
+                                add(
+                                    FluentMenuEntry(
+                                        id = "header_autofit_all",
+                                        label = "将所有列调整为合适的大小 (A)",
+                                        onClick = {
+                                            val fitted = liveColumnConfig.autoFitAllVisible(tab.entries)
+                                            liveColumnConfig = fitted
+                                            onUpdateDetailsColumnConfig { fitted }
+                                        },
+                                    ),
+                                )
+                                add(FluentMenuEntry.divider("header_cols_div1"))
+                                liveColumnConfig.columnOrder.forEach { col ->
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "header_col_${col.key}",
+                                            label = col.label,
+                                            checked = liveColumnConfig.isVisible(col),
+                                            enabled = !col.isLocked,
+                                            onClick = {
+                                                val toggled = liveColumnConfig.toggleColumn(col)
+                                                liveColumnConfig = toggled
+                                                onUpdateDetailsColumnConfig { toggled }
+                                            },
+                                        ),
+                                    )
+                                }
+                                add(FluentMenuEntry.divider("header_cols_div2"))
+                                add(
+                                    FluentMenuEntry(
+                                        id = "header_more_columns",
+                                        label = "其他 (M)...",
+                                        onClick = onOpenColumnChooser,
+                                    ),
+                                )
+                            },
+                        )
+                    }
+                }
                 FluentHorizontalDivider()
             }
 
@@ -583,62 +717,65 @@ fun FluentFileViewport(
                     }
                     else -> {
                         val rowHeight = if (viewMode == ViewLayoutMode.COMPACT) 32.dp else 40.dp
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .trackpadUnpressedMouseScroll(listState),
+                                .horizontalScroll(tableHScrollState, enabled = tableLayout.needsHorizontalScroll),
                         ) {
-                            items(
-                                items = tab.entries,
-                                key = { it.path },
-                                contentType = { if (it.isDirectory) 0 else 1 },
-                            ) { entry ->
-                                FileDetailsRow(
-                                    entry = entry,
-                                    rowHeight = rowHeight,
-                                    selected = entry.path in tab.selectedPaths,
-                                    focused = entry.path == tab.focusedEntryPath,
-                                    isCut = entry.path in cutPaths,
-                                    anySelected = tab.selectedPaths.isNotEmpty(),
-                                    isDesktopInteraction = isDesktopInteraction,
-                                    columnWidths = columnWidths,
-                                    rowStyles = rowStyles,
-                                    showModified = showModifiedCol,
-                                    showType = showTypeCol,
-                                    showMode = showModeCol,
-                                    showOwner = showOwnerCol,
-                                    viewportCoordsRef = viewportCoordsRef,
-                                    itemCoordsMap = itemCoordsMap,
-                                    loadThumbnail = loadThumbnail,
-                                    getCachedThumbnail = getCachedThumbnail,
-                                    onClick = { handlePrimaryClick(entry) },
-                                    onStartDrag = {
-                                        onFocusPane()
-                                        onStartEntryDrag?.invoke(entry) ?: false
-                                    },
-                                    onDropOnFolder = if (entry.isDirectory && onDropOnFolder != null) {
-                                        { dragEvent -> onDropOnFolder(entry, dragEvent) }
-                                    } else {
-                                        null
-                                    },
-                                    onLongClickFallback = { offset ->
-                                        onFocusPane()
-                                        if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
-                                        onRequestContextMenu(entry, offset)
-                                    },
-                                    onRightClick = { offset ->
-                                        onFocusPane()
-                                        if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
-                                        onRequestContextMenu(entry, offset)
-                                    },
-                                    onToggleCheckbox = {
-                                        onFocusPane()
-                                        onToggleSelect(entry.path)
-                                    },
-                                )
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier
+                                    .width(tableLayout.tableWidthDp.dp)
+                                    .fillMaxHeight()
+                                    .trackpadUnpressedMouseScroll(listState),
+                            ) {
+                                items(
+                                    items = tab.entries,
+                                    key = { it.path },
+                                    contentType = { if (it.isDirectory) 0 else 1 },
+                                ) { entry ->
+                                    FileDetailsRow(
+                                        entry = entry,
+                                        rowHeight = rowHeight,
+                                        selected = entry.path in tab.selectedPaths,
+                                        focused = entry.path == tab.focusedEntryPath,
+                                        isCut = entry.path in cutPaths,
+                                        anySelected = tab.selectedPaths.isNotEmpty(),
+                                        isDesktopInteraction = isDesktopInteraction,
+                                        tableLayout = tableLayout,
+                                        rowStyles = rowStyles,
+                                        viewportCoordsRef = viewportCoordsRef,
+                                        itemCoordsMap = itemCoordsMap,
+                                        loadThumbnail = loadThumbnail,
+                                        getCachedThumbnail = getCachedThumbnail,
+                                        onClick = { handlePrimaryClick(entry) },
+                                        onStartDrag = {
+                                            onFocusPane()
+                                            onStartEntryDrag?.invoke(entry) ?: false
+                                        },
+                                        onDropOnFolder = if (entry.isDirectory && onDropOnFolder != null) {
+                                            { dragEvent -> onDropOnFolder(entry, dragEvent) }
+                                        } else {
+                                            null
+                                        },
+                                        onLongClickFallback = { offset ->
+                                            onFocusPane()
+                                            if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
+                                            onRequestContextMenu(entry, offset)
+                                        },
+                                        onRightClick = { offset ->
+                                            onFocusPane()
+                                            if (entry.path !in tab.selectedPaths) onSelectSingle(entry.path)
+                                            onRequestContextMenu(entry, offset)
+                                        },
+                                        onToggleCheckbox = {
+                                            onFocusPane()
+                                            onToggleSelect(entry.path)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
@@ -698,127 +835,123 @@ private fun PermissionGuidanceStrip(onGrantClick: () -> Unit) {
 private fun DetailsHeaderRow(
     sortField: SortField,
     sortDirection: SortDirection,
-    columnWidths: ColumnWidthState,
-    showModified: Boolean,
-    showType: Boolean,
-    showMode: Boolean,
-    showOwner: Boolean,
+    tableLayout: RenderedDetailsTableLayout,
     allSelected: Boolean,
+    viewportCoordsRef: MutableRef<LayoutCoordinates?>,
     onToggleAll: () -> Unit,
     onClickSort: (SortField) -> Unit,
-    onResizeColumn: (String, Float) -> Unit,
+    onResizeColumnLive: (DetailsColumnId, startWidthDp: Float, totalDeltaDp: Float) -> Unit,
+    onResizeColumnFinished: () -> Unit,
+    onDoubleTapAutoFitColumn: (DetailsColumnId) -> Unit,
+    onOpenHeaderMenu: (DetailsColumnId, IntOffset) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .height(34.dp)
             .background(colors.layerSubChrome)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(modifier = Modifier.width(34.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.width(DetailsColumnConfig.CHECKBOX_COL_DP.dp), contentAlignment = Alignment.Center) {
             FluentCheckbox(
                 checked = allSelected,
                 onToggle = onToggleAll,
                 contentDescription = "全选",
             )
         }
-        SortableColumnHeader(
-            label = "名称",
-            active = sortField == SortField.NAME,
-            direction = sortDirection,
-            onClick = { onClickSort(SortField.NAME) },
-            modifier = Modifier.weight(1f),
-        )
-        if (showModified) {
-            ColumnResizeGrip(onDeltaDp = { onResizeColumn("modified", -it) })
+        tableLayout.visibleColumns.forEach { col ->
+            val colWidthDp = tableLayout.columnWidthsDp[col] ?: col.defaultWidthDp
+            val colSort = col.sortField
             SortableColumnHeader(
-                label = "修改日期",
-                active = sortField == SortField.MODIFIED,
+                column = col,
+                active = colSort != null && sortField == colSort,
                 direction = sortDirection,
-                onClick = { onClickSort(SortField.MODIFIED) },
-                modifier = Modifier.width(columnWidths.modifiedWidthDp.dp),
+                viewportCoordsRef = viewportCoordsRef,
+                onClick = { if (colSort != null) onClickSort(colSort) },
+                onRequestHeaderMenu = { off -> onOpenHeaderMenu(col, off) },
+                modifier = Modifier
+                    .width(colWidthDp.dp)
+                    .testTag("details_col_header_${col.key}"),
+            )
+            ColumnResizeGrip(
+                column = col,
+                currentWidthDp = colWidthDp,
+                onDragDeltaFromStartDp = { startW, deltaDp -> onResizeColumnLive(col, startW, deltaDp) },
+                onDragFinished = onResizeColumnFinished,
+                onDoubleTapAutoFit = { onDoubleTapAutoFitColumn(col) },
+                modifier = Modifier.testTag("details_col_grip_${col.key}"),
             )
         }
-        if (showType) {
-            ColumnResizeGrip(onDeltaDp = { onResizeColumn("type", -it) })
-            SortableColumnHeader(
-                label = "类型",
-                active = sortField == SortField.TYPE,
-                direction = sortDirection,
-                onClick = { onClickSort(SortField.TYPE) },
-                modifier = Modifier.width(columnWidths.typeWidthDp.dp),
-            )
-        }
-        if (showMode) {
-            ColumnResizeGrip(onDeltaDp = { onResizeColumn("mode", -it) })
-            SortableColumnHeader(
-                label = "权限",
-                active = sortField == SortField.MODE,
-                direction = sortDirection,
-                onClick = { onClickSort(SortField.MODE) },
-                modifier = Modifier.width(columnWidths.modeWidthDp.dp),
-            )
-        }
-        if (showOwner) {
-            ColumnResizeGrip(onDeltaDp = { onResizeColumn("owner", -it) })
-            SortableColumnHeader(
-                label = "所有者",
-                active = false,
-                direction = sortDirection,
-                onClick = {},
-                modifier = Modifier.width(columnWidths.ownerWidthDp.dp),
-            )
-        }
-        ColumnResizeGrip(onDeltaDp = { onResizeColumn("size", -it) })
-        SortableColumnHeader(
-            label = "大小",
-            active = sortField == SortField.SIZE,
-            direction = sortDirection,
-            alignEnd = true,
-            onClick = { onClickSort(SortField.SIZE) },
-            modifier = Modifier.width(columnWidths.sizeWidthDp.dp),
-        )
-        Spacer(modifier = Modifier.width(28.dp))
+        Spacer(modifier = Modifier.width(DetailsColumnConfig.ACTION_MENU_COL_DP.dp))
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SortableColumnHeader(
-    label: String,
+    column: DetailsColumnId,
     active: Boolean,
     direction: SortDirection,
+    viewportCoordsRef: MutableRef<LayoutCoordinates?>,
     onClick: () -> Unit,
+    onRequestHeaderMenu: (IntOffset) -> Unit,
     modifier: Modifier = Modifier,
-    alignEnd: Boolean = false,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
-    val interaction = remember(label) { MutableInteractionSource() }
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember(column) { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
+    val headerCoordsRef = remember(column) { MutableRef<LayoutCoordinates?>(null) }
+    val latestOnRequestMenu by rememberUpdatedState(onRequestHeaderMenu)
+
+    fun relativeOffsetOf(localOffset: Offset): IntOffset {
+        val c = headerCoordsRef.value?.takeIf { it.isAttached } ?: return IntOffset(16, 36)
+        val vp = viewportCoordsRef.value?.takeIf { it.isAttached }
+        val base = if (vp != null) c.positionInRoot() - vp.positionInRoot() else c.positionInRoot()
+        return IntOffset(
+            x = (base.x + localOffset.x).roundToInt().coerceAtLeast(8),
+            y = (base.y + localOffset.y).roundToInt().coerceAtLeast(32),
+        )
+    }
 
     Row(
         modifier = modifier
             .fillMaxHeight()
+            .onPlaced { coords -> headerCoordsRef.value = coords }
             .clip(RoundedCornerShape(FluentTokens.CornerSmall))
             .background(if (hovered) colors.subtleHover else Color.Transparent)
             .hoverable(interaction)
-            .clickable(
+            .pointerInput(column) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (currentEvent.buttons.isSecondaryPressed) {
+                        down.consume()
+                        latestOnRequestMenu(relativeOffsetOf(down.position))
+                    }
+                }
+            }
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    latestOnRequestMenu(relativeOffsetOf(Offset(12f, 34f)))
+                },
             )
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (alignEnd) Arrangement.End else Arrangement.Start,
+        horizontalArrangement = if (column.alignEnd) Arrangement.End else Arrangement.Start,
     ) {
         BasicText(
             text = if (active) {
                 val arrow = if (direction == SortDirection.ASC) " ▴" else " ▾"
-                "$label$arrow"
+                "${column.label}$arrow"
             } else {
-                label
+                column.label
             },
             style = (if (active) typography.captionStrong else typography.caption)
                 .copy(color = if (active) colors.textPrimary else colors.textSecondary),
@@ -829,27 +962,73 @@ private fun SortableColumnHeader(
 }
 
 @Composable
-private fun ColumnResizeGrip(onDeltaDp: (Float) -> Unit) {
+private fun ColumnResizeGrip(
+    column: DetailsColumnId,
+    currentWidthDp: Float,
+    onDragDeltaFromStartDp: (startWidthDp: Float, totalDeltaDp: Float) -> Unit,
+    onDragFinished: () -> Unit,
+    onDoubleTapAutoFit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = FluentThemeAccessor.colors
     val density = LocalDensity.current
-    val interaction = remember { MutableInteractionSource() }
+    val interaction = remember(column) { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    var dragging by remember { mutableStateOf(false) }
+    var dragging by remember(column) { mutableStateOf(false) }
+    val gripCoordsRef = remember(column) { MutableRef<LayoutCoordinates?>(null) }
+
+    val latestWidthDp by rememberUpdatedState(currentWidthDp)
+    val latestOnDrag by rememberUpdatedState(onDragDeltaFromStartDp)
+    val latestOnFinished by rememberUpdatedState(onDragFinished)
+    val latestOnDoubleTap by rememberUpdatedState(onDoubleTapAutoFit)
 
     Box(
-        modifier = Modifier
-            .width(8.dp)
+        modifier = modifier
+            .width(DetailsColumnConfig.RESIZE_GRIP_DP.dp)
             .fillMaxHeight()
+            .onPlaced { coords -> gripCoordsRef.value = coords }
             .hoverable(interaction)
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragging = true },
-                    onDragEnd = { dragging = false },
-                    onDragCancel = { dragging = false },
-                    onHorizontalDrag = { _, dragAmountPx ->
-                        onDeltaDp(dragAmountPx / density.density)
-                    },
+            .pointerInput(column) {
+                detectTapGestures(
+                    onDoubleTap = { latestOnDoubleTap() },
                 )
+            }
+            .pointerInput(column, density) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startOriginX = gripCoordsRef.value?.takeIf { it.isAttached }?.positionInRoot()?.x ?: 0f
+                    val startRootX = startOriginX + down.position.x
+                    val startWidth = latestWidthDp
+                    val slopPx = (viewConfiguration.touchSlop * 0.4f).coerceAtLeast(4f)
+                    var started = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (started) {
+                                dragging = false
+                                latestOnFinished()
+                            }
+                            break
+                        }
+                        val curOriginX = gripCoordsRef.value?.takeIf { it.isAttached }?.positionInRoot()?.x ?: startOriginX
+                        val curRootX = curOriginX + change.position.x
+                        val totalDeltaPx = curRootX - startRootX
+                        if (!started && abs(totalDeltaPx) >= slopPx) {
+                            started = true
+                            dragging = true
+                        }
+                        if (started) {
+                            change.consume()
+                            latestOnDrag(startWidth, totalDeltaPx / density.density)
+                        }
+                    }
+                    if (dragging) {
+                        dragging = false
+                        latestOnFinished()
+                    }
+                }
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -872,12 +1051,8 @@ private fun FileDetailsRow(
     isCut: Boolean,
     anySelected: Boolean,
     isDesktopInteraction: Boolean,
-    columnWidths: ColumnWidthState,
+    tableLayout: RenderedDetailsTableLayout,
     rowStyles: RowTextStyles,
-    showModified: Boolean,
-    showType: Boolean,
-    showMode: Boolean,
-    showOwner: Boolean,
     viewportCoordsRef: MutableRef<LayoutCoordinates?>,
     itemCoordsMap: HashMap<String, LayoutCoordinates>,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
@@ -1060,114 +1235,78 @@ private fun FileDetailsRow(
             }
         }
 
-        // Name + Thumbnail/Icon + optional symlink target
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val bmp = thumbnail
-            val cutIconModifier = if (isCut) {
-                Modifier
-                    .testTag("entry_icon_${entry.name}")
-                    .semantics { stateDescription = "已剪切" }
-                    .graphicsLayer { alpha = CUT_ICON_ALPHA }
+        // Dynamic columns in exact user-configured order and width (pixel-aligned with DetailsHeaderRow)
+        tableLayout.visibleColumns.forEach { col ->
+            val colWidthDp = tableLayout.columnWidthsDp[col] ?: col.defaultWidthDp
+            if (col == DetailsColumnId.NAME) {
+                Row(
+                    modifier = Modifier
+                        .width(colWidthDp.dp)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val bmp = thumbnail
+                    val cutIconModifier = if (isCut) {
+                        Modifier
+                            .testTag("entry_icon_${entry.name}")
+                            .semantics { stateDescription = "已剪切" }
+                            .graphicsLayer { alpha = CUT_ICON_ALPHA }
+                    } else {
+                        Modifier.testTag("entry_icon_${entry.name}")
+                    }
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = cutIconModifier
+                                .size(20.dp)
+                                .clip(ThumbSmallShape),
+                        )
+                    } else {
+                        FluentFileBadgeIcon(
+                            category = entry.iconCategory,
+                            size = 19.dp,
+                            modifier = cutIconModifier,
+                        )
+                    }
+                    BasicText(
+                        text = DetailsColumnConfig.formatCellText(DetailsColumnId.NAME, entry),
+                        style = if (entry.isHidden) rowStyles.nameHidden else rowStyles.namePrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isDropHovered) {
+                        FluentBadge(
+                            text = "放入此文件夹",
+                            background = colors.accent,
+                            foreground = colors.onAccent,
+                        )
+                    }
+                }
             } else {
-                Modifier.testTag("entry_icon_${entry.name}")
-            }
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = cutIconModifier
-                        .size(20.dp)
-                        .clip(ThumbSmallShape),
-                )
-            } else {
-                FluentFileBadgeIcon(
-                    category = entry.iconCategory,
-                    size = 19.dp,
-                    modifier = cutIconModifier,
+                val cellStyle = when {
+                    col.alignEnd -> rowStyles.sizeMono
+                    col.isMonospace -> rowStyles.metaMono
+                    else -> rowStyles.metaCaption
+                }
+                BasicText(
+                    text = DetailsColumnConfig.formatCellText(col, entry),
+                    style = cellStyle,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .width(colWidthDp.dp)
+                        .padding(horizontal = 6.dp),
                 )
             }
-            BasicText(
-                text = if (entry.symlinkTarget != null) "${entry.name} → ${entry.symlinkTarget}" else entry.name,
-                style = if (entry.isHidden) rowStyles.nameHidden else rowStyles.namePrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            if (isDropHovered) {
-                FluentBadge(
-                    text = "放入此文件夹",
-                    background = colors.accent,
-                    foreground = colors.onAccent,
-                )
-            }
+            Spacer(modifier = Modifier.width(DetailsColumnConfig.RESIZE_GRIP_DP.dp))
         }
-
-        if (showModified) {
-            Spacer(modifier = Modifier.width(8.dp))
-            BasicText(
-                text = entry.modifiedLabel,
-                style = rowStyles.metaMono,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .width(columnWidths.modifiedWidthDp.dp)
-                    .padding(horizontal = 6.dp),
-            )
-        }
-        if (showType) {
-            Spacer(modifier = Modifier.width(8.dp))
-            BasicText(
-                text = entry.typeLabel,
-                style = rowStyles.metaCaption,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .width(columnWidths.typeWidthDp.dp)
-                    .padding(horizontal = 6.dp),
-            )
-        }
-        if (showMode) {
-            Spacer(modifier = Modifier.width(8.dp))
-            BasicText(
-                text = entry.posixMode,
-                style = rowStyles.metaMono,
-                maxLines = 1,
-                modifier = Modifier
-                    .width(columnWidths.modeWidthDp.dp)
-                    .padding(horizontal = 6.dp),
-            )
-        }
-        if (showOwner) {
-            Spacer(modifier = Modifier.width(8.dp))
-            BasicText(
-                text = entry.owner,
-                style = rowStyles.metaMono,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .width(columnWidths.ownerWidthDp.dp)
-                    .padding(horizontal = 6.dp),
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        BasicText(
-            text = PathFormat.formatBytes(entry.sizeBytes),
-            style = rowStyles.sizeMono,
-            maxLines = 1,
-            modifier = Modifier
-                .width(columnWidths.sizeWidthDp.dp)
-                .padding(horizontal = 6.dp),
-        )
         Box(
             modifier = Modifier
-                .width(28.dp)
+                .width(DetailsColumnConfig.ACTION_MENU_COL_DP.dp)
                 .onPlaced { coords -> menuCoordsRef.value = coords },
             contentAlignment = Alignment.Center,
         ) {

@@ -92,8 +92,10 @@ enum class SortField(val label: String) {
     NAME("名称"),
     MODIFIED("修改日期"),
     TYPE("类型"),
-    MODE("权限"),
     SIZE("大小"),
+    MODE("权限"),
+    OWNER("所有者"),
+    EXTENSION("扩展名"),
 }
 
 enum class SortDirection {

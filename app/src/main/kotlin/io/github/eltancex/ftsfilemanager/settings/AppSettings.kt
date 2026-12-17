@@ -181,6 +181,7 @@ data class AppSettings(
     val leftSidebarWidthDp: Float = PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP,
     val detailsPaneWidthDp: Float = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP,
     val previewPaneWidthDp: Float = PaneLayoutBounds.DEFAULT_PREVIEW_PANE_DP,
+    val detailsColumns: DetailsColumnConfig = DetailsColumnConfig.DEFAULT,
     val pinnedQuickAccess: List<PinnedQuickAccessItem>? = null,
     val defaultOpenRules: Map<String, DefaultOpenTarget> = emptyMap(),
 ) {

@@ -13,6 +13,7 @@
 - [v1.6 详细实现方案与分步路线图](v1.6-plan.md)：闭环 Issue #4（触控板双指滚动兼容性根治）、左右侧边栏宽度拖拽调节与持久化、Win11 风格右侧预览窗格（支持多页 PDF 实时滚动预览）、详细信息视图顶部列头自定义、内置 PDF 阅读器锚点缩放与左右双页视图，以及内置音乐播放器升级（ExoPlayer 纯音轨内核、视频仅播音频、与其他应用混音及 0–100% 独立相对音量）。
 - [v1.6 Step 1：GitHub Issue #4 触控板双指滚动修复与左右侧边栏宽度拖拽持久化](v1.6-step1-trackpad-sidebar-resize.md)：新增 `PointerInputGuards` 指针守卫与 `trackpadUnpressedMouseScroll` 桥接根治平板键盘触控板双指滚动截胡，新增 Root 坐标 1:1 跟踪的 `FluentPaneResizeSplitter` 左右侧栏分隔把手（含双击重置与宽度持久化）。
 - [v1.6 Step 2：Win11 风格右侧「预览窗格」与多页 PDF 实时预览](v1.6-step2-preview-pane.md)：新增 `RightPaneMode` 与视图菜单/命令栏/`Alt+P` 互斥切换机制、`FluentPreviewPane` 多页白纸 PDF 连续滚动预览（复用 `PdfDocumentSession` + 150ms 防抖释放 + 跨后端流式直读）、图片/文本/音视频封面预览及预览窗格独立宽度拖拽持久化。
+- [v1.6 Step 3：详细信息视图顶部列头自定义（Win11 表头菜单 + 「其他…」列配置弹窗）](v1.6-step3-details-columns.md)：新增 9 项零额外 I/O 列配置模型 `DetailsColumnConfig` 与 JSON 持久化、Win11 表头右键/长按/设置按钮菜单、`FluentColumnChooserDialog` 重排调宽弹窗、单列/全列自适应及表头与列表行同步水平滚动。
 
 ## v1.5 演进规划
 
