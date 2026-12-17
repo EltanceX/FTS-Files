@@ -147,6 +147,11 @@ class AppSettingsRepository(
             openPdfWithBuiltInViewer = map["openPdfWithBuiltInViewer"] as? Boolean ?: true,
             openAudioWithBuiltInPlayer = map["openAudioWithBuiltInPlayer"] as? Boolean ?: true,
             openVideoWithBuiltInPlayer = map["openVideoWithBuiltInPlayer"] as? Boolean ?: true,
+            allowConcurrentAudioPlayback = map["allowConcurrentAudioPlayback"] as? Boolean ?: false,
+            audioRelativeVolume = (map["audioRelativeVolume"] as? Number)?.toFloat()
+                ?.takeIf { it.isFinite() }
+                ?.coerceIn(0f, 1f)
+                ?: 1.0f,
             leftSidebarWidthDp = (map["leftSidebarWidthDp"] as? Number)?.toFloat()
                 ?.let(PaneLayoutBounds::clampLeftSidebarWidth)
                 ?: PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP,
@@ -175,6 +180,8 @@ class AppSettingsRepository(
             put("openPdfWithBuiltInViewer", s.openPdfWithBuiltInViewer)
             put("openAudioWithBuiltInPlayer", s.openAudioWithBuiltInPlayer)
             put("openVideoWithBuiltInPlayer", s.openVideoWithBuiltInPlayer)
+            put("allowConcurrentAudioPlayback", s.allowConcurrentAudioPlayback)
+            put("audioRelativeVolume", s.audioRelativeVolume.coerceIn(0f, 1f).toDouble())
             put("leftSidebarWidthDp", PaneLayoutBounds.clampLeftSidebarWidth(s.leftSidebarWidthDp).toDouble())
             put("detailsPaneWidthDp", PaneLayoutBounds.clampDetailsPaneWidth(s.detailsPaneWidthDp).toDouble())
             put(

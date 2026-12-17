@@ -178,6 +178,8 @@ data class AppSettings(
     val openPdfWithBuiltInViewer: Boolean = true,
     val openAudioWithBuiltInPlayer: Boolean = true,
     val openVideoWithBuiltInPlayer: Boolean = true,
+    val allowConcurrentAudioPlayback: Boolean = false,
+    val audioRelativeVolume: Float = 1.0f,
     val leftSidebarWidthDp: Float = PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP,
     val detailsPaneWidthDp: Float = PaneLayoutBounds.DEFAULT_DETAILS_PANE_DP,
     val previewPaneWidthDp: Float = PaneLayoutBounds.DEFAULT_PREVIEW_PANE_DP,

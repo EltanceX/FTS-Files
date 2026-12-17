@@ -15,6 +15,7 @@
 - [v1.6 Step 2：Win11 风格右侧「预览窗格」与多页 PDF 实时预览](v1.6-step2-preview-pane.md)：新增 `RightPaneMode` 与视图菜单/命令栏/`Alt+P` 互斥切换机制、`FluentPreviewPane` 多页白纸 PDF 连续滚动预览（复用 `PdfDocumentSession` + 150ms 防抖释放 + 跨后端流式直读）、图片/文本/音视频封面预览及预览窗格独立宽度拖拽持久化。
 - [v1.6 Step 3：详细信息视图顶部列头自定义（Win11 表头菜单 + 「其他…」列配置弹窗）](v1.6-step3-details-columns.md)：新增 9 项零额外 I/O 列配置模型 `DetailsColumnConfig` 与 JSON 持久化、Win11 表头右键/长按/设置按钮菜单、`FluentColumnChooserDialog` 重排调宽弹窗、单列/全列自适应及表头与列表行同步水平滚动。
 - [v1.6 Step 4：内置 PDF 阅读器锚点缩放、35% 缩小下限与左右双页视图](v1.6-step4-pdf-reader.md)：将缩放下限扩展至 `35%–400%`、抽离 `PdfViewportTransformMath` 零漂移水平/垂直锚点缩放引擎（双指中点缩放+平移、按钮/双击视口中点缩放、`Ctrl+滚轮` 光标缩放与非负行回溯）以及单页/左右双页+「封面单独」视图切换与 `±2` 行预取。
+- [v1.6 Step 5：内置音乐播放器 ExoPlayer 纯音轨内核、视频仅播音频、混音与独立相对音量](v1.6-step5-music-player.md)：迁移至 `media3-exoplayer` 纯音轨内核与 `VfsMediaDataSourceFactory` 零拷贝流式直读、打通视频「仅播音频」全入口（含视频封面帧回退与混合目录续播）、新增「允许与其他应用同时播放」混音开关与 0–100% 独立相对音量滑块（持久化并联动 Ducking）。
 
 ## v1.5 演进规划
 

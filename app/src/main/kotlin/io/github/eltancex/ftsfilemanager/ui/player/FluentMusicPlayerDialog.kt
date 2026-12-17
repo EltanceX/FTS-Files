@@ -12,8 +12,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,12 +23,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,11 +61,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.player.AudioPlaybackSpeed
 import io.github.eltancex.ftsfilemanager.player.AudioPlayerUiState
 import io.github.eltancex.ftsfilemanager.player.AudioQueueLogic
 import io.github.eltancex.ftsfilemanager.player.AudioRepeatMode
 import io.github.eltancex.ftsfilemanager.player.AudioTimeFormat
+import io.github.eltancex.ftsfilemanager.player.AudioVolumeAndFocusMath
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
@@ -69,6 +75,7 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentGlyph
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentHorizontalDivider
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIcon
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIconButton
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentSwitch
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentVerticalDivider
@@ -85,6 +92,11 @@ fun FluentMusicPlayerDialog(
     onSeekRelative: (Long) -> Unit,
     onCycleRepeat: () -> Unit,
     onCycleSpeed: () -> Unit,
+    onSetRelativeVolume: (Float) -> Unit,
+    onCommitRelativeVolume: () -> Unit,
+    onToggleMute: () -> Unit,
+    onAdjustRelativeVolume: (Float) -> Unit,
+    onSetAllowConcurrentPlayback: (Boolean) -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onClearStatusNote: () -> Unit,
     onMinimize: () -> Unit,
@@ -124,11 +136,11 @@ fun FluentMusicPlayerDialog(
         ) {
             val isWide = maxWidth >= 760.dp && showQueue && state.queue.size > 1
             val targetWidth = if (isWide) {
-                (maxWidth * 0.88f).coerceAtMost(880.dp)
+                (maxWidth * 0.88f).coerceAtMost(900.dp)
             } else {
-                (maxWidth * 0.92f).coerceAtMost(580.dp)
+                (maxWidth * 0.92f).coerceAtMost(600.dp)
             }
-            val maxDialogHeight = (maxHeight * 0.90f).coerceAtMost(640.dp)
+            val maxDialogHeight = (maxHeight * 0.92f).coerceAtMost(700.dp)
 
             Column(
                 modifier = Modifier
@@ -154,6 +166,18 @@ fun FluentMusicPlayerDialog(
                             }
                             Key.DirectionRight -> {
                                 onSeekRelative(5_000L)
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                onAdjustRelativeVolume(AudioVolumeAndFocusMath.VOLUME_STEP)
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                onAdjustRelativeVolume(-AudioVolumeAndFocusMath.VOLUME_STEP)
+                                true
+                            }
+                            Key.M -> {
+                                onToggleMute()
                                 true
                             }
                             Key.PageUp -> {
@@ -200,6 +224,13 @@ fun FluentMusicPlayerDialog(
                                 style = typography.subtitle.copy(color = colors.textPrimary),
                                 maxLines = 1,
                             )
+                            if (state.isStreamingRemote) {
+                                FluentBadge(
+                                    text = "流式直读",
+                                    background = colors.remoteBadgeBg,
+                                    foreground = colors.remoteBadgeFg,
+                                )
+                            }
                             if (state.backend != AccessBackend.ORDINARY) {
                                 FluentBadge(
                                     text = state.backend.badgeLabel,
@@ -248,7 +279,7 @@ fun FluentMusicPlayerDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 340.dp, max = 500.dp),
+                            .heightIn(min = 380.dp, max = 580.dp),
                     ) {
                         NowPlayingSection(
                             state = state,
@@ -260,10 +291,15 @@ fun FluentMusicPlayerDialog(
                             onSeekTo = onSeekTo,
                             onCycleRepeat = onCycleRepeat,
                             onCycleSpeed = onCycleSpeed,
+                            onSetRelativeVolume = onSetRelativeVolume,
+                            onCommitRelativeVolume = onCommitRelativeVolume,
+                            onToggleMute = onToggleMute,
+                            onSetAllowConcurrentPlayback = onSetAllowConcurrentPlayback,
                             onClearStatusNote = onClearStatusNote,
                             modifier = Modifier
-                                .weight(1.2f)
-                                .padding(20.dp),
+                                .weight(1.25f)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
                         )
                         FluentVerticalDivider()
                         AudioQueuePanel(
@@ -290,10 +326,16 @@ fun FluentMusicPlayerDialog(
                             onSeekTo = onSeekTo,
                             onCycleRepeat = onCycleRepeat,
                             onCycleSpeed = onCycleSpeed,
+                            onSetRelativeVolume = onSetRelativeVolume,
+                            onCommitRelativeVolume = onCommitRelativeVolume,
+                            onToggleMute = onToggleMute,
+                            onSetAllowConcurrentPlayback = onSetAllowConcurrentPlayback,
                             onClearStatusNote = onClearStatusNote,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
                         )
                         if (showQueue && state.queue.size > 1) {
                             FluentHorizontalDivider()
@@ -303,7 +345,7 @@ fun FluentMusicPlayerDialog(
                                 onSelectQueueIndex = onSelectQueueIndex,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 220.dp)
+                                    .heightIn(max = 200.dp)
                                     .background(colors.layerSubChrome),
                             )
                         }
@@ -314,6 +356,7 @@ fun FluentMusicPlayerDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NowPlayingSection(
     state: AudioPlayerUiState,
@@ -325,6 +368,10 @@ private fun NowPlayingSection(
     onSeekTo: (Long) -> Unit,
     onCycleRepeat: () -> Unit,
     onCycleSpeed: () -> Unit,
+    onSetRelativeVolume: (Float) -> Unit,
+    onCommitRelativeVolume: () -> Unit,
+    onToggleMute: () -> Unit,
+    onSetAllowConcurrentPlayback: (Boolean) -> Unit,
     onClearStatusNote: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -342,7 +389,7 @@ private fun NowPlayingSection(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         // Track artwork & metadata header
         Row(
@@ -350,11 +397,11 @@ private fun NowPlayingSection(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Album artwork or vibrant Fluent 2 audio card
+            // Album artwork or video frame or vibrant Fluent 2 audio card
             val artShape = RoundedCornerShape(FluentTokens.CornerLarge)
             Box(
                 modifier = Modifier
-                    .size(124.dp)
+                    .size(116.dp)
                     .clip(artShape)
                     .background(colors.audioRose.copy(alpha = if (colors.isDark) 0.18f else 0.11f))
                     .border(FluentTokens.StrokeWidth, colors.audioRose.copy(alpha = 0.35f), artShape),
@@ -364,12 +411,12 @@ private fun NowPlayingSection(
                 if (bmp != null) {
                     Image(
                         bitmap = bmp,
-                        contentDescription = "专辑封面",
+                        contentDescription = if (state.isCurrentTrackVideoAudioOnly) "视频封面" else "专辑封面",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
-                    FluentGlyph(icon = FluentIcon.MusicNote, tint = colors.audioRose, size = 48.dp)
+                    FluentGlyph(icon = FluentIcon.MusicNote, tint = colors.audioRose, size = 46.dp)
                 }
             }
 
@@ -392,10 +439,18 @@ private fun NowPlayingSection(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                    if (state.isCurrentTrackVideoAudioOnly) {
+                        FluentBadge(
+                            text = "视频音轨",
+                            background = colors.audioRose.copy(alpha = if (colors.isDark) 0.28f else 0.16f),
+                            foreground = colors.audioRose,
+                            modifier = Modifier.testTag("audio_video_only_badge"),
+                        )
+                    }
                     FluentBadge(
                         text = techSummary,
                         background = colors.accentSubtle,
@@ -461,7 +516,7 @@ private fun NowPlayingSection(
             }
             state.isLoading -> {
                 BasicText(
-                    text = if (state.backend.isRemote) "正在缓冲远程音频至受控私有缓存…" else "正在加载音频…",
+                    text = if (state.isStreamingRemote) "正在建立远程流并缓冲音轨…" else "正在加载音轨…",
                     style = typography.caption.copy(color = colors.textSecondary),
                 )
             }
@@ -569,12 +624,198 @@ private fun NowPlayingSection(
             }
         }
 
+        // Independent Relative Volume (0-100%) + Concurrent Playback Mixing Card
+        val optionsCardShape = RoundedCornerShape(FluentTokens.CornerMedium)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(optionsCardShape)
+                .background(colors.layerCard)
+                .border(FluentTokens.StrokeWidth, colors.strokeDefault, optionsCardShape)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AudioVolumeControlRow(
+                relativeVolume = state.relativeVolume,
+                isMuted = state.isMuted,
+                onSetVolume = onSetRelativeVolume,
+                onCommitVolume = onCommitRelativeVolume,
+                onToggleMute = onToggleMute,
+            )
+
+            FluentHorizontalDivider()
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSetAllowConcurrentPlayback(!state.allowConcurrentPlayback) }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    BasicText(
+                        text = "允许与其他应用同时播放",
+                        style = typography.captionStrong.copy(color = colors.textPrimary),
+                    )
+                    BasicText(
+                        text = if (state.allowConcurrentPlayback) {
+                            "已开启混音：不抢占系统音频焦点，可与其他应用并行发声"
+                        } else {
+                            "关闭时遵循系统音频焦点互斥，其他应用播放时自动暂停"
+                        },
+                        style = typography.micro.copy(color = colors.textSecondary),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                FluentSwitch(
+                    checked = state.allowConcurrentPlayback,
+                    onCheckedChange = onSetAllowConcurrentPlayback,
+                    contentDescription = "允许与其他应用同时播放",
+                    modifier = Modifier.testTag("audio_concurrent_switch"),
+                )
+            }
+        }
+
         // Shortcut footer hint
         BasicText(
-            text = "快捷键: Space 播放/暂停 · ←/→ 快退/快进 5 秒 · PageUp/PageDown 切歌 · Esc 收起至底部迷你条继续播放",
+            text = "快捷键: Space 播放/暂停 · ←/→ 快退/快进 5 秒 · ↑/↓ 调节音量 · M 静音 · PageUp/PageDown 切歌 · Esc 收起",
             style = typography.micro.copy(color = colors.textDisabled),
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun AudioVolumeControlRow(
+    relativeVolume: Float,
+    isMuted: Boolean,
+    onSetVolume: (Float) -> Unit,
+    onCommitVolume: () -> Unit,
+    onToggleMute: () -> Unit,
+) {
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+    var isDragging by remember { mutableStateOf(false) }
+    var dragVolume by remember { mutableFloatStateOf(relativeVolume) }
+
+    val displayedVolume = if (isDragging) {
+        dragVolume
+    } else if (isMuted) {
+        0f
+    } else {
+        AudioVolumeAndFocusMath.clampRelativeVolume(relativeVolume)
+    }
+    val isVisuallyMuted = isMuted || displayedVolume <= 0.001f
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FluentIconButton(
+            icon = if (isVisuallyMuted) FluentIcon.VolumeOff else FluentIcon.VolumeUp,
+            contentDescription = if (isVisuallyMuted) "取消静音" else "静音",
+            onClick = onToggleMute,
+            modifier = Modifier.testTag("audio_volume_mute_btn"),
+        )
+        BasicText(
+            text = "相对音量",
+            style = typography.caption.copy(color = colors.textSecondary),
+        )
+
+        val trackColor = colors.strokeControl
+        val activeColor = if (isVisuallyMuted) colors.textDisabled else colors.accent
+        val thumbInnerColor = colors.layerElevated
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(26.dp)
+                .testTag("audio_volume_slider")
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        val padX = 7.dp.toPx()
+                        val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                        val frac = ((offset.x - padX) / usableW).coerceIn(0f, 1f)
+                        onSetVolume(frac)
+                        onCommitVolume()
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { start ->
+                            val padX = 7.dp.toPx()
+                            val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                            isDragging = true
+                            val frac = ((start.x - padX) / usableW).coerceIn(0f, 1f)
+                            dragVolume = frac
+                            onSetVolume(frac)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val padX = 7.dp.toPx()
+                            val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                            val frac = ((change.position.x - padX) / usableW).coerceIn(0f, 1f)
+                            dragVolume = frac
+                            onSetVolume(frac)
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            onSetVolume(dragVolume)
+                            onCommitVolume()
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            onCommitVolume()
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val trackH = 4.dp.toPx()
+                val cy = size.height * 0.5f
+                val corner = CornerRadius(trackH * 0.5f, trackH * 0.5f)
+                val padX = 7.dp.toPx()
+                val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(padX, cy - trackH * 0.5f),
+                    size = Size(usableW, trackH),
+                    cornerRadius = corner,
+                )
+                val activeW = usableW * displayedVolume
+                if (activeW > 0f) {
+                    drawRoundRect(
+                        color = activeColor,
+                        topLeft = Offset(padX, cy - trackH * 0.5f),
+                        size = Size(activeW, trackH),
+                        cornerRadius = corner,
+                    )
+                }
+                val thumbX = padX + activeW
+                val outerR = if (isDragging) 7.5.dp.toPx() else 6.dp.toPx()
+                drawCircle(color = activeColor, radius = outerR, center = Offset(thumbX, cy))
+                drawCircle(color = thumbInnerColor, radius = outerR * 0.48f, center = Offset(thumbX, cy))
+            }
+        }
+
+        BasicText(
+            text = AudioVolumeAndFocusMath.formatVolumePercent(displayedVolume, isMuted && !isDragging),
+            style = typography.monoCaption.copy(
+                color = if (isVisuallyMuted) colors.textDisabled else colors.textPrimary,
+            ),
+            modifier = Modifier
+                .widthIn(min = 38.dp)
+                .testTag("audio_volume_percent"),
         )
     }
 }
@@ -727,6 +968,7 @@ private fun AudioQueuePanel(
                 key = { _, item -> item.path },
             ) { idx, item ->
                 val isCurrent = idx == state.currentIndex
+                val isVideoItem = BuiltInFileRouter.isVideoFileName(item.name)
                 val rowBg = if (isCurrent) colors.subtleSelected else colors.layerSubChrome
                 Row(
                     modifier = Modifier
@@ -761,6 +1003,13 @@ private fun AudioQueuePanel(
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (isVideoItem) {
+                        FluentBadge(
+                            text = "视频",
+                            background = colors.audioRose.copy(alpha = if (colors.isDark) 0.24f else 0.14f),
+                            foreground = colors.audioRose,
                         )
                     }
                     BasicText(

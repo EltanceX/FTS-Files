@@ -262,6 +262,13 @@ fun FluentDetailsPane(
                             onClick = { onOpenVideoPlayer(entry) },
                             modifier = Modifier.testTag("details_open_video_player"),
                         )
+                        FluentButton(
+                            label = "仅播音频",
+                            leadingIcon = FluentIcon.MusicNote,
+                            variant = FluentButtonVariant.STANDARD,
+                            onClick = { onOpenAudioPlayer(entry) },
+                            modifier = Modifier.testTag("details_open_video_audio_only"),
+                        )
                     } else if (isApkFile && tab.backend.isPrivileged && quickInstallBackend != null) {
                         FluentButton(
                             label = if (quickInstallBackend == AccessBackend.ROOT) "Root 安装" else "Shizuku 安装",

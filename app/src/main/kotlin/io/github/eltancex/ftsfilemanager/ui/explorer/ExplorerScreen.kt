@@ -355,6 +355,17 @@ fun ExplorerScreen(
             context = context,
             privilegedManager = privilegedManager,
             resolveOps = ::resolveOps,
+            remoteManager = remoteManager,
+            initialAllowConcurrentPlayback = settings.allowConcurrentAudioPlayback,
+            initialRelativeVolume = settings.audioRelativeVolume,
+            onPersistAudioSettings = { allowConcurrent, relativeVol ->
+                onUpdateSettings { cur ->
+                    cur.copy(
+                        allowConcurrentAudioPlayback = allowConcurrent,
+                        audioRelativeVolume = relativeVol,
+                    )
+                }
+            },
         )
     }
     DisposableEffect(audioController) {
@@ -1557,6 +1568,16 @@ fun ExplorerScreen(
                                                 ),
                                             )
                                         }
+                                        if (BuiltInFileRouter.isVideoFileName(menuReq.entry.name) && defaultAction != FileOpenAction.AUDIO_PLAYER) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_video_audio_only",
+                                                    label = "仅播放音频（内置音乐播放器）",
+                                                    icon = FluentIcon.MusicNote,
+                                                    onClick = { openAudioInBuiltInPlayer(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
                                         add(
                                             FluentMenuEntry(
                                                 id = "ctx_viewer",
@@ -2538,6 +2559,11 @@ fun ExplorerScreen(
                 onSeekRelative = audioController::seekRelative,
                 onCycleRepeat = audioController::cycleRepeatMode,
                 onCycleSpeed = audioController::cyclePlaybackSpeed,
+                onSetRelativeVolume = { vol -> audioController.setRelativeVolume(vol, persist = false) },
+                onCommitRelativeVolume = audioController::commitRelativeVolume,
+                onToggleMute = audioController::toggleMute,
+                onAdjustRelativeVolume = audioController::adjustRelativeVolume,
+                onSetAllowConcurrentPlayback = audioController::setAllowConcurrentPlayback,
                 onSelectQueueIndex = audioController::playQueueIndex,
                 onClearStatusNote = audioController::clearStatusNote,
                 onMinimize = audioController::minimize,

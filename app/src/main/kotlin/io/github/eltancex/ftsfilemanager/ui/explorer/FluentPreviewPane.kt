@@ -360,6 +360,7 @@ fun FluentPreviewPane(
                         loadEntryDetails = loadEntryDetails,
                         loadDetailsThumbnail = loadDetailsThumbnail,
                         onOpenBuiltInPlayer = { onOpenVideoPlayer(singleEntry) },
+                        onOpenAudioOnly = { onOpenAudioPlayer(singleEntry) },
                     )
                 }
                 PreviewContentKind.AUDIO -> {
@@ -1158,6 +1159,7 @@ private fun PreviewMediaBody(
     loadEntryDetails: suspend (FsEntry, AccessBackend) -> EntryPreviewDetails,
     loadDetailsThumbnail: (suspend (FsEntry, AccessBackend, Int) -> ImageBitmap?)?,
     onOpenBuiltInPlayer: () -> Unit,
+    onOpenAudioOnly: (() -> Unit)? = null,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
@@ -1234,13 +1236,27 @@ private fun PreviewMediaBody(
             style = typography.monoCaption.copy(color = colors.textSecondary, textAlign = TextAlign.Center),
         )
 
-        FluentButton(
-            label = if (isVideo) "内置视频播放" else "内置音乐播放",
-            leadingIcon = if (isVideo) FluentIcon.VideoFilm else FluentIcon.MusicNote,
-            variant = FluentButtonVariant.ACCENT,
-            onClick = onOpenBuiltInPlayer,
-            modifier = Modifier.testTag(if (isVideo) "preview_open_video_btn" else "preview_open_audio_btn"),
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FluentButton(
+                label = if (isVideo) "内置视频播放" else "内置音乐播放",
+                leadingIcon = if (isVideo) FluentIcon.VideoFilm else FluentIcon.MusicNote,
+                variant = FluentButtonVariant.ACCENT,
+                onClick = onOpenBuiltInPlayer,
+                modifier = Modifier.testTag(if (isVideo) "preview_open_video_btn" else "preview_open_audio_btn"),
+            )
+            if (isVideo && onOpenAudioOnly != null) {
+                FluentButton(
+                    label = "仅播音频",
+                    leadingIcon = FluentIcon.MusicNote,
+                    variant = FluentButtonVariant.STANDARD,
+                    onClick = onOpenAudioOnly,
+                    modifier = Modifier.testTag("preview_open_video_audio_only"),
+                )
+            }
+        }
 
         BasicText(
             text = "预览窗格不会自动播放音视频，点击上方按钮开启内置播放器。",

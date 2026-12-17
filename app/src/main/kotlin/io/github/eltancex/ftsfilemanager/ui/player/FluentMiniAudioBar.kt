@@ -127,6 +127,9 @@ fun FluentMiniAudioBar(
                         state.errorMessage != null -> state.errorMessage
                         state.statusNote != null -> state.statusNote
                         state.isLoading -> "正在加载…"
+                        state.isCurrentTrackVideoAudioOnly && state.displaySubtitle.isNotBlank() ->
+                            "视频音轨 · ${state.displaySubtitle}"
+                        state.isCurrentTrackVideoAudioOnly -> "视频音轨 · 点击展开播放器"
                         state.displaySubtitle.isNotBlank() -> state.displaySubtitle
                         else -> "点击展开播放器"
                     }
@@ -141,7 +144,7 @@ fun FluentMiniAudioBar(
                 }
             }
 
-            // Playback time & speed indicator
+            // Playback time, speed, relative volume & mixing indicator
             val timeSummary = buildString {
                 append(AudioTimeFormat.formatDuration(state.positionMs))
                 append(" / ")
@@ -149,6 +152,14 @@ fun FluentMiniAudioBar(
                 if (kotlin.math.abs(state.playbackSpeed - 1.0f) > 0.01f) {
                     append(" · ")
                     append(AudioPlaybackSpeed.formatLabel(state.playbackSpeed))
+                }
+                if (state.isMuted || state.relativeVolume <= 0.001f) {
+                    append(" · 静音")
+                } else if (state.displayedVolumePercent < 100) {
+                    append(" · 音量 ${state.displayedVolumePercent}%")
+                }
+                if (state.allowConcurrentPlayback) {
+                    append(" · 混音")
                 }
             }
             BasicText(

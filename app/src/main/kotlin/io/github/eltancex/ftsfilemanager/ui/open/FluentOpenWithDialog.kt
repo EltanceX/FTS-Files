@@ -158,6 +158,14 @@ fun FluentOpenWithDialog(
                         icon = FluentIcon.VideoFilm,
                     ),
                 )
+                add(
+                    BuiltInOptionUi(
+                        target = BuiltInOpenTarget.AUDIO_PLAYER,
+                        title = "内置音乐播放器（仅播音频）",
+                        subtitle = "禁用视频画面、仅解码音轨后台播放，支持收起至迷你条与独立音量",
+                        icon = FluentIcon.MusicNote,
+                    ),
+                )
             }
             if (ArchiveFormat.isSupportedArchive(entry.name)) {
                 add(

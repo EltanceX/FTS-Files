@@ -5,6 +5,7 @@ import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 enum class AudioRepeatMode(val label: String) {
@@ -57,23 +58,66 @@ sealed interface PreviousTrackAction {
     data class SwitchTo(val index: Int) : PreviousTrackAction
 }
 
+/**
+ * Pure, JVM-testable relative volume & concurrent playback focus math for [BuiltInAudioController].
+ */
+object AudioVolumeAndFocusMath {
+    const val DEFAULT_RELATIVE_VOLUME = 1.0f
+    const val DUCK_MULTIPLIER = 0.25f
+    const val VOLUME_STEP = 0.05f
+
+    fun clampRelativeVolume(volume: Float): Float =
+        if (volume.isFinite()) volume.coerceIn(0f, 1f) else DEFAULT_RELATIVE_VOLUME
+
+    fun computeEffectiveVolume(
+        relativeVolume: Float,
+        isMuted: Boolean,
+        isDucked: Boolean,
+    ): Float {
+        if (isMuted) return 0f
+        val base = clampRelativeVolume(relativeVolume)
+        return (base * if (isDucked) DUCK_MULTIPLIER else 1f).coerceIn(0f, 1f)
+    }
+
+    fun formatVolumePercent(relativeVolume: Float, isMuted: Boolean): String {
+        val displayed = if (isMuted) 0f else clampRelativeVolume(relativeVolume)
+        return "${(displayed * 100f).roundToInt()}%"
+    }
+
+    fun shouldRequestSystemAudioFocus(allowConcurrentPlayback: Boolean): Boolean =
+        !allowConcurrentPlayback
+
+    fun shouldReactToSystemAudioFocusChange(allowConcurrentPlayback: Boolean): Boolean =
+        !allowConcurrentPlayback
+}
+
 object AudioQueueLogic {
     const val RESTART_THRESHOLD_MS = 3_000L
 
     /**
-     * Builds the playable sibling audio queue from [siblingEntries] while preserving their
-     * current directory sort order and guaranteeing [target] is included.
+     * Builds the playable sibling queue from [siblingEntries] while preserving their current
+     * directory sort order and guaranteeing [target] is included.
+     *
+     * When [includeVideos] is true (automatically enabled when [target] is a video opened in
+     * audio-only mode), both audio and video files in the same directory join the queue so mixed
+     * music/MV folders play seamlessly in sequence.
      */
     fun buildSiblingAudioQueue(
         target: FsEntry,
         siblingEntries: List<FsEntry>,
+        includeVideos: Boolean = BuiltInFileRouter.isVideoFileName(target.name),
     ): Pair<List<FsEntry>, Int> {
-        val audioFiles = siblingEntries.filter { !it.isDirectory && BuiltInFileRouter.isAudioFileName(it.name) }
-        val existingIdx = audioFiles.indexOfFirst { it.path == target.path }
+        val mediaFiles = siblingEntries.filter { entry ->
+            !entry.isDirectory && (
+                BuiltInFileRouter.isAudioFileName(entry.name) ||
+                    (includeVideos && BuiltInFileRouter.isVideoFileName(entry.name))
+                )
+        }
+        val existingIdx = mediaFiles.indexOfFirst { it.path == target.path }
         return if (existingIdx >= 0) {
-            audioFiles to existingIdx
+            mediaFiles to existingIdx
         } else {
-            val combined = listOf(target) + audioFiles
+            val combined = listOf(target) + mediaFiles
             combined to 0
         }
     }
@@ -179,11 +223,24 @@ data class AudioPlayerUiState(
     val durationMs: Long = 0L,
     val repeatMode: AudioRepeatMode = AudioRepeatMode.LIST_LOOP,
     val playbackSpeed: Float = 1.0f,
+    val relativeVolume: Float = AudioVolumeAndFocusMath.DEFAULT_RELATIVE_VOLUME,
+    val isMuted: Boolean = false,
+    val allowConcurrentPlayback: Boolean = false,
+    val isStreamingRemote: Boolean = false,
     val errorMessage: String? = null,
     val statusNote: String? = null,
 ) {
     val currentEntry: FsEntry?
         get() = queue.getOrNull(currentIndex)
+
+    val isCurrentTrackVideoAudioOnly: Boolean
+        get() = currentEntry?.let { BuiltInFileRouter.isVideoFileName(it.name) } == true
+
+    val displayedVolumeFraction: Float
+        get() = if (isMuted) 0f else AudioVolumeAndFocusMath.clampRelativeVolume(relativeVolume)
+
+    val displayedVolumePercent: Int
+        get() = (displayedVolumeFraction * 100f).roundToInt()
 
     val displayTitle: String
         get() = metadata?.title?.takeIf { it.isNotBlank() }
