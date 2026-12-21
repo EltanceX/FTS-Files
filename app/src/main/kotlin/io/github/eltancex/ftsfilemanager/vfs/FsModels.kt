@@ -62,7 +62,8 @@ data class FsEntry(
                     FileIconCategory.ARCHIVE
                 "png", "jpg", "jpeg", "jfif", "webp", "svg", "gif", "bmp", "heic", "heif", "avif", "ico" ->
                     FileIconCategory.IMAGE
-                "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr", "mid", "midi", "mka", "weba", "wma", "alac", "ape", "aiff", "aif" ->
+                "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr",
+                "mid", "midi", "rmi", "smf", "mka", "weba", "wma", "alac", "ape", "aiff", "aif" ->
                     FileIconCategory.AUDIO
                 "mp4", "mkv", "mov", "webm", "avi", "flv", "wmv", "m4v", "ts", "m2ts", "3gp", "3gpp", "mpg", "mpeg", "rmvb", "vob" ->
                     FileIconCategory.VIDEO

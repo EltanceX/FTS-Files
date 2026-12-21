@@ -363,6 +363,7 @@ fun ExplorerScreen(
             remoteManager = remoteManager,
             initialAllowConcurrentPlayback = settings.allowConcurrentAudioPlayback,
             initialRelativeVolume = settings.audioRelativeVolume,
+            initialMidiSoundFontPath = settings.midiSoundFontPath,
             onPersistAudioSettings = { allowConcurrent, relativeVol ->
                 onUpdateSettings { cur ->
                     cur.copy(
@@ -371,7 +372,15 @@ fun ExplorerScreen(
                     )
                 }
             },
+            onPersistMidiSoundFontPath = { sf2Path ->
+                onUpdateSettings { cur ->
+                    cur.copy(midiSoundFontPath = sf2Path)
+                }
+            },
         )
+    }
+    LaunchedEffect(settings.midiSoundFontPath) {
+        audioController.syncExternalMidiSoundFontPath(settings.midiSoundFontPath)
     }
     DisposableEffect(audioController) {
         onDispose { audioController.dispose() }
@@ -1785,6 +1794,26 @@ fun ExplorerScreen(
                                             onClick = { controller.openCreateShortcutDialog(menuReq.entry, menuReq.pane) },
                                         ),
                                     )
+                                    if (!menuReq.entry.isDirectory &&
+                                        BuiltInFileRouter.isSoundFontFileName(menuReq.entry.name) &&
+                                        menuTab.backend == AccessBackend.ORDINARY
+                                    ) {
+                                        add(
+                                            FluentMenuEntry(
+                                                id = "ctx_set_midi_sf2",
+                                                label = "设为 MIDI 音色库 (.sf2)",
+                                                icon = FluentIcon.MusicNote,
+                                                onClick = {
+                                                    audioController.setMidiSoundFontPath(
+                                                        path = menuReq.entry.path,
+                                                        persist = true,
+                                                    ) { _, msg ->
+                                                        controller.showInfo(msg)
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    }
                                     add(
                                         FluentMenuEntry(
                                             id = "ctx_pack_archive",
@@ -2674,6 +2703,7 @@ fun ExplorerScreen(
                 onToggleMute = audioController::toggleMute,
                 onAdjustRelativeVolume = audioController::adjustRelativeVolume,
                 onSetAllowConcurrentPlayback = audioController::setAllowConcurrentPlayback,
+                onSelectMidiSoundFont = { path -> audioController.setMidiSoundFontPath(path, persist = true) },
                 onSelectQueueIndex = audioController::playQueueIndex,
                 onClearStatusNote = audioController::clearStatusNote,
                 onMinimize = audioController::minimize,

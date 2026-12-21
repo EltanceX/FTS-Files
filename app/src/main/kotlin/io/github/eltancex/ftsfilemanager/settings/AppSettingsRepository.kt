@@ -152,6 +152,7 @@ class AppSettingsRepository(
                 ?.takeIf { it.isFinite() }
                 ?.coerceIn(0f, 1f)
                 ?: 1.0f,
+            midiSoundFontPath = (map["midiSoundFontPath"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
             leftSidebarWidthDp = (map["leftSidebarWidthDp"] as? Number)?.toFloat()
                 ?.let(PaneLayoutBounds::clampLeftSidebarWidth)
                 ?: PaneLayoutBounds.DEFAULT_LEFT_SIDEBAR_DP,
@@ -182,6 +183,7 @@ class AppSettingsRepository(
             put("openVideoWithBuiltInPlayer", s.openVideoWithBuiltInPlayer)
             put("allowConcurrentAudioPlayback", s.allowConcurrentAudioPlayback)
             put("audioRelativeVolume", s.audioRelativeVolume.coerceIn(0f, 1f).toDouble())
+            put("midiSoundFontPath", s.midiSoundFontPath?.trim()?.takeIf { it.isNotEmpty() })
             put("leftSidebarWidthDp", PaneLayoutBounds.clampLeftSidebarWidth(s.leftSidebarWidthDp).toDouble())
             put("detailsPaneWidthDp", PaneLayoutBounds.clampDetailsPaneWidth(s.detailsPaneWidthDp).toDouble())
             put(

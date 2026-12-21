@@ -8,6 +8,9 @@
 -keep class io.github.eltancex.ftsfilemanager.nativebridge.NativePtyBridge {
     native <methods>;
 }
+-keep class io.github.eltancex.ftsfilemanager.nativebridge.NativeMidiSynth {
+    native <methods>;
+}
 
 # Keep AIDL IPC interfaces and privileged Root / Shizuku services
 -keep class io.github.eltancex.ftsfilemanager.ipc.** { *; }

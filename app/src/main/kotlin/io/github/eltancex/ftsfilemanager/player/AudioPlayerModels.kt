@@ -205,6 +205,11 @@ data class AudioTrackMetadata(
     val bitrateBps: Int? = null,
     val sampleRateHz: Int? = null,
     val mimeType: String? = null,
+    val midiFormat: Int? = null,
+    val midiTrackCount: Int? = null,
+    val midiBpm: Int? = null,
+    val midiNoteCount: Int? = null,
+    val midiTechSummary: String? = null,
 )
 
 data class AudioPlayerUiState(
@@ -227,6 +232,10 @@ data class AudioPlayerUiState(
     val isMuted: Boolean = false,
     val allowConcurrentPlayback: Boolean = false,
     val isStreamingRemote: Boolean = false,
+    val midiSoundFontPath: String? = null,
+    val activeMidiEngineBadge: String? = null,
+    val activeMidiEngineDetail: String? = null,
+    val activeMidiSupportsSpeed: Boolean = true,
     val errorMessage: String? = null,
     val statusNote: String? = null,
 ) {
@@ -235,6 +244,9 @@ data class AudioPlayerUiState(
 
     val isCurrentTrackVideoAudioOnly: Boolean
         get() = currentEntry?.let { BuiltInFileRouter.isVideoFileName(it.name) } == true
+
+    val isCurrentTrackMidi: Boolean
+        get() = currentEntry?.let { BuiltInFileRouter.isMidiFileName(it.name) } == true
 
     val displayedVolumeFraction: Float
         get() = if (isMuted) 0f else AudioVolumeAndFocusMath.clampRelativeVolume(relativeVolume)

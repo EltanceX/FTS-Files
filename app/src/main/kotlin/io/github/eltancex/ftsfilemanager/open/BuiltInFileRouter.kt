@@ -64,7 +64,12 @@ object BuiltInFileRouter {
     )
 
     private val audioExtensions: Set<String> = setOf(
-        "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr", "mid", "midi", "mka", "weba", "aiff", "aif",
+        "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr",
+        "mid", "midi", "rmi", "smf", "mka", "weba", "aiff", "aif",
+    )
+
+    private val midiExtensions: Set<String> = setOf(
+        "mid", "midi", "rmi", "smf",
     )
 
     private val videoExtensions: Set<String> = setOf(
@@ -102,6 +107,16 @@ object BuiltInFileRouter {
         if (dotIndex <= 0 || dotIndex >= lower.lastIndex) return false
         return lower.substring(dotIndex + 1) in audioExtensions
     }
+
+    fun isMidiFileName(fileName: String): Boolean {
+        val lower = fileName.trim().lowercase(Locale.ROOT)
+        val dotIndex = lower.lastIndexOf('.')
+        if (dotIndex <= 0 || dotIndex >= lower.lastIndex) return false
+        return lower.substring(dotIndex + 1) in midiExtensions
+    }
+
+    fun isSoundFontFileName(fileName: String): Boolean =
+        fileName.trim().endsWith(".sf2", ignoreCase = true)
 
     fun isVideoFileName(fileName: String): Boolean {
         val lower = fileName.trim().lowercase(Locale.ROOT)

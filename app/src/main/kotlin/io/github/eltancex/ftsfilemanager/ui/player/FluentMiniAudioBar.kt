@@ -127,6 +127,11 @@ fun FluentMiniAudioBar(
                         state.errorMessage != null -> state.errorMessage
                         state.statusNote != null -> state.statusNote
                         state.isLoading -> "正在加载…"
+                        state.isCurrentTrackMidi -> {
+                            val badge = state.activeMidiEngineBadge ?: "MIDI"
+                            val detail = state.metadata?.midiTechSummary ?: state.displaySubtitle
+                            if (detail.isNotBlank()) "$badge · $detail" else badge
+                        }
                         state.isCurrentTrackVideoAudioOnly && state.displaySubtitle.isNotBlank() ->
                             "视频音轨 · ${state.displaySubtitle}"
                         state.isCurrentTrackVideoAudioOnly -> "视频音轨 · 点击展开播放器"

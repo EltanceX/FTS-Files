@@ -27,6 +27,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
+import io.github.eltancex.ftsfilemanager.nativebridge.NativeMidiSynth
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
 import io.github.eltancex.ftsfilemanager.open.RemoteStreamProvider
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
@@ -47,7 +48,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
 import kotlin.math.roundToInt
 
 /**
@@ -70,7 +74,9 @@ class BuiltInAudioController(
     private val remoteManager: RemoteConnectionManager? = null,
     initialAllowConcurrentPlayback: Boolean = false,
     initialRelativeVolume: Float = AudioVolumeAndFocusMath.DEFAULT_RELATIVE_VOLUME,
+    initialMidiSoundFontPath: String? = null,
     private val onPersistAudioSettings: ((allowConcurrentPlayback: Boolean, relativeVolume: Float) -> Unit)? = null,
+    private val onPersistMidiSoundFontPath: ((String?) -> Unit)? = null,
 ) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -83,12 +89,16 @@ class BuiltInAudioController(
         AudioPlayerUiState(
             relativeVolume = initialClampedVolume,
             allowConcurrentPlayback = initialAllowConcurrentPlayback,
+            midiSoundFontPath = initialMidiSoundFontPath?.trim()?.takeIf { it.isNotEmpty() },
         ),
     )
     val state: StateFlow<AudioPlayerUiState> = _state.asStateFlow()
 
     private var exoPlayer: ExoPlayer? = null
     private var activeDataSourceFactory: VfsMediaDataSourceFactory? = null
+    private var activeMidiSession: MidiPlaybackSession? = null
+    private var midiLoadJob: Job? = null
+    private var soundFontUpdateJob: Job? = null
     private var metadataJob: Job? = null
     private var tickerJob: Job? = null
     private var loadGeneration = 0
@@ -342,6 +352,30 @@ class BuiltInAudioController(
         val cur = _state.value
         if (!cur.isActive) return
         if (cur.isLoading) return
+
+        val midi = activeMidiSession
+        if (midi != null) {
+            if (!cur.isPrepared || cur.errorMessage != null) {
+                if (cur.currentIndex in cur.queue.indices) {
+                    loadAndPlayIndex(cur.currentIndex, autoPlay = true)
+                }
+                return
+            }
+            if (midi.isEnded) {
+                midi.seekTo(0L)
+                _state.update { it.copy(positionMs = 0L) }
+                startPlaybackInternal(clearNote = true)
+                return
+            }
+            if (cur.isPlaying || midi.isPlaying) {
+                pausedByTransientFocus = false
+                pauseInternal(statusNote = null)
+            } else {
+                startPlaybackInternal(clearNote = true)
+            }
+            return
+        }
+
         val player = exoPlayer
         if (player == null || !cur.isPrepared || cur.errorMessage != null) {
             if (cur.currentIndex in cur.queue.indices) {
@@ -366,9 +400,15 @@ class BuiltInAudioController(
     fun seekTo(targetMs: Long) {
         if (disposed) return
         val cur = _state.value
-        val player = exoPlayer ?: return
         if (!cur.isPrepared) return
         val clamped = if (cur.durationMs > 0L) targetMs.coerceIn(0L, cur.durationMs) else targetMs.coerceAtLeast(0L)
+        val midi = activeMidiSession
+        if (midi != null) {
+            runCatching { midi.seekTo(clamped) }
+            _state.update { it.copy(positionMs = clamped) }
+            return
+        }
+        val player = exoPlayer ?: return
         runCatching { player.seekTo(clamped) }
         _state.update { it.copy(positionMs = clamped) }
     }
@@ -376,7 +416,9 @@ class BuiltInAudioController(
     fun seekRelative(deltaMs: Long) {
         val cur = _state.value
         if (!cur.isPrepared) return
-        val basePos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: cur.positionMs
+        val basePos = activeMidiSession?.currentPositionMs
+            ?: exoPlayer?.currentPosition?.coerceAtLeast(0L)
+            ?: cur.positionMs
         seekTo(basePos + deltaMs)
     }
 
@@ -433,8 +475,118 @@ class BuiltInAudioController(
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.5f)
+        val midi = activeMidiSession
+        if (midi != null) {
+            val applied = midi.setPlaybackSpeed(clamped)
+            if (!applied && kotlin.math.abs(clamped - 1.0f) > 0.01f) {
+                _state.update {
+                    it.copy(
+                        playbackSpeed = 1.0f,
+                        statusNote = "系统 Sonivox MIDI 引擎不支持倍速，配置 .sf2 音色库后支持无变调倍速",
+                    )
+                }
+                return
+            }
+            _state.update { it.copy(playbackSpeed = clamped) }
+            return
+        }
         _state.update { it.copy(playbackSpeed = clamped) }
         exoPlayer?.playbackParameters = PlaybackParameters(clamped)
+    }
+
+    /**
+     * Validates and applies a custom local `.sf2` SoundFont (or `null` to restore built-in
+     * Android Sonivox GM wavetable). If a MIDI track is currently loaded, reloads seamlessly
+     * at the current playback position.
+     */
+    fun setMidiSoundFontPath(
+        path: String?,
+        persist: Boolean = true,
+        onResult: ((ok: Boolean, message: String) -> Unit)? = null,
+    ) {
+        if (disposed) return
+        val normalized = path?.trim()?.takeIf { it.isNotEmpty() }
+        soundFontUpdateJob?.cancel()
+
+        if (normalized == null) {
+            NativeMidiSynth.clearSoundFontCache()
+            val cur = _state.value
+            val wasMidiActive = cur.isActive && cur.isCurrentTrackMidi && cur.currentIndex in cur.queue.indices
+            val resumePos = activeMidiSession?.currentPositionMs ?: cur.positionMs
+            val wasPlaying = cur.isPlaying
+            _state.update {
+                it.copy(
+                    midiSoundFontPath = null,
+                    statusNote = "已切换为系统默认 Sonivox GM 音色",
+                )
+            }
+            if (persist) {
+                onPersistMidiSoundFontPath?.invoke(null)
+            }
+            if (wasMidiActive) {
+                loadAndPlayIndex(cur.currentIndex, autoPlay = wasPlaying, resumePositionMs = resumePos)
+            }
+            onResult?.invoke(true, "已恢复系统默认 Sonivox GM 音色")
+            return
+        }
+
+        soundFontUpdateJob = scope.launch {
+            val (presets, errMsg) = withContext(Dispatchers.IO) {
+                val f = File(normalized)
+                if (!f.isFile || !f.canRead()) {
+                    0 to "找不到或无法读取音色库文件: $normalized"
+                } else if (!BuiltInFileRouter.isSoundFontFileName(f.name)) {
+                    0 to "请选择 .sf2 格式的 SoundFont 2 音色库文件"
+                } else if (!NativeMidiSynth.isNativeLoaded) {
+                    0 to "原生 MIDI 合成库未加载，无法使用自定义 .sf2"
+                } else {
+                    val count = NativeMidiSynth.validateSoundFont(normalized)
+                    if (count > 0) {
+                        count to null
+                    } else {
+                        0 to "无效或损坏的 .sf2 音色库文件: ${f.name}"
+                    }
+                }
+            }
+            if (disposed) return@launch
+            if (presets <= 0 || errMsg != null) {
+                val msg = errMsg ?: "无法加载 .sf2 音色库"
+                _state.update { it.copy(statusNote = msg) }
+                onResult?.invoke(false, msg)
+                return@launch
+            }
+
+            val sf2Name = File(normalized).name
+            val successMsg = "已启用音色库 $sf2Name（$presets 个音色）"
+            val cur = _state.value
+            val wasMidiActive = cur.isActive && cur.isCurrentTrackMidi && cur.currentIndex in cur.queue.indices
+            val resumePos = activeMidiSession?.currentPositionMs ?: cur.positionMs
+            val wasPlaying = cur.isPlaying
+
+            _state.update {
+                it.copy(
+                    midiSoundFontPath = normalized,
+                    statusNote = successMsg,
+                )
+            }
+            if (persist) {
+                onPersistMidiSoundFontPath?.invoke(normalized)
+            }
+            if (wasMidiActive) {
+                loadAndPlayIndex(cur.currentIndex, autoPlay = wasPlaying, resumePositionMs = resumePos)
+            }
+            onResult?.invoke(true, successMsg)
+        }
+    }
+
+    /**
+     * Synchronizes an external settings update (e.g., from Settings dialog) without re-persisting.
+     */
+    fun syncExternalMidiSoundFontPath(path: String?) {
+        if (disposed) return
+        val normalized = path?.trim()?.takeIf { it.isNotEmpty() }
+        if (_state.value.midiSoundFontPath == normalized) return
+        setMidiSoundFontPath(normalized, persist = false)
     }
 
     /**
@@ -564,6 +716,10 @@ class BuiltInAudioController(
 
     fun stopAndRelease() {
         loadGeneration++
+        midiLoadJob?.cancel()
+        midiLoadJob = null
+        soundFontUpdateJob?.cancel()
+        soundFontUpdateJob = null
         metadataJob?.cancel()
         metadataJob = null
         stopTicker()
@@ -573,6 +729,8 @@ class BuiltInAudioController(
         isDucked = false
         releasePlayerResources()
         cleanLegacyAudioCache()
+        SystemSonivoxMidiSession.cleanTempCache(appContext)
+        NativeMidiSynth.clearSoundFontCache()
         val cur = _state.value
         _state.value = AudioPlayerUiState(
             repeatMode = cur.repeatMode,
@@ -580,6 +738,7 @@ class BuiltInAudioController(
             relativeVolume = cur.relativeVolume,
             isMuted = cur.isMuted,
             allowConcurrentPlayback = cur.allowConcurrentPlayback,
+            midiSoundFontPath = cur.midiSoundFontPath,
         )
     }
 
@@ -621,16 +780,36 @@ class BuiltInAudioController(
         return created
     }
 
-    private fun loadAndPlayIndex(index: Int, autoPlay: Boolean) {
+    private fun loadAndPlayIndex(index: Int, autoPlay: Boolean, resumePositionMs: Long = 0L) {
         val cur = _state.value
         val entry = cur.queue.getOrNull(index) ?: return
         val backend = cur.backend
         val gen = ++loadGeneration
+        midiLoadJob?.cancel()
+        midiLoadJob = null
         metadataJob?.cancel()
         metadataJob = null
         stopTicker()
         pausedByTransientFocus = false
         isDucked = false
+
+        releaseActiveMidiSession()
+
+        if (BuiltInFileRouter.isMidiFileName(entry.name)) {
+            runCatching { exoPlayer?.stop() }
+            val prevFactory = activeDataSourceFactory
+            activeDataSourceFactory = null
+            runCatching { prevFactory?.close() }
+            loadMidiTrack(
+                index = index,
+                entry = entry,
+                backend = backend,
+                gen = gen,
+                autoPlay = autoPlay,
+                resumePositionMs = resumePositionMs,
+            )
+            return
+        }
 
         val prevFactory = activeDataSourceFactory
         activeDataSourceFactory = null
@@ -660,6 +839,9 @@ class BuiltInAudioController(
                 positionMs = 0L,
                 durationMs = 0L,
                 isStreamingRemote = factory.isRemoteRandomAccess,
+                activeMidiEngineBadge = null,
+                activeMidiEngineDetail = null,
+                activeMidiSupportsSpeed = true,
                 errorMessage = null,
                 statusNote = null,
             )
@@ -721,7 +903,287 @@ class BuiltInAudioController(
         player.prepare()
     }
 
+    private fun loadMidiTrack(
+        index: Int,
+        entry: FsEntry,
+        backend: AccessBackend,
+        gen: Int,
+        autoPlay: Boolean,
+        resumePositionMs: Long,
+    ) {
+        val fallbackTitle = AudioQueueLogic.displayTitleFallback(entry.name)
+        val sf2Path = _state.value.midiSoundFontPath
+        val desiredSpeed = _state.value.playbackSpeed
+        val effectiveVolume = computeCurrentEffectiveVolume()
+
+        _state.update {
+            it.copy(
+                isActive = true,
+                currentIndex = index,
+                metadata = AudioTrackMetadata(title = fallbackTitle, mimeType = "audio/midi"),
+                albumArt = null,
+                isLoading = true,
+                isPrepared = false,
+                isPlaying = false,
+                positionMs = resumePositionMs.coerceAtLeast(0L),
+                durationMs = 0L,
+                isStreamingRemote = backend.isRemote,
+                activeMidiEngineBadge = if (sf2Path != null) "MIDI · SF2" else "MIDI · 系统音色",
+                activeMidiEngineDetail = if (sf2Path != null) File(sf2Path).name else "内置 Sonivox GM 波表",
+                activeMidiSupportsSpeed = sf2Path != null,
+                errorMessage = null,
+            )
+        }
+
+        midiLoadJob = scope.launch {
+            data class MidiPrepareResult(
+                val session: MidiPlaybackSession?,
+                val smfMeta: SmfMetadata?,
+                val fallbackNote: String?,
+                val error: String?,
+            )
+
+            val result = withContext(Dispatchers.IO) {
+                try {
+                    val rawBytes = readMidiBytes(entry, backend)
+                    val smfMeta = SmfMetadataParser.parse(rawBytes)
+                    val smfBytes = SmfMetadataParser.extractSmfBytes(rawBytes) ?: rawBytes
+
+                    val onMidiCompleted: () -> Unit = {
+                        scope.launch {
+                            if (disposed || gen != loadGeneration) return@launch
+                            stopTicker()
+                            val finalDur = activeMidiSession?.durationMs?.takeIf { it > 0L } ?: _state.value.durationMs
+                            _state.update {
+                                it.copy(
+                                    isPlaying = false,
+                                    positionMs = finalDur,
+                                    durationMs = finalDur,
+                                )
+                            }
+                            nextTrack(fromCompletion = true)
+                        }
+                    }
+                    val onMidiError: (String) -> Unit = { msg ->
+                        scope.launch {
+                            if (disposed || gen != loadGeneration) return@launch
+                            stopTicker()
+                            unregisterNoisyReceiver()
+                            _state.update {
+                                it.copy(
+                                    isLoading = false,
+                                    isPrepared = false,
+                                    isPlaying = false,
+                                    errorMessage = msg,
+                                )
+                            }
+                        }
+                    }
+
+                    var fallbackNote: String? = null
+                    var createdSession: MidiPlaybackSession? = null
+
+                    if (!sf2Path.isNullOrBlank()) {
+                        try {
+                            createdSession = TinySoundFontMidiSession.create(
+                                sf2Path = sf2Path,
+                                smfBytes = smfBytes,
+                                parsedDurationMs = smfMeta.durationMs,
+                                audioAttributes = systemAudioAttributes,
+                                initialVolume = effectiveVolume,
+                                initialSpeed = desiredSpeed,
+                                onCompletion = onMidiCompleted,
+                            )
+                        } catch (sf2Err: Throwable) {
+                            fallbackNote = "自定义 .sf2 不可用，已回退至系统 Sonivox 音色: ${sf2Err.message ?: sf2Err.javaClass.simpleName}"
+                        }
+                    }
+
+                    if (createdSession == null) {
+                        val localDirect = if (
+                            backend == AccessBackend.ORDINARY &&
+                            !PathFormat.isRemotePath(entry.path) &&
+                            !smfMeta.isRiffWrapped
+                        ) {
+                            File(entry.path)
+                        } else {
+                            null
+                        }
+                        createdSession = SystemSonivoxMidiSession.create(
+                            context = appContext,
+                            smfBytes = smfBytes,
+                            localDirectFile = localDirect,
+                            parsedDurationMs = smfMeta.durationMs,
+                            audioAttributes = systemAudioAttributes,
+                            initialVolume = effectiveVolume,
+                            onCompletion = onMidiCompleted,
+                            onError = onMidiError,
+                        )
+                    }
+
+                    if (resumePositionMs > 0L) {
+                        createdSession.seekTo(resumePositionMs)
+                    }
+                    MidiPrepareResult(
+                        session = createdSession,
+                        smfMeta = smfMeta,
+                        fallbackNote = fallbackNote,
+                        error = null,
+                    )
+                } catch (err: Throwable) {
+                    MidiPrepareResult(
+                        session = null,
+                        smfMeta = null,
+                        fallbackNote = null,
+                        error = "MIDI 播放失败: ${err.message ?: err.javaClass.simpleName}",
+                    )
+                }
+            }
+
+            if (disposed || gen != loadGeneration) {
+                result.session?.release()
+                return@launch
+            }
+
+            val session = result.session
+            if (session == null || result.error != null) {
+                _state.update {
+                    it.copy(
+                        isLoading = false,
+                        isPrepared = false,
+                        isPlaying = false,
+                        errorMessage = result.error ?: "无法加载 MIDI 音轨",
+                    )
+                }
+                return@launch
+            }
+
+            activeMidiSession = session
+            val smfMeta = result.smfMeta
+            val durationMs = session.durationMs.coerceAtLeast(smfMeta?.durationMs ?: 0L)
+            val clampedResume = if (durationMs > 0L) {
+                resumePositionMs.coerceIn(0L, durationMs)
+            } else {
+                resumePositionMs.coerceAtLeast(0L)
+            }
+            val effectiveSpeed = if (session.supportsPlaybackSpeed) desiredSpeed else 1.0f
+            val subtitleArtist = smfMeta?.copyright?.takeIf { it.isNotBlank() }
+                ?: smfMeta?.instrumentNames?.take(3)?.joinToString(" / ")?.takeIf { it.isNotBlank() }
+
+            val metadata = AudioTrackMetadata(
+                title = smfMeta?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle,
+                artist = subtitleArtist,
+                album = null,
+                durationMs = durationMs,
+                sampleRateHz = if (session.engineKind == MidiSynthEngineKind.TINY_SOUNDFONT) {
+                    TinySoundFontMidiSession.SAMPLE_RATE_HZ
+                } else {
+                    null
+                },
+                mimeType = "audio/midi",
+                midiFormat = smfMeta?.format?.takeIf { smfMeta.isValidSmf },
+                midiTrackCount = smfMeta?.trackCount?.takeIf { it > 0 },
+                midiBpm = smfMeta?.initialBpm,
+                midiNoteCount = smfMeta?.noteCount?.takeIf { it > 0 },
+                midiTechSummary = smfMeta?.formatTechSummary() ?: "MIDI",
+            )
+
+            _state.update {
+                it.copy(
+                    metadata = metadata,
+                    isLoading = false,
+                    isPrepared = true,
+                    isPlaying = false,
+                    durationMs = durationMs,
+                    positionMs = clampedResume,
+                    playbackSpeed = effectiveSpeed,
+                    activeMidiEngineBadge = session.engineBadgeLabel,
+                    activeMidiEngineDetail = session.engineDetailLabel,
+                    activeMidiSupportsSpeed = session.supportsPlaybackSpeed,
+                    errorMessage = null,
+                    statusNote = result.fallbackNote ?: it.statusNote,
+                )
+            }
+
+            if (autoPlay) {
+                startPlaybackInternal(clearNote = result.fallbackNote == null)
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun readMidiBytes(entry: FsEntry, backend: AccessBackend): ByteArray {
+        val stream = when {
+            backend == AccessBackend.ORDINARY && !PathFormat.isRemotePath(entry.path) -> {
+                val file = File(entry.path)
+                if (!file.isFile || !file.canRead()) {
+                    throw IOException("无法读取本地 MIDI 文件: ${entry.path}")
+                }
+                if (file.length() > MAX_MIDI_FILE_BYTES) {
+                    throw IOException("MIDI 文件超过 16 MiB 安全读取上限")
+                }
+                FileInputStream(file)
+            }
+            backend.isPrivileged -> {
+                val pfd = privilegedManager?.serviceFor(backend)?.openFileRead(entry.path)
+                    ?: throw IOException("${backend.displayLabel} 未连接或无法打开 MIDI 文件")
+                ParcelFileDescriptor.AutoCloseInputStream(pfd)
+            }
+            else -> {
+                resolveOps(backend).openInputStream(entry.path)
+            }
+        }
+
+        stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n.toLong()
+                if (total > MAX_MIDI_FILE_BYTES) {
+                    throw IOException("MIDI 文件超过 16 MiB 安全读取上限")
+                }
+                out.write(buf, 0, n)
+            }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) {
+                throw IOException("MIDI 文件为空")
+            }
+            return bytes
+        }
+    }
+
     private fun startPlaybackInternal(clearNote: Boolean) {
+        val midi = activeMidiSession
+        if (midi != null) {
+            if (!_state.value.isPrepared) return
+            val needFocus = AudioVolumeAndFocusMath.shouldRequestSystemAudioFocus(_state.value.allowConcurrentPlayback)
+            if (needFocus && !requestAudioFocus()) {
+                _state.update {
+                    it.copy(
+                        isPlaying = false,
+                        statusNote = "无法获取系统音频焦点（可能正在通话），已保持暂停",
+                    )
+                }
+                return
+            }
+            registerNoisyReceiver()
+            applyEffectiveVolume()
+            midi.setPlaybackSpeed(_state.value.playbackSpeed)
+            midi.play()
+            _state.update {
+                it.copy(
+                    isPlaying = true,
+                    statusNote = if (clearNote) null else it.statusNote,
+                    errorMessage = null,
+                )
+            }
+            startTicker()
+            return
+        }
+
         val player = exoPlayer ?: return
         if (!_state.value.isPrepared && player.playbackState != Player.STATE_READY) return
 
@@ -751,6 +1213,21 @@ class BuiltInAudioController(
     }
 
     private fun pauseInternal(statusNote: String?) {
+        val midi = activeMidiSession
+        if (midi != null) {
+            midi.pause()
+            stopTicker()
+            unregisterNoisyReceiver()
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    positionMs = midi.currentPositionMs.coerceAtLeast(0L),
+                    statusNote = statusNote ?: it.statusNote,
+                )
+            }
+            return
+        }
+
         exoPlayer?.playWhenReady = false
         stopTicker()
         unregisterNoisyReceiver()
@@ -763,13 +1240,18 @@ class BuiltInAudioController(
         }
     }
 
-    private fun applyEffectiveVolume() {
+    private fun computeCurrentEffectiveVolume(): Float {
         val st = _state.value
-        val effective = AudioVolumeAndFocusMath.computeEffectiveVolume(
+        return AudioVolumeAndFocusMath.computeEffectiveVolume(
             relativeVolume = st.relativeVolume,
             isMuted = st.isMuted,
             isDucked = isDucked && !st.allowConcurrentPlayback,
         )
+    }
+
+    private fun applyEffectiveVolume() {
+        val effective = computeCurrentEffectiveVolume()
+        runCatching { activeMidiSession?.setVolume(effective) }
         runCatching { exoPlayer?.volume = effective }
     }
 
@@ -777,6 +1259,22 @@ class BuiltInAudioController(
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (isActive && !disposed) {
+                val midi = activeMidiSession
+                if (midi != null && _state.value.isPrepared && _state.value.isPlaying) {
+                    val pos = runCatching { midi.currentPositionMs.coerceAtLeast(0L) }.getOrNull()
+                    if (pos != null) {
+                        val dur = midi.durationMs.takeIf { it > 0L } ?: _state.value.durationMs
+                        _state.update { st ->
+                            st.copy(
+                                positionMs = if (dur > 0L) pos.coerceAtMost(dur) else pos,
+                                durationMs = dur.coerceAtLeast(0L),
+                            )
+                        }
+                    }
+                    delay(TICK_INTERVAL_MS)
+                    continue
+                }
+
                 val player = exoPlayer
                 if (player != null && _state.value.isPrepared && _state.value.isPlaying) {
                     val pos = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrNull()
@@ -836,7 +1334,14 @@ class BuiltInAudioController(
         runCatching { appContext.unregisterReceiver(becomingNoisyReceiver) }
     }
 
+    private fun releaseActiveMidiSession() {
+        val midi = activeMidiSession
+        activeMidiSession = null
+        runCatching { midi?.release() }
+    }
+
     private fun releasePlayerResources() {
+        releaseActiveMidiSession()
         val player = exoPlayer
         exoPlayer = null
         if (player != null) {
@@ -976,6 +1481,7 @@ class BuiltInAudioController(
     companion object {
         private const val TICK_INTERVAL_MS = 250L
         private const val MAX_COVER_ART_PX = 320
+        private const val MAX_MIDI_FILE_BYTES = 16L * 1024L * 1024L
         private const val LEGACY_REMOTE_AUDIO_CACHE_DIR = "fts_audio_cache"
     }
 }

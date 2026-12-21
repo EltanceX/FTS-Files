@@ -47,6 +47,7 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIconButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentSwitch
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentThemeAccessor
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
+import io.github.eltancex.ftsfilemanager.ui.player.FluentSoundFontPickerDialog
 import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 
 private const val ONE_MIB = 1024L * 1024L
@@ -106,6 +107,7 @@ fun FluentSettingsDialog(
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
     var subPage by remember { mutableStateOf(SettingsSubPage.MAIN) }
+    var showSoundFontPicker by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
     LaunchedEffect(subPage) {
@@ -377,13 +379,58 @@ fun FluentSettingsDialog(
 
                 SettingsSwitchRow(
                     title = "音频文件默认启动内置音乐播放器",
-                    subtitle = "打开 MP3 / FLAC / M4A / AAC / OGG / WAV / OPUS 等音频时直接使用内置播放器，支持收起至底部迷你条边浏览边播。",
+                    subtitle = "打开 MP3 / FLAC / M4A / AAC / OGG / WAV / OPUS / MIDI (.mid/.midi/.rmi/.smf) 等音频时直接使用内置播放器，支持收起至底部迷你条边浏览边播。",
                     checked = settings.openAudioWithBuiltInPlayer,
                     switchTag = "settings_switch_audio_player",
                     onCheckedChange = { enabled ->
                         onUpdateSettings { it.copy(openAudioWithBuiltInPlayer = enabled) }
                     },
                 )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        BasicText(
+                            text = "MIDI 合成音色库 (.sf2)",
+                            style = typography.captionStrong.copy(color = colors.textPrimary),
+                        )
+                        BasicText(
+                            text = if (settings.midiSoundFontPath.isNullOrBlank()) {
+                                "当前：系统默认 Sonivox GM 波表（零体积）；可选指定本地 .sf2 启用 TinySoundFont 高保真与倍速合成"
+                            } else {
+                                "当前：${java.io.File(settings.midiSoundFontPath).name}（${settings.midiSoundFontPath}）"
+                            },
+                            style = typography.caption.copy(color = colors.textSecondary),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("settings_midi_sf2_summary"),
+                        )
+                    }
+                    if (!settings.midiSoundFontPath.isNullOrBlank()) {
+                        FluentButton(
+                            label = "恢复默认",
+                            variant = FluentButtonVariant.SUBTLE,
+                            onClick = {
+                                onUpdateSettings { it.copy(midiSoundFontPath = null) }
+                            },
+                            modifier = Modifier.testTag("settings_midi_sf2_reset_btn"),
+                        )
+                    }
+                    FluentButton(
+                        label = if (settings.midiSoundFontPath.isNullOrBlank()) "配置 .sf2" else "更换 .sf2",
+                        variant = FluentButtonVariant.STANDARD,
+                        onClick = { showSoundFontPicker = true },
+                        modifier = Modifier.testTag("settings_midi_sf2_btn"),
+                    )
+                }
 
                 FluentHorizontalDivider()
 
@@ -588,6 +635,16 @@ fun FluentSettingsDialog(
                 }
             }
         }
+    }
+
+    if (showSoundFontPicker) {
+        FluentSoundFontPickerDialog(
+            currentSoundFontPath = settings.midiSoundFontPath,
+            onSelectSoundFont = { path ->
+                onUpdateSettings { it.copy(midiSoundFontPath = path) }
+            },
+            onDismiss = { showSoundFontPicker = false },
+        )
     }
 }
 

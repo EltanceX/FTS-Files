@@ -97,6 +97,7 @@ fun FluentMusicPlayerDialog(
     onToggleMute: () -> Unit,
     onAdjustRelativeVolume: (Float) -> Unit,
     onSetAllowConcurrentPlayback: (Boolean) -> Unit,
+    onSelectMidiSoundFont: (String?) -> Unit = {},
     onSelectQueueIndex: (Int) -> Unit,
     onClearStatusNote: () -> Unit,
     onMinimize: () -> Unit,
@@ -106,6 +107,7 @@ fun FluentMusicPlayerDialog(
     val typography = FluentThemeAccessor.typography
     val focusRequester = remember { FocusRequester() }
     var showQueue by remember { mutableStateOf(state.queue.size > 1) }
+    var showSoundFontPicker by remember { mutableStateOf(false) }
     val queueListState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
@@ -295,6 +297,8 @@ fun FluentMusicPlayerDialog(
                             onCommitRelativeVolume = onCommitRelativeVolume,
                             onToggleMute = onToggleMute,
                             onSetAllowConcurrentPlayback = onSetAllowConcurrentPlayback,
+                            onOpenSoundFontPicker = { showSoundFontPicker = true },
+                            onResetSoundFont = { onSelectMidiSoundFont(null) },
                             onClearStatusNote = onClearStatusNote,
                             modifier = Modifier
                                 .weight(1.25f)
@@ -330,6 +334,8 @@ fun FluentMusicPlayerDialog(
                             onCommitRelativeVolume = onCommitRelativeVolume,
                             onToggleMute = onToggleMute,
                             onSetAllowConcurrentPlayback = onSetAllowConcurrentPlayback,
+                            onOpenSoundFontPicker = { showSoundFontPicker = true },
+                            onResetSoundFont = { onSelectMidiSoundFont(null) },
                             onClearStatusNote = onClearStatusNote,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -354,6 +360,15 @@ fun FluentMusicPlayerDialog(
             }
         }
     }
+
+    if (showSoundFontPicker) {
+        FluentSoundFontPickerDialog(
+            currentSoundFontPath = state.midiSoundFontPath,
+            extraScanDirectories = listOfNotNull(state.sourceDirectoryPath.takeIf { it.isNotBlank() }),
+            onSelectSoundFont = onSelectMidiSoundFont,
+            onDismiss = { showSoundFontPicker = false },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -372,6 +387,8 @@ private fun NowPlayingSection(
     onCommitRelativeVolume: () -> Unit,
     onToggleMute: () -> Unit,
     onSetAllowConcurrentPlayback: (Boolean) -> Unit,
+    onOpenSoundFontPicker: () -> Unit,
+    onResetSoundFont: () -> Unit,
     onClearStatusNote: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -379,12 +396,13 @@ private fun NowPlayingSection(
     val typography = FluentThemeAccessor.typography
     val curEntry = state.currentEntry
     val techSummary = remember(curEntry?.extensionLower, state.metadata) {
-        AudioQueueLogic.formatTechSummary(
-            extension = curEntry?.extensionLower.orEmpty(),
-            mimeType = state.metadata?.mimeType,
-            bitrateBps = state.metadata?.bitrateBps,
-            sampleRateHz = state.metadata?.sampleRateHz,
-        )
+        state.metadata?.midiTechSummary?.takeIf { it.isNotBlank() }
+            ?: AudioQueueLogic.formatTechSummary(
+                extension = curEntry?.extensionLower.orEmpty(),
+                mimeType = state.metadata?.mimeType,
+                bitrateBps = state.metadata?.bitrateBps,
+                sampleRateHz = state.metadata?.sampleRateHz,
+            )
     }
 
     Column(
@@ -449,6 +467,14 @@ private fun NowPlayingSection(
                             background = colors.audioRose.copy(alpha = if (colors.isDark) 0.28f else 0.16f),
                             foreground = colors.audioRose,
                             modifier = Modifier.testTag("audio_video_only_badge"),
+                        )
+                    }
+                    if (state.isCurrentTrackMidi) {
+                        FluentBadge(
+                            text = state.activeMidiEngineBadge ?: "MIDI · 系统音色",
+                            background = colors.audioRose.copy(alpha = if (colors.isDark) 0.28f else 0.16f),
+                            foreground = colors.audioRose,
+                            modifier = Modifier.testTag("audio_midi_engine_badge"),
                         )
                     }
                     FluentBadge(
@@ -680,6 +706,48 @@ private fun NowPlayingSection(
                     contentDescription = "允许与其他应用同时播放",
                     modifier = Modifier.testTag("audio_concurrent_switch"),
                 )
+            }
+
+            if (state.isCurrentTrackMidi) {
+                FluentHorizontalDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                    ) {
+                        BasicText(
+                            text = "MIDI 合成音色库 (.sf2)",
+                            style = typography.captionStrong.copy(color = colors.textPrimary),
+                        )
+                        BasicText(
+                            text = state.activeMidiEngineDetail ?: "内置 Sonivox GM 波表",
+                            style = typography.micro.copy(color = colors.textSecondary),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("audio_midi_engine_detail"),
+                        )
+                    }
+                    if (!state.midiSoundFontPath.isNullOrBlank()) {
+                        FluentButton(
+                            label = "恢复默认",
+                            variant = FluentButtonVariant.SUBTLE,
+                            onClick = onResetSoundFont,
+                            modifier = Modifier.testTag("audio_midi_sf2_reset_btn"),
+                        )
+                    }
+                    FluentButton(
+                        label = if (state.midiSoundFontPath.isNullOrBlank()) "配置 .sf2" else "更换 .sf2",
+                        variant = FluentButtonVariant.STANDARD,
+                        onClick = onOpenSoundFontPicker,
+                        modifier = Modifier.testTag("audio_midi_sf2_btn"),
+                    )
+                }
             }
         }
 
