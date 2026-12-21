@@ -1,6 +1,10 @@
 package io.github.eltancex.ftsfilemanager.ui.explorer
 
+import io.github.eltancex.ftsfilemanager.archive.ArchiveEngine
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
+import io.github.eltancex.ftsfilemanager.archive.ArchiveListing
+import io.github.eltancex.ftsfilemanager.archive.ArchiveMetadataFormatter
+import io.github.eltancex.ftsfilemanager.archive.ArchiveSortField
 import io.github.eltancex.ftsfilemanager.diagnostics.DiagnosticErrorSnapshot
 import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.jobs.BatchRenameRecord
@@ -49,6 +53,34 @@ enum class PaneId {
     SECONDARY,
 }
 
+data class ArchivePaneSession(
+    val archivePath: String,
+    val archiveName: String,
+    val archiveBackend: AccessBackend,
+    val archiveFileSizeBytes: Long,
+    val format: ArchiveFormat,
+    val isReadOnlyMount: Boolean,
+    val virtualDir: String = "",
+    val listing: ArchiveListing? = null,
+    val isLoading: Boolean = true,
+    val loadError: String? = null,
+    val password: String? = null,
+    val passwordPromptRequired: Boolean = false,
+    val sortField: ArchiveSortField = ArchiveSortField.NAME,
+    val sortDirection: SortDirection = SortDirection.ASC,
+    val selectedVirtualPaths: Set<String> = emptySet(),
+    val filterQuery: String = "",
+    val reloadToken: Int = 0,
+) {
+    val isMutableZip: Boolean
+        get() = ArchiveMetadataFormatter.isMutableZipArchive(
+            archivePath = archivePath,
+            format = format,
+            isSplitArchive = listing?.isSplitArchive == true,
+            isReadOnlyMount = isReadOnlyMount,
+        )
+}
+
 data class TabState(
     val id: String,
     val title: String,
@@ -73,10 +105,12 @@ data class TabState(
     val allowsRootFallback: Boolean = false,
     val totalSpaceBytes: Long = -1L,
     val availableSpaceBytes: Long = -1L,
+    val archiveSession: ArchivePaneSession? = null,
 ) {
-    val canGoBack: Boolean get() = backStack.isNotEmpty()
-    val canGoForward: Boolean get() = forwardStack.isNotEmpty()
-    val canGoUp: Boolean get() = PathFormat.canGoUp(path)
+    val isArchiveView: Boolean get() = archiveSession != null
+    val canGoBack: Boolean get() = archiveSession != null || backStack.isNotEmpty()
+    val canGoForward: Boolean get() = archiveSession == null && forwardStack.isNotEmpty()
+    val canGoUp: Boolean get() = archiveSession != null || PathFormat.canGoUp(path)
 
     val selectedEntries: List<FsEntry>
         get() = entries.filter { it.path in selectedPaths }
@@ -762,8 +796,10 @@ class ExplorerController(
             targetTabId = tab.id
             val backend = explicitBackend ?: inferBackendForPath(norm, tab.backend)
             resolvedBackend = backend
-            if (tab.path == norm && tab.backend == backend && !tab.isLoading && tab.errorMessage == null) {
+            if (tab.archiveSession == null && tab.path == norm && tab.backend == backend && !tab.isLoading && tab.errorMessage == null) {
                 tab
+            } else if (tab.archiveSession != null && tab.path == norm && tab.backend == backend) {
+                tab.copy(archiveSession = null, filterQuery = "")
             } else {
                 buildTab(
                     id = tab.id,
@@ -824,7 +860,7 @@ class ExplorerController(
                 isRealFileSystem = true,
             )
             when (decision.action) {
-                FileOpenAction.ARCHIVE_BROWSER -> openArchiveBrowserDialog(entry)
+                FileOpenAction.ARCHIVE_BROWSER -> openArchiveInPane(entry, pane = pane, inNewTab = false)
                 FileOpenAction.TEXT_EDITOR -> openTextEditorDialog(entry, pane)
                 FileOpenAction.IMAGE_VIEWER -> openImageViewerDialog(entry, pane)
                 FileOpenAction.PDF_VIEWER -> openPdfViewerDialog(entry, pane)
@@ -874,6 +910,17 @@ class ExplorerController(
     }
 
     fun goBack(pane: PaneId = state.activePane) {
+        val currentTab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val arc = currentTab.archiveSession
+        if (arc != null) {
+            if (arc.virtualDir.isNotEmpty()) {
+                val parentVirtual = arc.virtualDir.substringBeforeLast('/', "")
+                updateArchiveSession(pane) { it.copy(virtualDir = parentVirtual, selectedVirtualPaths = emptySet()) }
+            } else {
+                closeArchiveSession(pane)
+            }
+            return
+        }
         var targetTabId: String? = null
         var targetPath: String? = null
         var targetBackend = AccessBackend.ORDINARY
@@ -931,25 +978,50 @@ class ExplorerController(
 
     fun goUp(pane: PaneId = state.activePane) {
         val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val arc = tab.archiveSession
+        if (arc != null) {
+            if (arc.virtualDir.isNotEmpty()) {
+                val parentVirtual = arc.virtualDir.substringBeforeLast('/', "")
+                updateArchiveSession(pane) { it.copy(virtualDir = parentVirtual, selectedVirtualPaths = emptySet()) }
+            } else {
+                closeArchiveSession(pane)
+            }
+            return
+        }
         if (!tab.canGoUp) return
         navigateTo(PathFormat.parentPath(tab.path), pane = pane)
     }
 
     fun refresh() {
+        val focusedArc = state.focusedTab.archiveSession
+        if (focusedArc != null) {
+            updateArchiveSession(state.activePane) { it.copy(reloadToken = it.reloadToken + 1) }
+            refreshAllTabsKeepingSelection()
+            showInfo("已刷新归档内容")
+            return
+        }
         refreshAllTabsKeepingSelection()
         showInfo("已刷新当前目录")
     }
 
     fun setFilterQuery(query: String, pane: PaneId = state.activePane) {
         updatePaneTab(pane) { tab ->
-            val entries = applyFilterAndSort(
-                tab.rawEntries,
-                query,
-                tab.sortField,
-                tab.sortDirection,
-                tab.showHidden,
-            )
-            tab.copy(filterQuery = query, entries = entries)
+            val arc = tab.archiveSession
+            if (arc != null) {
+                tab.copy(
+                    filterQuery = query,
+                    archiveSession = arc.copy(filterQuery = query),
+                )
+            } else {
+                val entries = applyFilterAndSort(
+                    tab.rawEntries,
+                    query,
+                    tab.sortField,
+                    tab.sortDirection,
+                    tab.showHidden,
+                )
+                tab.copy(filterQuery = query, entries = entries)
+            }
         }
     }
 
@@ -1187,7 +1259,12 @@ class ExplorerController(
 
     fun clearSelection(pane: PaneId = state.activePane) {
         updatePaneTab(pane) { tab ->
-            tab.copy(selectedPaths = emptySet(), selectionAnchorPath = null, focusedEntryPath = null)
+            val arc = tab.archiveSession
+            if (arc != null) {
+                tab.copy(archiveSession = arc.copy(selectedVirtualPaths = emptySet()))
+            } else {
+                tab.copy(selectedPaths = emptySet(), selectionAnchorPath = null, focusedEntryPath = null)
+            }
         }
     }
 
@@ -1300,17 +1377,46 @@ class ExplorerController(
 
     fun selectAll(pane: PaneId = state.activePane) {
         updatePaneTab(pane) { tab ->
-            val all = tab.entries.mapTo(LinkedHashSet()) { it.path }
-            tab.copy(selectedPaths = all, selectionAnchorPath = tab.entries.firstOrNull()?.path)
+            val arc = tab.archiveSession
+            if (arc != null) {
+                val listed = arc.listing ?: return@updatePaneTab tab
+                val engine = ArchiveEngine()
+                val visible = engine.sortVirtualNodes(
+                    nodes = engine.listVirtualDirectory(listed.entries, arc.virtualDir),
+                    sortField = arc.sortField,
+                    sortDirection = arc.sortDirection,
+                    filterQuery = arc.filterQuery,
+                )
+                tab.copy(archiveSession = arc.copy(selectedVirtualPaths = visible.mapTo(LinkedHashSet()) { it.virtualPath }))
+            } else {
+                val all = tab.entries.mapTo(LinkedHashSet()) { it.path }
+                tab.copy(selectedPaths = all, selectionAnchorPath = tab.entries.firstOrNull()?.path)
+            }
         }
     }
 
     fun invertSelection(pane: PaneId = state.activePane) {
         updatePaneTab(pane) { tab ->
-            val inverted = tab.entries.mapNotNullTo(LinkedHashSet()) { entry ->
-                entry.path.takeIf { it !in tab.selectedPaths }
+            val arc = tab.archiveSession
+            if (arc != null) {
+                val listed = arc.listing ?: return@updatePaneTab tab
+                val engine = ArchiveEngine()
+                val visible = engine.sortVirtualNodes(
+                    nodes = engine.listVirtualDirectory(listed.entries, arc.virtualDir),
+                    sortField = arc.sortField,
+                    sortDirection = arc.sortDirection,
+                    filterQuery = arc.filterQuery,
+                )
+                val inverted = visible.mapNotNullTo(LinkedHashSet()) { node ->
+                    node.virtualPath.takeIf { it !in arc.selectedVirtualPaths }
+                }
+                tab.copy(archiveSession = arc.copy(selectedVirtualPaths = inverted))
+            } else {
+                val inverted = tab.entries.mapNotNullTo(LinkedHashSet()) { entry ->
+                    entry.path.takeIf { it !in tab.selectedPaths }
+                }
+                tab.copy(selectedPaths = inverted)
             }
-            tab.copy(selectedPaths = inverted)
         }
     }
 
@@ -1884,22 +1990,230 @@ class ExplorerController(
         )
     }
 
-    fun openArchiveBrowserDialog(entry: FsEntry? = null) {
-        val tab = state.focusedTab
-        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
-        if (target.isDirectory || !ArchiveFormat.isSupportedArchive(target.name)) {
-            showInfo("当前项目不是支持的归档格式 (.zip/.apk/.tar/.tar.gz/.gz)")
+    fun openArchiveInPane(
+        entry: FsEntry,
+        pane: PaneId = state.activePane,
+        inNewTab: Boolean = false,
+        explicitBackend: AccessBackend? = null,
+        explicitReadOnlyMount: Boolean? = null,
+    ) {
+        val format = ArchiveFormat.detect(entry.name)
+        if (entry.isDirectory || format == null) {
+            showInfo("当前项目不是支持的归档格式 (.zip/.7z/.apk/.tar.*)")
             return
         }
-        setState(
-            state.copy(
-                activeDialog = ExplorerDialogState.ArchiveBrowser(
-                    targetEntry = target,
-                    backend = tab.backend,
-                    isReadOnlyMount = tab.isReadOnlyMount,
-                ),
-            ),
+        val sourceTab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val backend = explicitBackend ?: sourceTab.backend
+        val isReadOnly = explicitReadOnlyMount ?: (sourceTab.isReadOnlyMount || entry.isReadOnlyMount)
+        val normArchivePath = PathFormat.normalizePosixPath(entry.path)
+        val parentDir = PathFormat.parentPath(normArchivePath)
+        val session = ArchivePaneSession(
+            archivePath = normArchivePath,
+            archiveName = entry.name,
+            archiveBackend = backend,
+            archiveFileSizeBytes = entry.sizeBytes ?: -1L,
+            format = format,
+            isReadOnlyMount = isReadOnly,
         )
+        if (inNewTab) {
+            val id = "tab-${nextTabSeq++}"
+            val newTab = buildTab(id, parentDir, backend).copy(
+                archiveSession = session,
+                filterQuery = "",
+            )
+            setState(
+                state.copy(
+                    primaryTabs = state.primaryTabs + newTab,
+                    activePrimaryTabId = id,
+                    activePane = PaneId.PRIMARY,
+                    isEditingAddress = false,
+                ),
+            )
+            if (repository.isRealFileSystem && asyncScope != null) {
+                scheduleAsyncLoad(id, parentDir, backend, keepSelection = false)
+            }
+        } else {
+            updatePaneTab(pane) { tab ->
+                tab.copy(
+                    archiveSession = session,
+                    filterQuery = "",
+                )
+            }
+            setState(state.copy(activePane = pane, isEditingAddress = false))
+        }
+    }
+
+    fun openArchiveInSplitView(entry: FsEntry, sourcePane: PaneId = state.activePane) {
+        val format = ArchiveFormat.detect(entry.name)
+        if (entry.isDirectory || format == null) {
+            showInfo("当前项目不是支持的归档格式")
+            return
+        }
+        val srcTab = if (sourcePane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val targetPane = if (sourcePane == PaneId.PRIMARY) PaneId.SECONDARY else PaneId.PRIMARY
+        val normArchivePath = PathFormat.normalizePosixPath(entry.path)
+        val parentDir = PathFormat.parentPath(normArchivePath)
+        val session = ArchivePaneSession(
+            archivePath = normArchivePath,
+            archiveName = entry.name,
+            archiveBackend = srcTab.backend,
+            archiveFileSizeBytes = entry.sizeBytes ?: -1L,
+            format = format,
+            isReadOnlyMount = srcTab.isReadOnlyMount || entry.isReadOnlyMount,
+        )
+        if (targetPane == PaneId.SECONDARY) {
+            val nextSecondary = buildTab(
+                id = state.secondaryTab.id,
+                path = parentDir,
+                backend = srcTab.backend,
+                sortField = state.secondaryTab.sortField,
+                sortDirection = state.secondaryTab.sortDirection,
+                showHidden = state.secondaryTab.showHidden,
+            ).copy(archiveSession = session)
+            setState(
+                state.copy(
+                    secondaryTab = nextSecondary,
+                    isSplitView = true,
+                    activePane = PaneId.SECONDARY,
+                    isEditingAddress = false,
+                ),
+            )
+            if (repository.isRealFileSystem && asyncScope != null) {
+                scheduleAsyncLoad(nextSecondary.id, parentDir, srcTab.backend, keepSelection = false)
+            }
+        } else {
+            setState(state.copy(isSplitView = true, activePane = PaneId.PRIMARY, isEditingAddress = false))
+            updatePaneTab(PaneId.PRIMARY) { tab -> tab.copy(archiveSession = session, filterQuery = "") }
+        }
+    }
+
+    fun openArchiveSideBySide(pane: PaneId = state.activePane) {
+        val currentTab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val arc = currentTab.archiveSession ?: return
+        val parentDir = PathFormat.parentPath(arc.archivePath)
+        val oppositePane = if (pane == PaneId.PRIMARY) PaneId.SECONDARY else PaneId.PRIMARY
+        if (!state.isSplitView) {
+            val nextSecondary = buildTab(
+                id = state.secondaryTab.id,
+                path = parentDir,
+                backend = arc.archiveBackend,
+                sortField = state.secondaryTab.sortField,
+                sortDirection = state.secondaryTab.sortDirection,
+                showHidden = state.secondaryTab.showHidden,
+            ).copy(archiveSession = null)
+            setState(
+                state.copy(
+                    secondaryTab = nextSecondary,
+                    isSplitView = true,
+                    activePane = pane,
+                    isEditingAddress = false,
+                ),
+            )
+            if (repository.isRealFileSystem && asyncScope != null) {
+                scheduleAsyncLoad(nextSecondary.id, parentDir, arc.archiveBackend, keepSelection = false)
+            }
+        } else {
+            // Already in split view: ensure opposite pane shows parent folder (exiting any archive there)
+            navigateTo(parentDir, pane = oppositePane, explicitBackend = arc.archiveBackend)
+            focusPane(pane)
+        }
+    }
+
+    fun closeArchiveSession(pane: PaneId = state.activePane) {
+        updatePaneTab(pane) { tab ->
+            tab.copy(archiveSession = null, filterQuery = "")
+        }
+        refreshAllTabsKeepingSelection()
+    }
+
+    fun updateArchiveSession(
+        pane: PaneId = state.activePane,
+        transform: (ArchivePaneSession) -> ArchivePaneSession,
+    ) {
+        updatePaneTab(pane) { tab ->
+            val cur = tab.archiveSession ?: return@updatePaneTab tab
+            tab.copy(archiveSession = transform(cur))
+        }
+    }
+
+    fun updateArchiveSessionByTabId(
+        tabId: String,
+        transform: (ArchivePaneSession) -> ArchivePaneSession,
+    ) {
+        updateTabById(tabId) { tab ->
+            val cur = tab.archiveSession ?: return@updateTabById tab
+            tab.copy(archiveSession = transform(cur))
+        }
+    }
+
+    fun openArchiveBrowserDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        openArchiveInPane(target, pane = pane, inNewTab = false)
+    }
+
+    /**
+     * Opens a temporary local file extracted from inside an archive for read-only built-in preview.
+     * Always binds [AccessBackend.ORDINARY] and `isReadOnlyMount = true` so previewing entries inside
+     * Root/Shizuku/Remote archives reads cleanly from cacheDir without mutating the temp copy.
+     */
+    fun openExtractedPreviewEntry(
+        localEntry: FsEntry,
+        action: FileOpenAction,
+        pane: PaneId = state.activePane,
+    ) {
+        when (action) {
+            FileOpenAction.IMAGE_VIEWER -> setState(
+                state.copy(
+                    activeDialog = ExplorerDialogState.ImageViewer(
+                        targetEntry = localEntry,
+                        siblingImages = listOf(localEntry),
+                        backend = AccessBackend.ORDINARY,
+                    ),
+                ),
+            )
+            FileOpenAction.PDF_VIEWER -> setState(
+                state.copy(
+                    activeDialog = ExplorerDialogState.PdfViewer(
+                        targetEntry = localEntry,
+                        backend = AccessBackend.ORDINARY,
+                    ),
+                ),
+            )
+            FileOpenAction.TEXT_EDITOR -> setState(
+                state.copy(
+                    activeDialog = ExplorerDialogState.TextEditor(
+                        targetEntry = localEntry,
+                        backend = AccessBackend.ORDINARY,
+                        isReadOnlyMount = true,
+                    ),
+                ),
+            )
+            FileOpenAction.HEX_EDITOR -> setState(
+                state.copy(
+                    activeDialog = ExplorerDialogState.HexEditor(
+                        targetEntry = localEntry,
+                        backend = AccessBackend.ORDINARY,
+                        isReadOnlyMount = true,
+                    ),
+                ),
+            )
+            FileOpenAction.ARCHIVE_BROWSER -> openArchiveInPane(
+                entry = localEntry,
+                pane = pane,
+                inNewTab = false,
+                explicitBackend = AccessBackend.ORDINARY,
+                explicitReadOnlyMount = true,
+            )
+            else -> setState(
+                state.copy(
+                    activeDialog = ExplorerDialogState.FileViewer(
+                        targetEntry = localEntry,
+                        backend = AccessBackend.ORDINARY,
+                    ),
+                ),
+            )
+        }
     }
 
     fun openCreateArchiveDialog(entries: List<FsEntry>? = null) {

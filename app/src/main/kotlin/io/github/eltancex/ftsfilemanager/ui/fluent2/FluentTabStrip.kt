@@ -50,6 +50,7 @@ data class FluentTabItem(
     val id: String,
     val title: String,
     val backend: AccessBackend,
+    val isArchive: Boolean = false,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -210,6 +211,8 @@ fun FluentTabStrip(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     when {
+                        tab.isArchive ->
+                            FluentFileBadgeIcon(FileIconCategory.ARCHIVE, size = 15.dp)
                         tab.backend == AccessBackend.ROOT ->
                             FluentGlyph(FluentIcon.Shield, colors.rootBadgeFg, size = 14.dp)
                         tab.backend.isRemote ->

@@ -1,7 +1,13 @@
 package io.github.eltancex.ftsfilemanager.archive
 
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
+import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class ArchiveFormat(
     val label: String,
@@ -193,6 +199,39 @@ data class ArchiveVirtualNode(
     val modifiedEpochMs: Long,
     val childCount: Int = 0,
     val isEncrypted: Boolean = false,
+) {
+    val iconCategory: FileIconCategory
+        get() = ArchiveMetadataFormatter.inferIconCategory(name, isDirectory)
+
+    val typeLabel: String
+        get() = ArchiveMetadataFormatter.inferTypeLabel(name, isDirectory)
+
+    val modifiedLabel: String
+        get() = ArchiveMetadataFormatter.formatModifiedTime(modifiedEpochMs)
+
+    val compressionRatioPercent: Int?
+        get() = ArchiveMetadataFormatter.computeCompressionRatioPercent(sizeBytes, compressedBytes)
+
+    val compressionRatioLabel: String
+        get() = ArchiveMetadataFormatter.formatCompressionRatio(sizeBytes, compressedBytes)
+}
+
+enum class ArchiveSortField(val label: String) {
+    NAME("名称"),
+    COMPRESSED_SIZE("压缩后大小"),
+    UNCOMPRESSED_SIZE("原始大小"),
+    TYPE("类型"),
+    MODIFIED("修改日期"),
+    RATIO("压缩率"),
+}
+
+data class ArchiveIntegrityReport(
+    val ok: Boolean,
+    val testedEntries: Int,
+    val totalBytesVerified: Long,
+    val failedEntries: List<String> = emptyList(),
+    val summary: String,
+    val cancelled: Boolean = false,
 )
 
 data class ArchiveProgress(
@@ -209,3 +248,119 @@ data class ArchiveOperationResult(
     val cancelled: Boolean = false,
     val createdVolumePaths: List<String> = emptyList(),
 )
+
+object ArchiveMetadataFormatter {
+    private val modifiedFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
+
+    fun isMutableZipArchive(
+        archivePath: String,
+        format: ArchiveFormat,
+        isSplitArchive: Boolean,
+        isReadOnlyMount: Boolean,
+    ): Boolean {
+        if (format != ArchiveFormat.ZIP || isSplitArchive || isReadOnlyMount) return false
+        return archivePath.trim().lowercase(Locale.ROOT).endsWith(".zip")
+    }
+
+    fun inferIconCategory(name: String, isDirectory: Boolean): FileIconCategory {
+        if (isDirectory) return FileIconCategory.FOLDER
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return when (ext) {
+            "kt", "kts", "java", "cpp", "cc", "h", "hpp", "c", "py", "rs", "sh", "ps1", "xml", "json", "toml", "yaml", "yml", "js", "ts", "html", "css" ->
+                FileIconCategory.CODE
+            "md", "txt", "log", "csv", "conf", "prop", "ini", "rtf" -> FileIconCategory.DOCUMENT
+            "pdf" -> FileIconCategory.PDF
+            "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "lzma", "zst", "7z", "rar", "jar" ->
+                FileIconCategory.ARCHIVE
+            "png", "jpg", "jpeg", "jfif", "webp", "svg", "gif", "bmp", "heic", "heif", "avif", "ico" ->
+                FileIconCategory.IMAGE
+            "mp3", "flac", "ogg", "oga", "wav", "m4a", "aac", "opus", "amr",
+            "mid", "midi", "rmi", "smf", "mka", "weba", "wma", "alac", "ape", "aiff", "aif" ->
+                FileIconCategory.AUDIO
+            "mp4", "mkv", "mov", "webm", "avi", "flv", "wmv", "m4v", "ts", "m2ts", "3gp", "3gpp", "mpg", "mpeg", "rmvb", "vob" ->
+                FileIconCategory.VIDEO
+            "apk", "apks", "xapk", "apkm", "aab" -> FileIconCategory.APK
+            else -> if (ext.length == 3 && ext[0] == 'z' && ext[1].isDigit() && ext[2].isDigit()) {
+                FileIconCategory.ARCHIVE
+            } else {
+                FileIconCategory.BINARY
+            }
+        }
+    }
+
+    fun inferTypeLabel(name: String, isDirectory: Boolean): String {
+        if (isDirectory) return "文件夹"
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext.isEmpty() || ext == name.lowercase(Locale.ROOT)) return "文件"
+        return when (ext) {
+            "png" -> "PNG 文件"
+            "jpg", "jpeg", "jfif" -> "JPEG 图像"
+            "webp" -> "WEBP 图像"
+            "gif" -> "GIF 动图"
+            "bmp" -> "BMP 图像"
+            "svg" -> "SVG 矢量图"
+            "pdf" -> "PDF 文档"
+            "txt" -> "文本文档"
+            "md" -> "Markdown 文档"
+            "json" -> "JSON 文件"
+            "xml" -> "XML 文件"
+            "yaml", "yml" -> "YAML 文件"
+            "toml" -> "TOML 文件"
+            "csv" -> "CSV 表格"
+            "log" -> "日志文件"
+            "kt", "kts" -> "Kotlin 源码"
+            "java" -> "Java 源码"
+            "c", "cpp", "cc", "h", "hpp" -> "C/C++ 源码"
+            "py" -> "Python 脚本"
+            "sh" -> "Shell 脚本"
+            "ps1" -> "PowerShell 脚本"
+            "zip" -> "ZIP 压缩包"
+            "7z" -> "7Z 压缩包"
+            "tar" -> "TAR 归档"
+            "gz", "tgz" -> "GZIP 归档"
+            "bz2", "tbz2" -> "BZIP2 归档"
+            "xz", "txz" -> "XZ 归档"
+            "apk", "apks", "xapk" -> "Android 安装包"
+            "mp3" -> "MP3 音频"
+            "flac" -> "FLAC 无损音频"
+            "wav" -> "WAV 音频"
+            "ogg", "opus" -> "OGG 音频"
+            "m4a", "aac" -> "AAC 音频"
+            "mid", "midi", "rmi", "smf" -> "MIDI 音频"
+            "sf2" -> "SoundFont 音色库"
+            "mp4", "m4v" -> "MP4 视频"
+            "mkv" -> "MKV 视频"
+            "mov" -> "MOV 视频"
+            "webm" -> "WebM 视频"
+            "avi" -> "AVI 视频"
+            "so", "dll", "bin", "elf" -> "二进制文件"
+            else -> "${ext.uppercase(Locale.ROOT)} 文件"
+        }
+    }
+
+    fun formatModifiedTime(epochMs: Long): String {
+        if (epochMs <= 0L) return "—"
+        return runCatching {
+            Instant.ofEpochMilli(epochMs)
+                .atZone(ZoneId.systemDefault())
+                .format(modifiedFormatter)
+        }.getOrDefault("—")
+    }
+
+    fun computeCompressionRatioPercent(uncompressedBytes: Long, compressedBytes: Long): Int? {
+        if (uncompressedBytes <= 0L || compressedBytes < 0L) return null
+        val saved = (1.0 - (compressedBytes.toDouble() / uncompressedBytes.toDouble())) * 100.0
+        return saved.roundToInt().coerceIn(-999, 100)
+    }
+
+    fun formatCompressionRatio(uncompressedBytes: Long, compressedBytes: Long): String {
+        val pct = computeCompressionRatioPercent(uncompressedBytes, compressedBytes) ?: return "—"
+        return "$pct%"
+    }
+
+    fun formatSize(bytes: Long): String {
+        if (bytes < 0L) return "—"
+        return PathFormat.formatBytes(bytes)
+    }
+}

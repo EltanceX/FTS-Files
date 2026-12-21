@@ -70,7 +70,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.archive.ArchiveEngine
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
+import io.github.eltancex.ftsfilemanager.archive.ArchiveMetadataFormatter
+import io.github.eltancex.ftsfilemanager.archive.ArchiveVirtualNode
 import io.github.eltancex.ftsfilemanager.dnd.ExternalDropImporter
 import io.github.eltancex.ftsfilemanager.dnd.ParsedDropPayload
 import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
@@ -105,6 +108,7 @@ import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.shortcut.DesktopShortcutManager
 import io.github.eltancex.ftsfilemanager.shortcut.ShortcutLaunchRequest
 import io.github.eltancex.ftsfilemanager.shortcut.ShortcutPinOutcome
+import io.github.eltancex.ftsfilemanager.ui.archive.FluentArchivePane
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentApkInstallDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentAppExtractorDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentArchiveBrowserDialog
@@ -158,6 +162,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private fun Context.findHostActivity(): Activity? {
     var cur: Context? = this
@@ -838,6 +843,94 @@ fun ExplorerScreen(
         }
     }
 
+    fun previewArchiveEntry(
+        session: ArchivePaneSession,
+        node: ArchiveVirtualNode,
+        password: String?,
+        pane: PaneId,
+    ) {
+        if (node.isDirectory) return
+        val cacheRoot = File(context.cacheDir, "fts_archive_preview")
+        controller.showInfo("正在提取预览: ${node.name}...")
+        uiScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    // Prune preview files older than 24h to keep cacheDir tidy
+                    val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+                    cacheRoot.listFiles()?.forEach { child ->
+                        if (child.lastModified() in 1L until cutoff) {
+                            runCatching { child.deleteRecursively() }
+                        }
+                    }
+                    val bucket = (session.archivePath.hashCode().toUInt().toString(16))
+                    val safeName = node.name.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "preview.bin" }
+                    val destFile = File(File(cacheRoot, bucket), "${node.virtualPath.hashCode().toUInt().toString(16)}_$safeName")
+                    ArchiveEngine().extractSingleFileToHost(
+                        archivePath = session.archivePath,
+                        virtualPath = node.virtualPath,
+                        targetHostFile = destFile,
+                        ops = resolveOps(session.archiveBackend),
+                        password = password,
+                    )
+                    destFile
+                }
+            }
+            res.fold(
+                onSuccess = { extractedFile ->
+                    val previewEntry = FsEntry(
+                        path = PathFormat.normalizePosixPath(extractedFile.absolutePath),
+                        name = node.name,
+                        kind = FsEntryKind.FILE,
+                        sizeBytes = extractedFile.length(),
+                        modifiedLabel = node.modifiedLabel,
+                        modifiedEpochMs = node.modifiedEpochMs,
+                        typeLabel = node.typeLabel,
+                        posixMode = "-r--r--r--",
+                        owner = "archive",
+                        selinuxContext = "",
+                        isReadOnlyMount = true,
+                    )
+                    val decision = BuiltInFileRouter.resolveDefaultOpen(
+                        entry = previewEntry,
+                        backend = AccessBackend.ORDINARY,
+                        settings = latestSettings,
+                        isRealFileSystem = true,
+                    )
+                    when (decision.action) {
+                        FileOpenAction.AUDIO_PLAYER -> {
+                            audioController.playTrack(
+                                entry = previewEntry,
+                                siblingEntries = listOf(previewEntry),
+                                backend = AccessBackend.ORDINARY,
+                                directoryPath = PathFormat.parentPath(previewEntry.path),
+                                expandDialog = true,
+                            )
+                        }
+                        FileOpenAction.VIDEO_PLAYER -> {
+                            videoController.playVideo(
+                                entry = previewEntry,
+                                siblingEntries = listOf(previewEntry),
+                                backend = AccessBackend.ORDINARY,
+                                directoryPath = PathFormat.parentPath(previewEntry.path),
+                            )
+                        }
+                        else -> {
+                            controller.openExtractedPreviewEntry(
+                                localEntry = previewEntry,
+                                action = decision.action,
+                                pane = pane,
+                            )
+                        }
+                    }
+                    controller.dismissInfo()
+                },
+                onFailure = { err ->
+                    controller.showInfo(err.message ?: "无法预览归档内文件: ${node.name}")
+                },
+            )
+        }
+    }
+
     fun openEntryWithRouting(entry: FsEntry, pane: PaneId) {
         controller.openEntry(
             entry = entry,
@@ -1107,13 +1200,21 @@ fun ExplorerScreen(
             // 1. Win11 24H2 Tab Strip
             FluentTabStrip(
                 tabs = uiState.primaryTabs.map { tab ->
-                    val displayTitle = if (PathFormat.isSmbPath(tab.path) && !PathFormat.canGoUp(tab.path)) {
-                        val pid = PathFormat.remoteProfileId(tab.path)
-                        remoteProfiles.firstOrNull { it.id == pid }?.displayName ?: tab.title
-                    } else {
-                        tab.title
+                    val arc = tab.archiveSession
+                    val displayTitle = when {
+                        arc != null -> arc.archiveName
+                        PathFormat.isSmbPath(tab.path) && !PathFormat.canGoUp(tab.path) -> {
+                            val pid = PathFormat.remoteProfileId(tab.path)
+                            remoteProfiles.firstOrNull { it.id == pid }?.displayName ?: tab.title
+                        }
+                        else -> tab.title
                     }
-                    FluentTabItem(id = tab.id, title = displayTitle, backend = tab.backend)
+                    FluentTabItem(
+                        id = tab.id,
+                        title = displayTitle,
+                        backend = tab.backend,
+                        isArchive = arc != null,
+                    )
                 },
                 activeTabId = uiState.activePrimaryTabId,
                 onSelectTab = controller::selectTab,
@@ -1379,6 +1480,24 @@ fun ExplorerScreen(
                                     onGridColumnsChanged = { cols ->
                                         if (uiState.activePane == PaneId.PRIMARY) activeGridColumns = cols
                                     },
+                                    resolveOps = ::resolveOps,
+                                    onUpdateArchiveSession = { transform ->
+                                        controller.updateArchiveSessionByTabId(uiState.activePrimaryTab.id, transform)
+                                    },
+                                    onCloseArchiveSession = { controller.closeArchiveSession(PaneId.PRIMARY) },
+                                    onOpenArchiveSideBySide = { controller.openArchiveSideBySide(PaneId.PRIMARY) },
+                                    onArchiveMutated = { msg ->
+                                        controller.refreshAllSilent()
+                                        controller.showInfo(msg)
+                                    },
+                                    onArchiveExtracted = { outDir, count ->
+                                        controller.refreshAllSilent()
+                                        controller.showInfo("已解压 $count 项到: $outDir")
+                                    },
+                                    onPreviewArchiveFile = { session, node, pwd ->
+                                        previewArchiveEntry(session, node, pwd, PaneId.PRIMARY)
+                                    },
+                                    onInfoMessage = controller::showInfo,
                                     modifier = Modifier.weight(uiState.splitRatio),
                                 )
 
@@ -1456,6 +1575,24 @@ fun ExplorerScreen(
                                     onGridColumnsChanged = { cols ->
                                         if (uiState.activePane == PaneId.SECONDARY) activeGridColumns = cols
                                     },
+                                    resolveOps = ::resolveOps,
+                                    onUpdateArchiveSession = { transform ->
+                                        controller.updateArchiveSessionByTabId(uiState.secondaryTab.id, transform)
+                                    },
+                                    onCloseArchiveSession = { controller.closeArchiveSession(PaneId.SECONDARY) },
+                                    onOpenArchiveSideBySide = { controller.openArchiveSideBySide(PaneId.SECONDARY) },
+                                    onArchiveMutated = { msg ->
+                                        controller.refreshAllSilent()
+                                        controller.showInfo(msg)
+                                    },
+                                    onArchiveExtracted = { outDir, count ->
+                                        controller.refreshAllSilent()
+                                        controller.showInfo("已解压 $count 项到: $outDir")
+                                    },
+                                    onPreviewArchiveFile = { session, node, pwd ->
+                                        previewArchiveEntry(session, node, pwd, PaneId.SECONDARY)
+                                    },
+                                    onInfoMessage = controller::showInfo,
                                     modifier = Modifier.weight(1f - uiState.splitRatio),
                                 )
                             }
@@ -1510,6 +1647,24 @@ fun ExplorerScreen(
                                 loadThumbnail = loadThumbnail,
                                 getCachedThumbnail = getCachedThumbnail,
                                 onGridColumnsChanged = { cols -> activeGridColumns = cols },
+                                resolveOps = ::resolveOps,
+                                onUpdateArchiveSession = { transform ->
+                                    controller.updateArchiveSessionByTabId(uiState.activePrimaryTab.id, transform)
+                                },
+                                onCloseArchiveSession = { controller.closeArchiveSession(PaneId.PRIMARY) },
+                                onOpenArchiveSideBySide = { controller.openArchiveSideBySide(PaneId.PRIMARY) },
+                                onArchiveMutated = { msg ->
+                                    controller.refreshAllSilent()
+                                    controller.showInfo(msg)
+                                },
+                                onArchiveExtracted = { outDir, count ->
+                                    controller.refreshAllSilent()
+                                    controller.showInfo("已解压 $count 项到: $outDir")
+                                },
+                                onPreviewArchiveFile = { session, node, pwd ->
+                                    previewArchiveEntry(session, node, pwd, PaneId.PRIMARY)
+                                },
+                                onInfoMessage = controller::showInfo,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1692,9 +1847,25 @@ fun ExplorerScreen(
                                             add(
                                                 FluentMenuEntry(
                                                     id = "ctx_archive_browse",
-                                                    label = "浏览与解压归档",
+                                                    label = "打开压缩包",
                                                     icon = FluentIcon.FolderAdd,
-                                                    onClick = { controller.openArchiveBrowserDialog(menuReq.entry) },
+                                                    onClick = { controller.openArchiveInPane(menuReq.entry, menuReq.pane, inNewTab = false) },
+                                                ),
+                                            )
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_archive_new_tab",
+                                                    label = "在新标签页打开压缩包",
+                                                    icon = FluentIcon.Add,
+                                                    onClick = { controller.openArchiveInPane(menuReq.entry, menuReq.pane, inNewTab = true) },
+                                                ),
+                                            )
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_archive_split",
+                                                    label = "在分屏中打开压缩包",
+                                                    icon = FluentIcon.SplitPane,
+                                                    onClick = { controller.openArchiveInSplitView(menuReq.entry, menuReq.pane) },
                                                 ),
                                             )
                                         }
@@ -2799,6 +2970,14 @@ private fun ExplorerPaneContainer(
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     getCachedThumbnail: ((FsEntry, Int) -> ImageBitmap?)? = null,
     onGridColumnsChanged: (Int) -> Unit = {},
+    resolveOps: (AccessBackend) -> PosixOpsAdapter = { DefaultPosixOpsAdapter() },
+    onUpdateArchiveSession: ((ArchivePaneSession) -> ArchivePaneSession) -> Unit = {},
+    onCloseArchiveSession: () -> Unit = {},
+    onOpenArchiveSideBySide: () -> Unit = {},
+    onArchiveMutated: (String) -> Unit = {},
+    onArchiveExtracted: (targetDir: String, count: Int) -> Unit = { _, _ -> },
+    onPreviewArchiveFile: (ArchivePaneSession, ArchiveVirtualNode, String?) -> Unit = { _, _, _ -> },
+    onInfoMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
@@ -2871,13 +3050,16 @@ private fun ExplorerPaneContainer(
                         ),
                     )
                     BasicText(
-                        text = tab.path,
+                        text = tab.archiveSession?.let { arc ->
+                            if (arc.virtualDir.isEmpty()) "压缩包 · ${arc.archiveName}"
+                            else "压缩包 · ${arc.archiveName}/${arc.virtualDir}"
+                        } ?: tab.path,
                         style = typography.monoCaption.copy(color = colors.textPrimary),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (tab.selectedPaths.isNotEmpty() && !tab.isReadOnlyMount) {
+                    if (tab.archiveSession == null && tab.selectedPaths.isNotEmpty() && !tab.isReadOnlyMount) {
                         val selectedCount = tab.selectedPaths.size
                         Box(
                             modifier = Modifier
@@ -2915,43 +3097,62 @@ private fun ExplorerPaneContainer(
                 FluentHorizontalDivider()
             }
 
-            FluentFileViewport(
-                paneId = paneId,
-                tab = tab,
-                viewMode = viewMode,
-                isDesktopInteraction = isDesktopInteraction,
-                detailsColumnConfig = detailsColumnConfig,
-                cutPaths = cutPaths,
-                onPointerTypeDetected = onPointerTypeDetected,
-                onFocusPane = onFocusPane,
-                onSelectSingle = onSelectSingle,
-                onToggleSelect = onToggleSelect,
-                onSelectRange = onSelectRange,
-                onSelectRangeAdditive = onSelectRangeAdditive,
-                onSwipeSelection = onSwipeSelection,
-                onMarqueeSelection = onMarqueeSelection,
-                onClearSelection = {
-                    isRangeSelectMode = false
-                    onClearSelection()
-                },
-                isRangeSelectMode = isRangeSelectMode,
-                onOpenEntry = onOpenEntry,
-                onRequestContextMenu = onRequestContextMenu,
-                onClickSortColumn = onClickSortColumn,
-                onUpdateDetailsColumnConfig = onUpdateDetailsColumnConfig,
-                onOpenColumnChooser = onOpenColumnChooser,
-                onRequestAllFilesPermission = onRequestAllFilesPermission,
-                onConnectPrivileged = onConnectPrivileged,
-                onStartEntryDrag = onStartEntryDrag,
-                onDropOnFolder = onDropOnFolder,
-                loadThumbnail = loadThumbnail,
-                getCachedThumbnail = getCachedThumbnail,
-                onGridColumnsChanged = onGridColumnsChanged,
-                modifier = Modifier.weight(1f),
-            )
+            val activeArchive = tab.archiveSession
+            if (activeArchive != null) {
+                FluentArchivePane(
+                    paneId = paneId,
+                    session = activeArchive,
+                    isDesktopInteraction = isDesktopInteraction,
+                    resolveOps = resolveOps,
+                    onFocusPane = onFocusPane,
+                    onUpdateSession = onUpdateArchiveSession,
+                    onCloseArchive = onCloseArchiveSession,
+                    onOpenSideBySide = onOpenArchiveSideBySide,
+                    onArchiveMutated = onArchiveMutated,
+                    onExtracted = onArchiveExtracted,
+                    onPreviewFile = { node, pwd -> onPreviewArchiveFile(activeArchive, node, pwd) },
+                    onInfoMessage = onInfoMessage,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                FluentFileViewport(
+                    paneId = paneId,
+                    tab = tab,
+                    viewMode = viewMode,
+                    isDesktopInteraction = isDesktopInteraction,
+                    detailsColumnConfig = detailsColumnConfig,
+                    cutPaths = cutPaths,
+                    onPointerTypeDetected = onPointerTypeDetected,
+                    onFocusPane = onFocusPane,
+                    onSelectSingle = onSelectSingle,
+                    onToggleSelect = onToggleSelect,
+                    onSelectRange = onSelectRange,
+                    onSelectRangeAdditive = onSelectRangeAdditive,
+                    onSwipeSelection = onSwipeSelection,
+                    onMarqueeSelection = onMarqueeSelection,
+                    onClearSelection = {
+                        isRangeSelectMode = false
+                        onClearSelection()
+                    },
+                    isRangeSelectMode = isRangeSelectMode,
+                    onOpenEntry = onOpenEntry,
+                    onRequestContextMenu = onRequestContextMenu,
+                    onClickSortColumn = onClickSortColumn,
+                    onUpdateDetailsColumnConfig = onUpdateDetailsColumnConfig,
+                    onOpenColumnChooser = onOpenColumnChooser,
+                    onRequestAllFilesPermission = onRequestAllFilesPermission,
+                    onConnectPrivileged = onConnectPrivileged,
+                    onStartEntryDrag = onStartEntryDrag,
+                    onDropOnFolder = onDropOnFolder,
+                    loadThumbnail = loadThumbnail,
+                    getCachedThumbnail = getCachedThumbnail,
+                    onGridColumnsChanged = onGridColumnsChanged,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
-        if (tab.selectedPaths.isNotEmpty() && !isDropTargetHovered) {
+        if (tab.archiveSession == null && tab.selectedPaths.isNotEmpty() && !isDropTargetHovered) {
             val canFillSpan = remember(tab.entries, tab.selectedPaths) {
                 TouchMultiSelectLogic.canFillSelectionSpan(tab.entries, tab.selectedPaths)
             }

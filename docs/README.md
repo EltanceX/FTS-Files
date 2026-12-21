@@ -14,6 +14,7 @@
 - [v1.7 Step 1：触控模式连续多选优化与「全部取消」按钮](v1.7-step1-touch-multiselect.md)：新增 `TouchMultiSelectLogic` 快照区间划选与边缘自动滚屏引擎、列表/紧凑左侧复选框列与网格复选框滑动连选、底部零跳动悬浮 Fluent 2 多选操作胶囊（全选/反选/范围连选/填充区间/全部取消）及命令栏溢出菜单「全部取消」。
 - [v1.7 Step 2：文件与文件夹创建桌面快捷方式](v1.7-step2-desktop-shortcuts.md)：新增 `DesktopShortcutManager` 与 `DesktopShortcutIconRenderer`（192×192 Fluent 2 自适应分类图标/图片缩略图）、`FluentCreateShortcutDialog` 实时预览配置弹窗、右键/溢出菜单入口、`MainActivity` 冷/热启动深链直达（目录打开与文件自动按默认规则打开）及 HyperOS 权限引导与 Ordinary-First 安全边界。
 - [v1.7 Step 3：内置音频播放器 MIDI 格式支持与可选 NDK TinySoundFont `.sf2` 音色库](v1.7-step3-midi-soundfont.md)：新增纯 Kotlin SMF/RMID 元数据与 Tempo Map 解析器、默认系统 Sonivox GM 零体积播放与可选 NDK C++20 MIT `TinySoundFont`（`tsf.h`+`tml.h`）自定义 `.sf2` 高保真/无变调倍速合成引擎、右键直设/播放器内/设置页三入口配置及真机 `/storage/emulated/0/MainFiles/Music/MIDI/` 实测验证。
+- [v1.7 Step 4：内置压缩包管理器原生窗格多列视图与 ZIP 引擎增删 / 校验](v1.7-step4-archive-pane-engine.md)：升级压缩包为一等公民标签页/双栏分屏视图、新增 Bandizip 风格 6 列可排序调宽表与底部统计栏、实现 ZIP 非分卷原子添加/删除与全格式流式完整性校验、打通包内文件跨后端预览与一键双栏对照。
 
 ## v1.6 演进规划
 
