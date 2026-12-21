@@ -1121,6 +1121,55 @@ class ExplorerController(
         }
     }
 
+    fun selectRangeAdditive(targetPath: String, pane: PaneId = state.activePane) {
+        setState(state.copy(activePane = pane))
+        updatePaneTab(pane) { tab ->
+            val selected = TouchMultiSelectLogic.computeInclusiveRangeFromAnchor(
+                entries = tab.entries,
+                existingSelection = tab.selectedPaths,
+                anchorPath = tab.selectionAnchorPath,
+                targetPath = targetPath,
+                additive = true,
+            )
+            tab.copy(
+                selectedPaths = selected,
+                selectionAnchorPath = targetPath,
+                focusedEntryPath = targetPath,
+            )
+        }
+    }
+
+    fun fillSelectionSpan(pane: PaneId = state.activePane) {
+        setState(state.copy(activePane = pane))
+        updatePaneTab(pane) { tab ->
+            if (!TouchMultiSelectLogic.canFillSelectionSpan(tab.entries, tab.selectedPaths)) {
+                return@updatePaneTab tab
+            }
+            val filled = TouchMultiSelectLogic.computeRangeFillPaths(tab.entries, tab.selectedPaths)
+            tab.copy(
+                selectedPaths = filled,
+                selectionAnchorPath = filled.firstOrNull() ?: tab.selectionAnchorPath,
+                focusedEntryPath = filled.lastOrNull() ?: tab.focusedEntryPath,
+            )
+        }
+    }
+
+    fun setSwipeSelection(
+        paths: Set<String>,
+        anchorPath: String?,
+        focusedPath: String?,
+        pane: PaneId = state.activePane,
+    ) {
+        setState(state.copy(activePane = pane))
+        updatePaneTab(pane) { tab ->
+            tab.copy(
+                selectedPaths = paths,
+                selectionAnchorPath = anchorPath ?: paths.firstOrNull(),
+                focusedEntryPath = focusedPath ?: paths.lastOrNull(),
+            )
+        }
+    }
+
     fun setMarqueeSelection(paths: Set<String>, pane: PaneId = state.activePane) {
         setState(state.copy(activePane = pane))
         updatePaneTab(pane) { tab ->

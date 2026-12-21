@@ -1146,6 +1146,7 @@ fun ExplorerScreen(
                 onToggleHidden = controller::toggleHidden,
                 onSelectAll = controller::selectAll,
                 onInvertSelection = controller::invertSelection,
+                onClearSelection = controller::clearSelection,
                 onCopyCurrentPath = { copyPathToSystemClipboard(focusedTab.path) },
                 onOpenNewWindow = { onOpenNewWindow(focusedTab.path) },
                 onToggleDetailsPane = controller::toggleDetailsPane,
@@ -1270,6 +1271,13 @@ fun ExplorerScreen(
                                     onSelectSingle = { p -> controller.selectSingle(p, PaneId.PRIMARY) },
                                     onToggleSelect = { p -> controller.toggleSelection(p, PaneId.PRIMARY) },
                                     onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
+                                    onSelectRangeAdditive = { p -> controller.selectRangeAdditive(p, PaneId.PRIMARY) },
+                                    onSwipeSelection = { ps, anchor, focused ->
+                                        controller.setSwipeSelection(ps, anchor, focused, PaneId.PRIMARY)
+                                    },
+                                    onFillSelectionSpan = { controller.fillSelectionSpan(PaneId.PRIMARY) },
+                                    onSelectAll = { controller.selectAll(PaneId.PRIMARY) },
+                                    onInvertSelection = { controller.invertSelection(PaneId.PRIMARY) },
                                     onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.PRIMARY) },
                                     onClearSelection = { controller.clearSelection(PaneId.PRIMARY) },
                                     onOpenEntry = { e -> openEntryWithRouting(e, PaneId.PRIMARY) },
@@ -1340,6 +1348,13 @@ fun ExplorerScreen(
                                     onSelectSingle = { p -> controller.selectSingle(p, PaneId.SECONDARY) },
                                     onToggleSelect = { p -> controller.toggleSelection(p, PaneId.SECONDARY) },
                                     onSelectRange = { p -> controller.selectRange(p, PaneId.SECONDARY) },
+                                    onSelectRangeAdditive = { p -> controller.selectRangeAdditive(p, PaneId.SECONDARY) },
+                                    onSwipeSelection = { ps, anchor, focused ->
+                                        controller.setSwipeSelection(ps, anchor, focused, PaneId.SECONDARY)
+                                    },
+                                    onFillSelectionSpan = { controller.fillSelectionSpan(PaneId.SECONDARY) },
+                                    onSelectAll = { controller.selectAll(PaneId.SECONDARY) },
+                                    onInvertSelection = { controller.invertSelection(PaneId.SECONDARY) },
                                     onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.SECONDARY) },
                                     onClearSelection = { controller.clearSelection(PaneId.SECONDARY) },
                                     onOpenEntry = { e -> openEntryWithRouting(e, PaneId.SECONDARY) },
@@ -1389,6 +1404,13 @@ fun ExplorerScreen(
                                 onSelectSingle = { p -> controller.selectSingle(p, PaneId.PRIMARY) },
                                 onToggleSelect = { p -> controller.toggleSelection(p, PaneId.PRIMARY) },
                                 onSelectRange = { p -> controller.selectRange(p, PaneId.PRIMARY) },
+                                onSelectRangeAdditive = { p -> controller.selectRangeAdditive(p, PaneId.PRIMARY) },
+                                onSwipeSelection = { ps, anchor, focused ->
+                                    controller.setSwipeSelection(ps, anchor, focused, PaneId.PRIMARY)
+                                },
+                                onFillSelectionSpan = { controller.fillSelectionSpan(PaneId.PRIMARY) },
+                                onSelectAll = { controller.selectAll(PaneId.PRIMARY) },
+                                onInvertSelection = { controller.invertSelection(PaneId.PRIMARY) },
                                 onMarqueeSelection = { ps -> controller.setMarqueeSelection(ps, PaneId.PRIMARY) },
                                 onClearSelection = { controller.clearSelection(PaneId.PRIMARY) },
                                 onOpenEntry = { e -> openEntryWithRouting(e, PaneId.PRIMARY) },
@@ -2638,6 +2660,11 @@ private fun ExplorerPaneContainer(
     onSelectSingle: (String) -> Unit,
     onToggleSelect: (String) -> Unit,
     onSelectRange: (String) -> Unit,
+    onSelectRangeAdditive: (String) -> Unit,
+    onSwipeSelection: (paths: Set<String>, anchorPath: String?, focusedPath: String?) -> Unit,
+    onFillSelectionSpan: () -> Unit,
+    onSelectAll: () -> Unit,
+    onInvertSelection: () -> Unit,
     onMarqueeSelection: (Set<String>) -> Unit,
     onClearSelection: () -> Unit,
     onOpenEntry: (FsEntry) -> Unit,
@@ -2659,6 +2686,13 @@ private fun ExplorerPaneContainer(
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
     var isDropTargetHovered by remember { mutableStateOf(false) }
+    var isRangeSelectMode by remember(paneId, tab.path) { mutableStateOf(false) }
+
+    LaunchedEffect(tab.selectedPaths.isEmpty()) {
+        if (tab.selectedPaths.isEmpty() && isRangeSelectMode) {
+            isRangeSelectMode = false
+        }
+    }
 
     val dndTarget = remember(tab.path, tab.backend, onDropOnPane) {
         object : DragAndDropTarget {
@@ -2775,8 +2809,14 @@ private fun ExplorerPaneContainer(
                 onSelectSingle = onSelectSingle,
                 onToggleSelect = onToggleSelect,
                 onSelectRange = onSelectRange,
+                onSelectRangeAdditive = onSelectRangeAdditive,
+                onSwipeSelection = onSwipeSelection,
                 onMarqueeSelection = onMarqueeSelection,
-                onClearSelection = onClearSelection,
+                onClearSelection = {
+                    isRangeSelectMode = false
+                    onClearSelection()
+                },
+                isRangeSelectMode = isRangeSelectMode,
                 onOpenEntry = onOpenEntry,
                 onRequestContextMenu = onRequestContextMenu,
                 onClickSortColumn = onClickSortColumn,
@@ -2790,6 +2830,43 @@ private fun ExplorerPaneContainer(
                 getCachedThumbnail = getCachedThumbnail,
                 onGridColumnsChanged = onGridColumnsChanged,
                 modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (tab.selectedPaths.isNotEmpty() && !isDropTargetHovered) {
+            val canFillSpan = remember(tab.entries, tab.selectedPaths) {
+                TouchMultiSelectLogic.canFillSelectionSpan(tab.entries, tab.selectedPaths)
+            }
+            FluentSelectionActionBar(
+                selectedCount = tab.selectedPaths.size,
+                totalCount = tab.entries.size,
+                isRangeSelectMode = isRangeSelectMode,
+                canFillSpan = canFillSpan,
+                isDesktopInteraction = isDesktopInteraction,
+                onSelectAll = {
+                    onFocusPane()
+                    onSelectAll()
+                },
+                onInvertSelection = {
+                    onFocusPane()
+                    onInvertSelection()
+                },
+                onToggleRangeSelectMode = {
+                    onFocusPane()
+                    isRangeSelectMode = !isRangeSelectMode
+                },
+                onFillSelectionSpan = {
+                    onFocusPane()
+                    onFillSelectionSpan()
+                },
+                onClearSelection = {
+                    onFocusPane()
+                    isRangeSelectMode = false
+                    onClearSelection()
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             )
         }
 

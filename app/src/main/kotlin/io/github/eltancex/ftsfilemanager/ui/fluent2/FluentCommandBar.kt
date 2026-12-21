@@ -71,6 +71,7 @@ fun FluentCommandBar(
     onToggleHidden: () -> Unit,
     onSelectAll: () -> Unit,
     onInvertSelection: () -> Unit,
+    onClearSelection: () -> Unit = {},
     onCopyCurrentPath: () -> Unit,
     onOpenNewWindow: () -> Unit = {},
     onToggleDetailsPane: () -> Unit,
@@ -489,6 +490,13 @@ fun FluentCommandBar(
                             id = "invert_selection",
                             label = "反选",
                             onClick = onInvertSelection,
+                        ),
+                        FluentMenuEntry(
+                            id = "deselect_all",
+                            label = "全部取消",
+                            shortcut = "Esc",
+                            enabled = hasSelection,
+                            onClick = onClearSelection,
                         ),
                         FluentMenuEntry.divider("more_div"),
                         FluentMenuEntry(

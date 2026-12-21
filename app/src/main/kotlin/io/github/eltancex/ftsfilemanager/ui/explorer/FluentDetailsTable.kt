@@ -13,6 +13,7 @@ import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,7 +34,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -47,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -110,7 +114,10 @@ import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import io.github.eltancex.ftsfilemanager.vfs.SortField
 import io.github.eltancex.ftsfilemanager.vfs.ViewLayoutMode
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -155,7 +162,12 @@ fun FluentFileViewport(
     onToggleSelect: (String) -> Unit,
     onSelectRange: (String) -> Unit,
     onMarqueeSelection: (Set<String>) -> Unit,
+    onSelectRangeAdditive: (String) -> Unit = onSelectRange,
+    onSwipeSelection: (paths: Set<String>, anchorPath: String?, focusedPath: String?) -> Unit = { paths, _, _ ->
+        onMarqueeSelection(paths)
+    },
     onClearSelection: () -> Unit,
+    isRangeSelectMode: Boolean = false,
     onOpenEntry: (FsEntry) -> Unit,
     onRequestContextMenu: (FsEntry, IntOffset) -> Unit,
     onClickSortColumn: (SortField) -> Unit,
@@ -198,7 +210,16 @@ fun FluentFileViewport(
     val latestOnPointerTypeDetected by rememberUpdatedState(onPointerTypeDetected)
     val latestOnFocusPane by rememberUpdatedState(onFocusPane)
     val latestOnMarqueeSelection by rememberUpdatedState(onMarqueeSelection)
+    val latestOnSwipeSelection by rememberUpdatedState(onSwipeSelection)
     val latestOnClearSelection by rememberUpdatedState(onClearSelection)
+    val latestIsRangeSelectMode by rememberUpdatedState(isRangeSelectMode)
+    val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val checkboxGutterPx = with(density) { 48.dp.toPx() }
+    val gridPadPx = with(density) { 12.dp.toPx() }
+    val gridCheckboxHotspotPx = with(density) { 44.dp.toPx() }
+    val edgeZonePx = with(density) { 56.dp.toPx() }
+    val maxAutoScrollStepPx = with(density) { 18.dp.toPx() }
 
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
@@ -245,6 +266,10 @@ fun FluentFileViewport(
             shiftHeldRef.value -> {
                 lastClickedPath = null
                 onSelectRange(entry.path)
+            }
+            isRangeSelectMode && tab.selectedPaths.isNotEmpty() -> {
+                lastClickedPath = null
+                onSelectRangeAdditive(entry.path)
             }
             isDesktopInteraction -> {
                 val now = SystemClock.uptimeMillis()
@@ -482,16 +507,171 @@ fun FluentFileViewport(
                             )
                             val isMouseOrStylus = down.type == PointerType.Mouse || down.type == PointerType.Stylus
                             if (!isMouseOrStylus) {
-                                // Touch or synthetic trackpad finger swipe: never steal scroll; only clear on stationary tap
+                                // Real touch checkbox-gutter swipe-to-select (with smooth edge auto-scroll).
+                                // Leaves content-area touch scrolling and trackpad synthetic swipes 100% uncontested.
+                                val isRealTouch = PointerInputGuards.shouldSwitchToTouchInteraction(down.type, currentEvent)
+                                val startPos = down.position
+                                val swipeStartIdx = if (isRealTouch && latestTab.entries.isNotEmpty()) {
+                                    if (viewMode == ViewLayoutMode.GRID) {
+                                        if (latestTab.selectedPaths.isNotEmpty()) {
+                                            findGridCheckboxHitIndex(
+                                                gridState = gridState,
+                                                pointerX = startPos.x,
+                                                pointerY = startPos.y,
+                                                horizontalPadPx = gridPadPx,
+                                                hotspotSizePx = gridCheckboxHotspotPx,
+                                            )
+                                        } else {
+                                            -1
+                                        }
+                                    } else {
+                                        if (TouchMultiSelectLogic.isInCheckboxSwipeZone(
+                                                xInViewportPx = startPos.x,
+                                                horizontalScrollPx = tableHScrollState.value,
+                                                checkboxGutterWidthPx = checkboxGutterPx,
+                                            )
+                                        ) {
+                                            findListItemIndexAtY(listState, startPos.y)
+                                        } else {
+                                            -1
+                                        }
+                                    }
+                                } else {
+                                    -1
+                                }
+
+                                if (swipeStartIdx in latestTab.entries.indices) {
+                                    val swipeSlopPx = (viewConfiguration.touchSlop * 0.55f).coerceAtLeast(8f)
+                                    var swipeActive = false
+                                    var baseSelection: Set<String> = emptySet()
+                                    var targetSelected = true
+                                    var lastAppliedIdx = -1
+                                    var curPointerX = startPos.x
+                                    var curPointerY = startPos.y
+                                    var autoScrollJob: Job? = null
+
+                                    fun applySwipeToIndex(curIdx: Int) {
+                                        val entriesNow = latestTab.entries
+                                        if (curIdx !in entriesNow.indices || swipeStartIdx !in entriesNow.indices) return
+                                        if (curIdx == lastAppliedIdx) return
+                                        lastAppliedIdx = curIdx
+                                        val nextSel = TouchMultiSelectLogic.computeSwipeSelection(
+                                            entries = entriesNow,
+                                            baseSelection = baseSelection,
+                                            startIndex = swipeStartIdx,
+                                            currentIndex = curIdx,
+                                            targetSelected = targetSelected,
+                                        )
+                                        latestOnSwipeSelection(
+                                            nextSel,
+                                            entriesNow[swipeStartIdx].path,
+                                            entriesNow[curIdx].path,
+                                        )
+                                    }
+
+                                    try {
+                                        while (true) {
+                                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!ch.pressed) {
+                                                if (swipeActive) {
+                                                    ch.consume()
+                                                }
+                                                break
+                                            }
+                                            val pos = ch.position
+                                            curPointerX = pos.x
+                                            curPointerY = pos.y
+                                            if (!swipeActive) {
+                                                val dx = pos.x - startPos.x
+                                                val dy = pos.y - startPos.y
+                                                if (viewMode != ViewLayoutMode.GRID &&
+                                                    abs(dx) >= swipeSlopPx &&
+                                                    abs(dx) > abs(dy) * 1.4f
+                                                ) {
+                                                    // Deliberate horizontal drag: yield to horizontal table scroll
+                                                    break
+                                                }
+                                                val triggered = if (viewMode == ViewLayoutMode.GRID) {
+                                                    dx * dx + dy * dy >= swipeSlopPx * swipeSlopPx
+                                                } else {
+                                                    abs(dy) >= swipeSlopPx && abs(dy) >= abs(dx) * 0.75f
+                                                }
+                                                if (triggered) {
+                                                    val entriesNow = latestTab.entries
+                                                    if (swipeStartIdx !in entriesNow.indices) break
+                                                    swipeActive = true
+                                                    baseSelection = latestTab.selectedPaths
+                                                    targetSelected = entriesNow[swipeStartIdx].path !in baseSelection
+                                                    latestOnFocusPane()
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    ch.consume()
+                                                    val hitNow = if (viewMode == ViewLayoutMode.GRID) {
+                                                        findGridItemIndexAt(gridState, curPointerX, curPointerY, gridPadPx)
+                                                    } else {
+                                                        findListItemIndexAtY(listState, curPointerY)
+                                                    }
+                                                    applySwipeToIndex(if (hitNow >= 0) hitNow else swipeStartIdx)
+                                                    autoScrollJob = coroutineScope.launch {
+                                                        while (isActive) {
+                                                            val vpHeight = marqueeBoxCoordsRef.value
+                                                                ?.takeIf { it.isAttached }
+                                                                ?.size?.height?.toFloat()
+                                                                ?: 0f
+                                                            val delta = TouchMultiSelectLogic.computeEdgeAutoScrollDeltaPx(
+                                                                pointerY = curPointerY,
+                                                                viewportHeightPx = vpHeight,
+                                                                edgeZonePx = edgeZonePx,
+                                                                maxStepPx = maxAutoScrollStepPx,
+                                                            )
+                                                            if (abs(delta) > 0.5f) {
+                                                                if (viewMode == ViewLayoutMode.GRID) {
+                                                                    gridState.scrollBy(delta)
+                                                                    val idx = findGridItemIndexAt(
+                                                                        gridState,
+                                                                        curPointerX,
+                                                                        curPointerY,
+                                                                        gridPadPx,
+                                                                    )
+                                                                    if (idx >= 0) applySwipeToIndex(idx)
+                                                                } else {
+                                                                    listState.scrollBy(delta)
+                                                                    val idx = findListItemIndexAtY(listState, curPointerY)
+                                                                    if (idx >= 0) applySwipeToIndex(idx)
+                                                                }
+                                                            }
+                                                            delay(16L)
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                ch.consume()
+                                                val hitIdx = if (viewMode == ViewLayoutMode.GRID) {
+                                                    findGridItemIndexAt(gridState, curPointerX, curPointerY, gridPadPx)
+                                                } else {
+                                                    findListItemIndexAtY(listState, curPointerY)
+                                                }
+                                                if (hitIdx >= 0) {
+                                                    applySwipeToIndex(hitIdx)
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        autoScrollJob?.cancel()
+                                    }
+                                    return@awaitEachGesture
+                                }
+
+                                // Touch or synthetic trackpad finger swipe outside checkbox gutter:
+                                // never steal scroll; only clear selection on stationary blank tap.
                                 val finalEvent = awaitPointerEvent(PointerEventPass.Final)
                                 val downChange = finalEvent.changes.firstOrNull { it.id == down.id }
                                 if (downChange == null || downChange.isConsumed) return@awaitEachGesture
-                                val start = down.position
                                 var moved = false
                                 while (true) {
                                     val ev = awaitPointerEvent(PointerEventPass.Final)
                                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (abs(ch.position.x - start.x) > 10f || abs(ch.position.y - start.y) > 10f) {
+                                    if (abs(ch.position.x - startPos.x) > 10f || abs(ch.position.y - startPos.y) > 10f) {
                                         moved = true
                                     }
                                     if (!ch.pressed) {
@@ -663,7 +843,12 @@ fun FluentFileViewport(
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 128.dp),
                             state = gridState,
-                            contentPadding = PaddingValues(12.dp),
+                            contentPadding = PaddingValues(
+                                start = 12.dp,
+                                top = 12.dp,
+                                end = 12.dp,
+                                bottom = if (tab.selectedPaths.isNotEmpty()) 64.dp else 12.dp,
+                            ),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
@@ -708,7 +893,11 @@ fun FluentFileViewport(
                                     },
                                     onToggleCheckbox = {
                                         onFocusPane()
-                                        onToggleSelect(entry.path)
+                                        if (latestIsRangeSelectMode && latestTab.selectedPaths.isNotEmpty()) {
+                                            onSelectRangeAdditive(entry.path)
+                                        } else {
+                                            onToggleSelect(entry.path)
+                                        }
                                     },
                                     viewportCoordsRef = viewportCoordsRef,
                                 )
@@ -724,7 +913,12 @@ fun FluentFileViewport(
                         ) {
                             LazyColumn(
                                 state = listState,
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                contentPadding = PaddingValues(
+                                    start = 6.dp,
+                                    top = 4.dp,
+                                    end = 6.dp,
+                                    bottom = if (tab.selectedPaths.isNotEmpty()) 60.dp else 4.dp,
+                                ),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                                 modifier = Modifier
                                     .width(tableLayout.tableWidthDp.dp)
@@ -772,7 +966,11 @@ fun FluentFileViewport(
                                         },
                                         onToggleCheckbox = {
                                             onFocusPane()
-                                            onToggleSelect(entry.path)
+                                            if (latestIsRangeSelectMode && latestTab.selectedPaths.isNotEmpty()) {
+                                                onSelectRangeAdditive(entry.path)
+                                            } else {
+                                                onToggleSelect(entry.path)
+                                            }
                                         },
                                     )
                                 }
@@ -1502,7 +1700,11 @@ private fun FileGridTile(
             .padding(10.dp),
     ) {
         if (selected || hovered || anySelected || !isDesktopInteraction) {
-            Box(modifier = Modifier.align(Alignment.TopStart)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .testTag("entry_check_${entry.name}"),
+            ) {
                 FluentCheckbox(
                     checked = selected,
                     onToggle = onToggleCheckbox,
@@ -1578,4 +1780,76 @@ private fun FileGridTile(
             )
         }
     }
+}
+
+private fun findListItemIndexAtY(
+    listState: LazyListState,
+    pointerY: Float,
+): Int {
+    val info = listState.layoutInfo
+    val items = info.visibleItemsInfo
+    if (items.isEmpty()) return -1
+    val contentY = pointerY - info.beforeContentPadding
+    for (item in items) {
+        if (contentY >= item.offset && contentY <= item.offset + item.size) {
+            return item.index
+        }
+    }
+    if (contentY < items.first().offset) return items.first().index
+    if (contentY > items.last().offset + items.last().size) return items.last().index
+    return items.minByOrNull { abs(contentY - (it.offset + it.size * 0.5f)) }?.index ?: -1
+}
+
+private fun findGridCheckboxHitIndex(
+    gridState: LazyGridState,
+    pointerX: Float,
+    pointerY: Float,
+    horizontalPadPx: Float,
+    hotspotSizePx: Float,
+): Int {
+    val info = gridState.layoutInfo
+    val items = info.visibleItemsInfo
+    if (items.isEmpty()) return -1
+    val contentX = pointerX - horizontalPadPx
+    val contentY = pointerY - info.beforeContentPadding
+    for (tile in items) {
+        if (TouchMultiSelectLogic.isInGridCheckboxHotspot(
+                pointerX = contentX,
+                pointerY = contentY,
+                tileLeft = tile.offset.x.toFloat(),
+                tileTop = tile.offset.y.toFloat(),
+                hotspotSizePx = hotspotSizePx,
+            )
+        ) {
+            return tile.index
+        }
+    }
+    return -1
+}
+
+private fun findGridItemIndexAt(
+    gridState: LazyGridState,
+    pointerX: Float,
+    pointerY: Float,
+    horizontalPadPx: Float,
+): Int {
+    val info = gridState.layoutInfo
+    val items = info.visibleItemsInfo
+    if (items.isEmpty()) return -1
+    val contentX = pointerX - horizontalPadPx
+    val contentY = pointerY - info.beforeContentPadding
+    for (tile in items) {
+        if (contentX >= tile.offset.x && contentX <= tile.offset.x + tile.size.width &&
+            contentY >= tile.offset.y && contentY <= tile.offset.y + tile.size.height
+        ) {
+            return tile.index
+        }
+    }
+    if (contentY < items.first().offset.y) return items.first().index
+    if (contentY > items.last().offset.y + items.last().size.height) return items.last().index
+    return items.minByOrNull { tile ->
+        val cx = tile.offset.x + tile.size.width * 0.5f
+        val cy = tile.offset.y + tile.size.height * 0.5f
+        (contentX - cx) * (contentX - cx) + (contentY - cy) * (contentY - cy)
+    }?.index ?: -1
 }
