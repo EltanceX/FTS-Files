@@ -102,6 +102,9 @@ import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.DetailsColumnConfig
 import io.github.eltancex.ftsfilemanager.settings.PaneLayoutBounds
 import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
+import io.github.eltancex.ftsfilemanager.shortcut.DesktopShortcutManager
+import io.github.eltancex.ftsfilemanager.shortcut.ShortcutLaunchRequest
+import io.github.eltancex.ftsfilemanager.shortcut.ShortcutPinOutcome
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentApkInstallDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentAppExtractorDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentArchiveBrowserDialog
@@ -192,6 +195,8 @@ fun ExplorerScreen(
     onClearSavedSession: () -> Unit = {},
     onResetSettings: () -> Unit = {},
     onRequestExitApp: (onBeforeFinish: () -> Unit) -> Unit = { it() },
+    pendingShortcutLaunch: ShortcutLaunchRequest? = null,
+    onConsumeShortcutLaunch: () -> Unit = {},
     onRegisterHardwareKeyHandler: (((AndroidKeyEvent) -> Boolean)?) -> Unit = {},
 ) {
     val uiState by controller.uiState.collectAsState()
@@ -1006,6 +1011,61 @@ fun ExplorerScreen(
         runCatching { rootFocusRequester.requestFocus() }
     }
 
+    var pendingAutoOpenShortcut by remember { mutableStateOf<ShortcutLaunchRequest?>(null) }
+
+    DisposableEffect(controller) {
+        DesktopShortcutManager.setPinnedConfirmListener { label ->
+            uiScope.launch(Dispatchers.Main.immediate) {
+                controller.showInfo("已成功添加桌面快捷方式: $label")
+            }
+        }
+        onDispose { DesktopShortcutManager.setPinnedConfirmListener(null) }
+    }
+
+    LaunchedEffect(pendingShortcutLaunch) {
+        val req = pendingShortcutLaunch ?: return@LaunchedEffect
+        onConsumeShortcutLaunch()
+        controller.openShortcutTarget(
+            path = req.path,
+            backend = req.backend,
+            isDirectory = req.isDirectory,
+        )
+        if (req.isDirectory) {
+            pendingAutoOpenShortcut = null
+            controller.showInfo("已通过桌面快捷方式打开目录: ${PathFormat.fileName(req.path)}")
+        } else if (req.autoOpenFile) {
+            pendingAutoOpenShortcut = req
+        } else {
+            pendingAutoOpenShortcut = null
+            controller.showInfo("已通过桌面快捷方式定位文件: ${PathFormat.fileName(req.path)}")
+        }
+    }
+
+    LaunchedEffect(
+        pendingAutoOpenShortcut,
+        uiState.activePrimaryTab.path,
+        uiState.activePrimaryTab.backend,
+        uiState.activePrimaryTab.isLoading,
+        uiState.activePrimaryTab.entries,
+        uiState.activePrimaryTab.rawEntries,
+    ) {
+        val req = pendingAutoOpenShortcut ?: return@LaunchedEffect
+        val tab = uiState.activePrimaryTab
+        val expectedDir = PathFormat.parentPath(req.path)
+        if (tab.path != expectedDir || tab.backend != req.backend || tab.isLoading) {
+            return@LaunchedEffect
+        }
+        pendingAutoOpenShortcut = null
+        val matched = tab.entries.firstOrNull { it.path == req.path }
+            ?: tab.rawEntries.firstOrNull { it.path == req.path }
+        if (matched != null) {
+            controller.selectSingle(matched.path, PaneId.PRIMARY)
+            openEntryWithRouting(matched, PaneId.PRIMARY)
+        } else if (tab.requiresPrivilegedBackend == null && tab.errorMessage == null) {
+            controller.showInfo("快捷方式目标不存在或已移动: ${PathFormat.fileName(req.path)}")
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1130,6 +1190,7 @@ fun ExplorerScreen(
                 onOpenFileViewer = { controller.openFileViewerDialog() },
                 onOpenHexEditor = { controller.openHexEditorDialog() },
                 onOpenAppExtractor = controller::openAppExtractorDialog,
+                onOpenCreateShortcut = { controller.openCreateShortcutDialog() },
                 hasActiveTerminal = hasActiveTerminal,
                 runningTerminalCount = runningTerminalCount,
                 onOpenTerminalHere = {
@@ -1714,6 +1775,14 @@ fun ExplorerScreen(
                                             label = "复制完整路径",
                                             icon = FluentIcon.Copy,
                                             onClick = { copyPathToSystemClipboard(menuReq.entry.path) },
+                                        ),
+                                    )
+                                    add(
+                                        FluentMenuEntry(
+                                            id = "ctx_create_shortcut",
+                                            label = "发送到桌面快捷方式",
+                                            icon = FluentIcon.OpenInNew,
+                                            onClick = { controller.openCreateShortcutDialog(menuReq.entry, menuReq.pane) },
                                         ),
                                     )
                                     add(
@@ -2566,6 +2635,25 @@ fun ExplorerScreen(
                         controller.showInfo("已更新详细信息列配置")
                     },
                     onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.CreateShortcut -> {
+                FluentCreateShortcutDialog(
+                    entry = dialog.targetEntry,
+                    backend = dialog.backend,
+                    loadThumbnail = loadThumbnail,
+                    onDismiss = controller::dismissDialog,
+                    onShortcutRequested = { outcome ->
+                        controller.dismissDialog()
+                        if (outcome is ShortcutPinOutcome.Requested) {
+                            val hint = if (outcome.showHyperOsPermissionHint) {
+                                "已请求创建桌面快捷方式「${outcome.label}」（如桌面未显示，请检查系统「桌面快捷方式」权限）"
+                            } else {
+                                "已请求创建桌面快捷方式「${outcome.label}」"
+                            }
+                            controller.showInfo(hint)
+                        }
+                    },
                 )
             }
             null -> Unit

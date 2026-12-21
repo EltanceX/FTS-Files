@@ -38,6 +38,8 @@ import io.github.eltancex.ftsfilemanager.settings.AppSettings
 import io.github.eltancex.ftsfilemanager.settings.AppSettingsRepository
 import io.github.eltancex.ftsfilemanager.settings.StartupTabPolicy
 import io.github.eltancex.ftsfilemanager.settings.ThemePreference
+import io.github.eltancex.ftsfilemanager.shortcut.DesktopShortcutManager
+import io.github.eltancex.ftsfilemanager.shortcut.ShortcutLaunchRequest
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerController
 import io.github.eltancex.ftsfilemanager.ui.explorer.ExplorerScreen
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTheme
@@ -65,6 +67,7 @@ class MainActivity : ComponentActivity() {
     private var capabilitiesState by mutableStateOf<CapabilitySnapshot?>(null)
     private var lastAllFilesGranted: Boolean? = null
     private var hardwareKeyHandler: ((KeyEvent) -> Boolean)? = null
+    private var pendingShortcutLaunch by mutableStateOf<ShortcutLaunchRequest?>(null)
     internal var onGracefulExitTestHook: (() -> Unit)? = null
 
     @SuppressLint("RestrictedApi")
@@ -122,9 +125,12 @@ class MainActivity : ComponentActivity() {
         }
         sharedJobManager = jobs
         val initialPath = intent?.getStringExtra(EXTRA_INITIAL_PATH)
+        val initialShortcut = DesktopShortcutManager.extractLaunchRequest(intent)
+        pendingShortcutLaunch = initialShortcut
         val restoredSession = if (
             !useMock &&
             initialPath.isNullOrBlank() &&
+            initialShortcut == null &&
             settingsRepo != null &&
             settingsRepo.current.startupTabPolicy == StartupTabPolicy.RESTORE_HISTORY
         ) {
@@ -279,11 +285,27 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onRequestExitApp = ::performGracefulExit,
+                    pendingShortcutLaunch = pendingShortcutLaunch,
+                    onConsumeShortcutLaunch = { pendingShortcutLaunch = null },
                     onRegisterHardwareKeyHandler = { handler ->
                         hardwareKeyHandler = handler
                     },
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val shortcut = DesktopShortcutManager.extractLaunchRequest(intent)
+        if (shortcut != null) {
+            pendingShortcutLaunch = shortcut
+            return
+        }
+        val pathExtra = intent.getStringExtra(EXTRA_INITIAL_PATH)
+        if (!pathExtra.isNullOrBlank() && ::controller.isInitialized) {
+            controller.navigateTo(pathExtra)
         }
     }
 

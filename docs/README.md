@@ -12,6 +12,7 @@
 
 - [v1.7 详细实现方案与分步路线图](v1.7-plan.md)：触控模式连续多选优化与「全部取消」按钮、文件/文件夹桌面快捷方式、内置音频播放器 MIDI 支持（系统 Sonivox + 可选 NDK TinySoundFont `.sf2` 音色库），以及内置压缩包管理器升级（原生窗格多列视图、ZIP 原子增删校验与文件夹 ↔ 压缩包双向拖放）。
 - [v1.7 Step 1：触控模式连续多选优化与「全部取消」按钮](v1.7-step1-touch-multiselect.md)：新增 `TouchMultiSelectLogic` 快照区间划选与边缘自动滚屏引擎、列表/紧凑左侧复选框列与网格复选框滑动连选、底部零跳动悬浮 Fluent 2 多选操作胶囊（全选/反选/范围连选/填充区间/全部取消）及命令栏溢出菜单「全部取消」。
+- [v1.7 Step 2：文件与文件夹创建桌面快捷方式](v1.7-step2-desktop-shortcuts.md)：新增 `DesktopShortcutManager` 与 `DesktopShortcutIconRenderer`（192×192 Fluent 2 自适应分类图标/图片缩略图）、`FluentCreateShortcutDialog` 实时预览配置弹窗、右键/溢出菜单入口、`MainActivity` 冷/热启动深链直达（目录打开与文件自动按默认规则打开）及 HyperOS 权限引导与 Ordinary-First 安全边界。
 
 ## v1.6 演进规划
 

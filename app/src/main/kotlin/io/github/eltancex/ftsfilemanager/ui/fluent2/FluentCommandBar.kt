@@ -62,6 +62,7 @@ fun FluentCommandBar(
     onOpenFileViewer: () -> Unit = {},
     onOpenHexEditor: () -> Unit = {},
     onOpenAppExtractor: () -> Unit = {},
+    onOpenCreateShortcut: () -> Unit = {},
     hasActiveTerminal: Boolean = false,
     runningTerminalCount: Int = 0,
     onOpenTerminalHere: () -> Unit = {},
@@ -471,6 +472,13 @@ fun FluentCommandBar(
                             label = "应用安装包提取 (APK)",
                             icon = FluentIcon.FileAdd,
                             onClick = onOpenAppExtractor,
+                        ),
+                        FluentMenuEntry(
+                            id = "dev_create_shortcut",
+                            label = "创建桌面快捷方式",
+                            icon = FluentIcon.OpenInNew,
+                            enabled = singleSelection,
+                            onClick = onOpenCreateShortcut,
                         ),
                         FluentMenuEntry(
                             id = "dev_open_terminal",

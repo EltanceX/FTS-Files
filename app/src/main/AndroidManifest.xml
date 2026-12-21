@@ -63,6 +63,10 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".shortcut.DesktopShortcutPinnedReceiver"
+            android:exported="false" />
+
         <service
             android:name=".jobs.FileJobForegroundService"
             android:exported="false"

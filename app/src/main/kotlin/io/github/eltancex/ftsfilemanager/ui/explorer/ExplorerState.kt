@@ -194,6 +194,10 @@ sealed interface ExplorerDialogState {
 
     data object AppExtractor : ExplorerDialogState
     data object ColumnChooser : ExplorerDialogState
+    data class CreateShortcut(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
     data object ExitAppConfirm : ExplorerDialogState
 }
 
@@ -1831,6 +1835,53 @@ class ExplorerController(
             selectSingle(entry.path, state.activePane)
         }
         showInfo("已定位: ${entry.path}")
+    }
+
+    fun openShortcutTarget(
+        path: String,
+        backend: AccessBackend,
+        isDirectory: Boolean,
+    ) {
+        val norm = PathFormat.normalizePosixPath(path)
+        val tab = state.activePrimaryTab
+        setState(state.copy(activePane = PaneId.PRIMARY, activeDialog = null))
+        val targetDir = if (isDirectory) norm else PathFormat.parentPath(norm)
+        val fileName = PathFormat.fileName(norm)
+        if (!isDirectory) {
+            pendingSelectPath[tab.id] = norm
+            if (fileName.startsWith(".") && !tab.showHidden) {
+                toggleHidden(PaneId.PRIMARY)
+            }
+        }
+        if (tab.path == targetDir && tab.backend == backend && !tab.isLoading) {
+            if (!isDirectory && tab.entries.any { it.path == norm }) {
+                selectSingle(norm, PaneId.PRIMARY)
+            } else {
+                refresh()
+            }
+        } else {
+            navigateTo(targetDir, pane = PaneId.PRIMARY, explicitBackend = backend)
+            if (!repository.isRealFileSystem && !isDirectory) {
+                selectSingle(norm, PaneId.PRIMARY)
+            }
+        }
+    }
+
+    fun openCreateShortcutDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = entry ?: tab.selectedEntries.singleOrNull()
+        if (target == null) {
+            showInfo("请先选择单个文件或文件夹以创建桌面快捷方式")
+            return
+        }
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.CreateShortcut(
+                    targetEntry = target,
+                    backend = tab.backend,
+                ),
+            ),
+        )
     }
 
     fun openArchiveBrowserDialog(entry: FsEntry? = null) {
