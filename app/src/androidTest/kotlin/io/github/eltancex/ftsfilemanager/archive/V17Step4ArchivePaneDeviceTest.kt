@@ -161,6 +161,12 @@ class V17Step4ArchivePaneDeviceTest {
                 composeRule.onAllNodesWithTag("pane_secondary").fetchSemanticsNodes().isNotEmpty()
             }
 
+            // Restore single-pane mode so persisted session stays clean for subsequent tests
+            composeRule.onNodeWithTag("toggle_split_view").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("pane_secondary").fetchSemanticsNodes().isEmpty()
+            }
+
             // Click Back to Folder -> verify archive pane closes cleanly
             composeRule.onNodeWithTag("archive_back_to_folder").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000L) {

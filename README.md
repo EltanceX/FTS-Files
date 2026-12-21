@@ -1,6 +1,6 @@
 # FTS Files (FTS File Manager)
 
-[![Release](https://img.shields.io/badge/release-v1.6.0-0067C0?style=flat-square)](https://github.com/EltanceX/FTS-Files/releases/tag/v1.6.0)
+[![Release](https://img.shields.io/badge/release-v1.7.0-0067C0?style=flat-square)](https://github.com/EltanceX/FTS-Files/releases/tag/v1.7.0)
 [![Android](https://img.shields.io/badge/Android-10%2B%20(API%2029--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://developer.android.com/)
 [![Stack](https://img.shields.io/badge/Kotlin%20%2B%20Compose%20%2B%20C%2B%2B20-7F52FF?style=flat-square)](#核心特性)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)](LICENSE)
@@ -15,7 +15,7 @@
 | :---: | :---: |
 | ![亮色模式实机截图](docs/images/screenshot-light-explorer.png) | ![暗色模式开发者权限弹窗](docs/images/screenshot-dark-permissions.png) |
 
-> 以上截图均采自 **Xiaomi Pad（Android 16 / API 36，3048×2032，KernelSU）** 上运行的 R8 混淆 Release 版（`v1.6.0` `arm64-v8a` 含内置音视频播放器、锚点缩放双页 PDF 查看器、Win11 预览窗格与列自定义、120Hz 终端、高级归档、SMB/SFTP 零拷贝流式直连、Hex 编辑器与 APK 提取器为 `8.47 MB`）。
+> 以上截图均采自 **Xiaomi Pad（Android 16 / API 36，3048×2032，KernelSU）** 上运行的 R8 混淆 Release 版（`v1.7.0` `arm64-v8a` 含内置音视频与 MIDI/TinySoundFont `.sf2` 播放器、原生多列双向拖放压缩包管理器、触控连续多选与桌面快捷方式、锚点缩放双页 PDF 查看器、Win11 预览窗格与列自定义、120Hz 终端、SMB/SFTP 零拷贝流式直连、Hex 编辑器与 APK 提取器为 `8.69 MB`）。
 
 ---
 
@@ -23,8 +23,8 @@
 
 ### 1. Win11 24H2 Fluent 2 平板优先界面与双模交互
 - **零第三方 UI 控件依赖 & Win11 工作区深度定制**：自建 `ui.fluent2` 亮/暗双色板、自绘 Fluent 矢量图标集（含高辨识度音视频、PDF、压缩归档与 APK 专属徽标）与完整桌面级控件（融合式多标签栏、分段面包屑与 `Ctrl+L` 路径编辑、命令栏、可折叠导航树、**左右侧边栏宽度拖拽调节与双击重置持久化**、**详细信息表头右键/长按自定义列与同步水平滚动**、紧凑列表 / 大图标网格、**Win11 风格「预览窗格」（支持多页 PDF 实时连续滚动预览）与「详细信息窗格」互斥切换**、状态栏多选总大小统计与浮层菜单）。
-- **0ms 即时响应 & 持久化键鼠/触控双模（含触控板双指滚动兼容）**：窗口级硬件键盘事件分发保障蓝牙键盘 `Ctrl+*` 100% 稳定触发，内置 `PointerInputGuards` 与触控板无按键双指滑动桥接完美兼容平板外设键盘触控板；支持方向键 / `Shift+方向键` / `Home` / `End` / `PageUp` / `PageDown` 焦点导航与 `Enter` 直达打开、悬停高亮、0ms 单击选中 / 双击打开、`Ctrl`/`Shift` 多选、右键菜单、鼠标空白区矩形框选与 **Win11 风格剪切文件图标半透明虚化**；触控模式支持单击直达、复选框多选与平滑滚动，**模式切换支持持久化，重启后自动恢复**。
-- **双栏 Split View、系统级拖拽与多窗口**：支持左右分栏拖拽比例、文件行/网格直接起拖（Win11 圆角计数浮卡阴影）、拖入子文件夹/侧栏导航/快速访问（拖拽即固定）/面包屑/标签栏，支持通过 `SelectedDocumentsProvider`（`DRAG_FLAG_GLOBAL_URI_READ`）与外部应用/多窗口双向拖出与拖入文件。
+- **0ms 即时响应 & 持久化键鼠/触控双模（含触控连续多选、全部取消与触控板双指滚动兼容）**：窗口级硬件键盘事件分发保障蓝牙键盘 `Ctrl+*` 100% 稳定触发，内置 `PointerInputGuards` 与触控板无按键双指滑动桥接完美兼容平板外设键盘触控板；支持方向键 / `Shift+方向键` / `Home` / `End` / `PageUp` / `PageDown` 焦点导航与 `Enter` 直达打开、悬停高亮、0ms 单击选中 / 双击打开、`Ctrl`/`Shift` 多选、右键菜单、鼠标空白区矩形框选与 **Win11 风格剪切文件图标半透明虚化**；触控模式支持单击直达、**复选框列单指滑动连续多选（带边缘 56dp 自动滚屏与零残留区间快照）**、**底部悬浮 Fluent 2 多选胶囊（全选 / 反选 / 范围连选 / 填充区间 / 全部取消）** 与命令栏「全部取消」(`Esc`)，**模式切换支持持久化，重启后自动恢复**。
+- **双栏 Split View、系统级拖拽、桌面快捷方式与多窗口**：支持左右分栏拖拽比例、文件行/网格直接起拖（Win11 圆角计数浮卡阴影）、拖入子文件夹/侧栏导航/快速访问（拖拽即固定）/面包屑/标签栏、**文件夹 ↔ 压缩包双向拖放**，支持通过 `SelectedDocumentsProvider`（`DRAG_FLAG_GLOBAL_URI_READ`）与外部应用/多窗口双向拖出与拖入文件，并支持为任意文件或文件夹**创建自定义名称与 Fluent 2 自适应分类图标/缩略图的 Android 桌面快捷方式**（冷/热启动深链直达并适配 HyperOS 权限引导）。
 - **设置中心、版本详情、默认打开方式与优雅退出 (`Ctrl+,`)**：支持浅色/深色/跟随系统主题、沉浸式状态栏全屏铺满、启动时恢复上次标签页与双栏会话（或每次重置默认标签页）、快速访问项固定排序、按文件类型默认打开规则管理、二级「版本详情」页（运行环境诊断复制、离线更新日志与 GitHub Releases 外部跳转），以及底部「退出程序」一键优雅停止全部会话/后台服务并释放资源。
 
 ### 2. C++20 高性能原生 VFS、递归统计、搜索与实时监听
@@ -47,7 +47,7 @@
 ### 5. 文件任务引擎、内置外部打开选择器与开发者工具链
 - **内置「外部打开」应用选择器 & 默认规则**：Fluent 2 选择器聚合内置打开方式与外部已安装应用真实图标，支持 MIME 分类筛选与勾选「始终使用此方式打开 `.xxx` 文件」，记住后一键直达（卸载自动清理回退）。
 - **流式文件操作、撤销/重做 (`Ctrl+Z` / `Ctrl+Y`) 与前台服务**：支持新建、重命名、复制、剪切/移动（同卷 `renameat2` 快路径 + 跨卷流式拷贝）、删除（Root 路径二次警告）、同名冲突决策（替换/跳过/保留两者 + 应用到全部）、暂停/取消与 `dataSync` 前台任务浮窗；单文件/原子批量重命名、移动、复制（带修改校验防误删）与新建空文件/目录支持内存级双栈撤销与重做。
-- **高级压缩归档虚拟浏览、解压与打包（纯 Apache-2.0 / 0BSD）**：支持 `.zip` / `.apk` / `.jar` / `.7z` / `.tar` / `.tar.gz` / `.tgz` / `.gz` / `.tar.bz2` / `.bz2` / `.tar.xz` / `.xz` 虚拟目录浏览、单选/全量解压与多格式打包；ZIP 支持 6 档压缩级别、AES-256 / AES-128 / ZipCrypto 密码加密与自定义分卷（`.z01..zip`），以及加密归档密码解锁弹窗（内置全格式 Zip-Slip / Tar-Slip 防护）。
+- **Bandizip 风格原生多列压缩包管理器与双向拖放（纯 Apache-2.0 / 0BSD）**：压缩包作为一等公民标签页 / 双栏分屏视图打开，展示 6 列可排序可调宽信息表（**名称+精准图标/加密徽章、压缩后大小、原始大小、类型、修改日期、压缩率**）、底部统计栏、包内文件跨后端一键预览与一键「双栏对照」；支持 `.zip` / `.apk` / `.jar` / `.7z` / `.tar` / `.tar.gz` / `.tgz` / `.gz` / `.tar.bz2` / `.bz2` / `.tar.xz` / `.xz` 浏览、全格式无落盘流式完整性校验、单选/全量解压与多格式打包（ZIP 支持 6 档级别、AES-256 / AES-128 / ZipCrypto 加密与分卷）；非分卷 `.zip` 支持安全原子添加/删除，且支持 **文件夹 → 压缩包窗格/标签页/`.zip` 文件行** 弹出 Bandizip 风格「压缩文件选项」弹窗与 **压缩包 → 文件夹/导航树/面包屑/标签页** 剥离前缀拖出定向解压（内置全格式 Zip-Slip / Tar-Slip 防护）。
 - **内置 120Hz 单 Canvas 终端模拟器 (`` Ctrl+` ``)**：零第三方 UI 控件依赖，自研纯 Kotlin 零分配 VT100 / xterm-256color / TrueColor 终端仿真器 + 单 Canvas 批渲染视图，原生支持本地 C++20 NDK PTY、已连 Root / Shizuku AIDL 零拷贝 PTY 与已连 SFTP SSH `ChannelShell`；具备多标签会话、底部保活迷你胶囊、平板快捷功能键栏、点击自动弹出输入法与零回弹 120Hz IME 动画。
 - **单遍多算法校验和与比对**：单遍流式计算 `CRC32` / `MD5` / `SHA-1` / `SHA-256` / `SHA-512`，粘贴预期哈希自动识别算法并校验一致/不匹配。
 - **内置高性能文本编辑器、Hex 编辑器、图像/PDF 查看器、音视频播放器与安装包提取器**：
@@ -56,22 +56,22 @@
   - **内置文本编辑器**：采用原生 `DynamicLayout` 增量排版引擎，内建 `O(可见行)` 同步行号槽、异步防抖语法着色、超长单行极速纯文本保护与一键 **格式化 XML / JSON**、右侧可拖拽 Win11 滚动条与 `OverScroller` 惯性快滑、查找/替换（`Ctrl+F` / `Ctrl+H`）、合并撤销/重做、UTF-8 BOM 与 LF/CRLF 保留；保存采用内存备份 + 原地 FD 覆写（`O_WRONLY | O_TRUNC`），完整保留原有 `inode`、POSIX 权限、`UID:GID` 与 `SELinux Context`；超阈值（可配 `1–8 MiB`）自动降级至只读分页查看器。
   - **内置原地 Hex 编辑器**：专注安全原地覆写（不改变文件长度），采用 64 位连续虚拟滚动 + `64 KiB` 滑动 LRU 块缓存 + `Canvas.drawGlyphs` 120Hz 批量渲染，支持百 MB 级大文件与 Root/Shizuku 路径 `Os.pwrite` 原地保权保存、稀疏补丁撤销/重做、跨块流式 Hex/UTF-8 查找与 LE/BE Data Inspector。
   - **内置图片查看器**：直连三态 `PosixOpsAdapter`（普通 / Shizuku / Root 图像直看，不向外部泄露特权 URI），基于 `inJustDecodeBounds` + `inSampleSize` 防 OOM 自动降采样与 EXIF 方向自动扶正，支持双指捏合/双击/滚轮缩放（`0.5x ~ 8x`）、拖拽平移、90° 旋转、透明棋盘格切换与同目录左右切图。
-  - **内置音乐播放器**：基于 `media3-exoplayer` 纯音轨内核（禁用视频轨解码、0 体积增量），实现应用内播放弹窗 + 底部可收起迷你条，**支持以「仅播音频」形式打开视频文件（自动提取视频封面、支持混合目录续播）**、**「允许与其他应用同时播放」混音开关**、**独立 `0%–100%` 相对音量控制条（与系统 Ducking 乘算联动）**、切目录/切标签页续播、封面与编解码参数展示、同目录队列、循环/随机、`0.75x–2.0x` 倍速与耳机拔出自动暂停，兼容普通路径、Root/Shizuku 零拷贝 FD 与 SMB/SFTP 2 GB+ 零拷贝流式直读。
+  - **内置音乐播放器（含 MIDI & 可选 `.sf2` 音色库）**：基于 `media3-exoplayer` 纯音轨内核（禁用视频轨解码、0 体积增量），实现应用内播放弹窗 + 底部可收起迷你条，**支持 `.mid`/`.midi`/`.rmi`/`.smf` MIDI 播放（纯 Kotlin SMF/Tempo Map 解析、默认系统 Sonivox GM 零体积播放 + NDK C++20 MIT `TinySoundFont` 可选自定义 `.sf2` 音色库高保真合成与无变调倍速热切换）**、支持以「仅播音频」形式打开视频文件、**「允许与其他应用同时播放」混音开关**、**独立 `0%–100%` 相对音量控制条（与系统 Ducking 乘算联动）**、切目录/切标签页续播、封面与编解码参数展示、同目录队列、循环/随机、`0.5x–2.5x` 倍速与耳机拔出自动暂停，兼容普通路径、Root/Shizuku 零拷贝 FD 与 SMB/SFTP 2 GB+ 零拷贝流式直读。
   - **用户与系统安装包提取器**：支持单 APK 与 App Bundle Split `.apks` 零重压缩批量提取，内置国产 ROM `GET_INSTALLED_APPS` 运行时权限申请与引导，收拢于顶部命令栏 `"..."` 溢出菜单中一键直达。
 - **OOM 安全大文件查看器 & APK 深度解析**：基于 `FileChannel.position()` `O(1)` 随机分页浏览 50 MiB+ 大文件，支持 **文本/日志（带行号与自动换行开关）**、**JSON 格式化校验（兼容 UTF-8 BOM）**、**16 字节对齐 Hex + ASCII（支持 `0x...`/`64k` 偏移跳转）** 与 **APK 解析**（ABI、DEX、签名 SHA-256、权限清单）。
 - **正则批量重命名 (`Ctrl+R`)**：支持正则捕获组 `$1`、序号模板 `{n:03}`、前后缀、大小写转换、保留扩展名与实时冲突检测预览表。
 
 ---
 
-## 真机性能实测（v1.6.0）
+## 真机性能实测（v1.7.0）
 
 实测设备：Xiaomi Pad `24018RPACC`（Android 16 / API 36，`arm64-v8a`，3048×2032，120Hz，KernelSU）。
 
 | 指标 | 实测结果 | 备注 |
 | --- | --- | --- |
-| Release APK 体积 (`arm64-v8a`) | **`8.47 MB`** | R8 混淆 + 资源收缩 + 16 KB ELF 对齐（`x86_64` `8.46 MB` / `universal` `9.50 MB`） |
-| Release 冷启动耗时（3 次中位数） | **`250 ms`** | `am start -W`（`269 / 228 / 250 ms`） |
-| Release 内存占用（Dalvik / Native Heap） | **`6.1 MiB` / `29.1 MiB`** | 3048×2032 屏 Total PSS `171.1 MiB` |
+| Release APK 体积 (`arm64-v8a`) | **`8.69 MB`** | R8 混淆 + 资源收缩 + 16 KB ELF 对齐（`x86_64` `8.69 MB` / `universal` `9.78 MB`） |
+| Release 冷启动耗时（3 次中位数） | **`220 ms`** | `am start -W`（`256 / 220 / 214 ms`） |
+| Release 内存占用（Dalvik / Native Heap） | **`6.7 MiB` / `29.7 MiB`** | 3048×2032 屏 Total PSS `182.6 MiB` |
 | SMB `1.93 GiB` 视频流式直连与 50% Seek | **本地 `0 B` 拷贝** | 零拷贝提取封面/元信息 + ExoPlayer 流式秒开与中段 Seek，按需读 `< 96 MiB` |
 | 内置终端 120Hz 快速上下滑动 | **`0.00%` 掉帧（P50 `4.31 ms`）** | 220 帧 `0` 掉帧，自研纯 Kotlin VT + 单 Canvas 批渲染 |
 | 内置终端软键盘弹出 / 收回动画 | **`0.00%` 掉帧（0 px 回弹）** | 134 帧 `0` 掉帧，窗口内单管线 `WindowInsets` 零重排 |
@@ -82,7 +82,7 @@
 | 64 MiB 流式拷贝速率 | **`313.7 MiB/s`**（`204 ms`） | 运行堆内存仅 `16 MiB` |
 | 64 MiB 单遍 5 算法哈希 | **`247.1 MiB/s`**（`259 ms`） | CRC32 + MD5 + SHA-1/256/512 |
 
-完整压测数据与自动化测试清单（`157` 项 JVM 单元测试 + `69` 项真机仪器化测试）见 [v1.6.0 发布验收报告](docs/v1.6-release-acceptance.md)、[v1.5.0 发布验收报告](docs/v1.5-release-acceptance.md)、[v1.4.0 发布验收报告](docs/v1.4-release-acceptance.md)、[v1.3.0 发布验收报告](docs/v1.3-release-acceptance.md)、[v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)、[v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md) 与 [v1.0.0 发布验收报告](docs/phase6-v1-release-acceptance.md)。
+完整压测数据与自动化测试清单（`188` 项 JVM 单元测试 + `79` 项真机仪器化测试）见 [v1.7.0 发布验收报告](docs/v1.7-release-acceptance.md)、[v1.6.0 发布验收报告](docs/v1.6-release-acceptance.md)、[v1.5.0 发布验收报告](docs/v1.5-release-acceptance.md)、[v1.4.0 发布验收报告](docs/v1.4-release-acceptance.md)、[v1.3.0 发布验收报告](docs/v1.3-release-acceptance.md)、[v1.2.0 发布验收报告](docs/v1.2-release-acceptance.md)、[v1.1.0 发布验收报告](docs/v1.1-release-acceptance.md) 与 [v1.0.0 发布验收报告](docs/phase6-v1-release-acceptance.md)。
 
 ---
 

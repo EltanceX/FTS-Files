@@ -142,6 +142,12 @@ class V17Step5ArchiveDndDeviceTest {
             }
             composeRule.onNodeWithTag("archive_drag_out_chip").assertIsDisplayed()
 
+            // Restore single-pane mode so persisted session stays clean for subsequent tests
+            composeRule.onNodeWithTag("toggle_split_view").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodesWithTag("pane_secondary").fetchSemanticsNodes().isEmpty()
+            }
+
             // Verify startArchiveEntryDrag runs cleanly on Android 16 Window View
             val dragNode = ArchiveVirtualNode(
                 name = "inside.txt",

@@ -16,6 +16,7 @@
 - [v1.7 Step 3：内置音频播放器 MIDI 格式支持与可选 NDK TinySoundFont `.sf2` 音色库](v1.7-step3-midi-soundfont.md)：新增纯 Kotlin SMF/RMID 元数据与 Tempo Map 解析器、默认系统 Sonivox GM 零体积播放与可选 NDK C++20 MIT `TinySoundFont`（`tsf.h`+`tml.h`）自定义 `.sf2` 高保真/无变调倍速合成引擎、右键直设/播放器内/设置页三入口配置及真机 `/storage/emulated/0/MainFiles/Music/MIDI/` 实测验证。
 - [v1.7 Step 4：内置压缩包管理器原生窗格多列视图与 ZIP 引擎增删 / 校验](v1.7-step4-archive-pane-engine.md)：升级压缩包为一等公民标签页/双栏分屏视图、新增 Bandizip 风格 6 列可排序调宽表与底部统计栏、实现 ZIP 非分卷原子添加/删除与全格式流式完整性校验、打通包内文件跨后端预览与一键双栏对照。
 - [v1.7 Step 5：文件夹 ↔ 压缩包双向拖放交互与 Bandizip 风格「压缩文件选项」弹窗](v1.7-step5-archive-dnd.md)：扩展 `SystemDragAndDrop` 支持归档条目拖出定向解压（剥离当前虚拟子目录前缀，覆盖双栏/子目录行/导航树/面包屑/标签页），支持拖入压缩包窗格、归档标签页与目录内 `.zip` 行弹出 Bandizip 风格「压缩文件选项」弹窗（打开/新建/添加到当前压缩包 + AES-256/ZipCrypto 密码选项）。
+- [v1.7 Step 6：v1.7.0 全量验收与 R8 Release 发布报告](v1.7-release-acceptance.md)：`188` 项 JVM 单测 + `79` 项真机全量回归、`lintDebug`/`lintVitalRelease` 零错误、16 KB ELF 对齐校验、R8 实机冷启动 `220 ms` / `8.69 MB` APK 与 SHA-256 校验清单。
 
 ## v1.6 演进规划
 
