@@ -1,9 +1,13 @@
 package io.github.eltancex.ftsfilemanager.ui.archive
 
 import android.os.SystemClock
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,13 +37,16 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -60,6 +67,7 @@ import io.github.eltancex.ftsfilemanager.archive.ZipEncryptionType
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.ui.explorer.ArchivePaneSession
 import io.github.eltancex.ftsfilemanager.ui.explorer.PaneId
+import io.github.eltancex.ftsfilemanager.ui.explorer.PointerInputGuards
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
@@ -105,6 +113,7 @@ private data class PickerFileItem(
     val sizeBytes: Long,
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FluentArchivePane(
     paneId: PaneId,
@@ -118,6 +127,7 @@ fun FluentArchivePane(
     onArchiveMutated: (message: String) -> Unit,
     onExtracted: (targetDir: String, count: Int) -> Unit,
     onPreviewFile: (node: ArchiveVirtualNode, password: String?) -> Unit,
+    onStartArchiveDrag: ((nodes: List<ArchiveVirtualNode>, password: String?) -> Boolean)? = null,
     onInfoMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -126,6 +136,9 @@ fun FluentArchivePane(
     val scope = rememberCoroutineScope()
     val engine = remember { ArchiveEngine() }
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val mouseDragSlopPx = with(density) { 8.dp.toPx() }
+    val latestStartArchiveDrag by rememberUpdatedState(onStartArchiveDrag)
 
     var passwordInput by remember(session.archivePath) { mutableStateOf(session.password.orEmpty()) }
     var showPassword by remember(session.archivePath) { mutableStateOf(false) }
@@ -448,6 +461,18 @@ fun FluentArchivePane(
         }
     }
 
+    fun startDragForNodes(anchorNode: ArchiveVirtualNode?): Boolean {
+        val handler = latestStartArchiveDrag ?: return false
+        val targets = when {
+            anchorNode == null -> visibleNodes.filter { it.virtualPath in session.selectedVirtualPaths }
+            anchorNode.virtualPath in session.selectedVirtualPaths ->
+                visibleNodes.filter { it.virtualPath in session.selectedVirtualPaths }.ifEmpty { listOf(anchorNode) }
+            else -> listOf(anchorNode)
+        }
+        if (targets.isEmpty()) return false
+        return handler(targets, passwordInput.ifEmpty { session.password })
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -503,6 +528,18 @@ fun FluentArchivePane(
                     },
                     modifier = Modifier.testTag("archive_extract_selected_btn"),
                 )
+                if (onStartArchiveDrag != null) {
+                    FluentButton(
+                        label = "拖出解压 (${session.selectedVirtualPaths.size})",
+                        variant = FluentButtonVariant.STANDARD,
+                        enabled = activeOp == null,
+                        onClick = {
+                            onFocusPane()
+                            startDragForNodes(null)
+                        },
+                        modifier = Modifier.testTag("archive_drag_out_chip"),
+                    )
+                }
             }
 
             FluentButton(
@@ -1023,23 +1060,62 @@ fun FluentArchivePane(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(38.dp)
+                                            .testTag("archive_row_${node.name}")
                                             .background(rowBg)
-                                            .clickable {
-                                                onFocusPane()
-                                                if (isDesktopInteraction) {
-                                                    val now = SystemClock.uptimeMillis()
-                                                    if (lastClickPath == node.virtualPath && (now - lastClickMs) <= 380L) {
-                                                        lastClickPath = null
-                                                        openVirtualNode(node)
-                                                    } else {
-                                                        lastClickPath = node.virtualPath
-                                                        lastClickMs = now
-                                                        onUpdateSession { it.copy(selectedVirtualPaths = setOf(node.virtualPath)) }
+                                            .then(
+                                                if (isDesktopInteraction && onStartArchiveDrag != null) {
+                                                    Modifier.pointerInput(node.virtualPath, mouseDragSlopPx) {
+                                                        awaitEachGesture {
+                                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                                            if (!PointerInputGuards.shouldStartMouseOrStylusPrimaryDrag(down.type, currentEvent)) {
+                                                                return@awaitEachGesture
+                                                            }
+                                                            val start = down.position
+                                                            while (true) {
+                                                                val event = awaitPointerEvent()
+                                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                                if (!change.pressed) break
+                                                                val dx = change.position.x - start.x
+                                                                val dy = change.position.y - start.y
+                                                                if (dx * dx + dy * dy >= mouseDragSlopPx * mouseDragSlopPx) {
+                                                                    change.consume()
+                                                                    startDragForNodes(node)
+                                                                    break
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 } else {
-                                                    openVirtualNode(node)
-                                                }
-                                            }
+                                                    Modifier
+                                                },
+                                            )
+                                            .combinedClickable(
+                                                onClick = {
+                                                    onFocusPane()
+                                                    if (isDesktopInteraction) {
+                                                        val now = SystemClock.uptimeMillis()
+                                                        if (lastClickPath == node.virtualPath && (now - lastClickMs) <= 380L) {
+                                                            lastClickPath = null
+                                                            openVirtualNode(node)
+                                                        } else {
+                                                            lastClickPath = node.virtualPath
+                                                            lastClickMs = now
+                                                            onUpdateSession { it.copy(selectedVirtualPaths = setOf(node.virtualPath)) }
+                                                        }
+                                                    } else {
+                                                        openVirtualNode(node)
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    onFocusPane()
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (!startDragForNodes(node)) {
+                                                        onUpdateSession { cur ->
+                                                            cur.copy(selectedVirtualPaths = cur.selectedVirtualPaths + node.virtualPath)
+                                                        }
+                                                    }
+                                                },
+                                            )
                                             .padding(horizontal = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {

@@ -445,6 +445,7 @@ fun FluentTextBox(
     trailingClear: Boolean = false,
     singleLine: Boolean = true,
     monospace: Boolean = false,
+    enabled: Boolean = true,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
@@ -452,14 +453,14 @@ fun FluentTextBox(
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
     val textStyle = (if (monospace) typography.monoBody else typography.body)
-        .copy(color = colors.textPrimary)
+        .copy(color = if (enabled) colors.textPrimary else colors.textSecondary)
     val shape = RoundedCornerShape(FluentTokens.CornerMedium)
 
     Row(
         modifier = modifier
             .heightIn(min = 32.dp)
             .clip(shape)
-            .background(colors.layerAddress)
+            .background(if (enabled) colors.layerAddress else colors.layerSubChrome)
             .border(FluentTokens.StrokeWidth, colors.strokeControl, shape)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -480,6 +481,7 @@ fun FluentTextBox(
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
+                enabled = enabled,
                 textStyle = textStyle,
                 singleLine = singleLine,
                 cursorBrush = SolidColor(colors.accent),
@@ -489,7 +491,7 @@ fun FluentTextBox(
                 modifier = inputModifier.fillMaxWidth(),
             )
         }
-        if (trailingClear && value.isNotEmpty()) {
+        if (trailingClear && enabled && value.isNotEmpty()) {
             FluentIconButton(
                 icon = FluentIcon.Dismiss,
                 contentDescription = "清除",

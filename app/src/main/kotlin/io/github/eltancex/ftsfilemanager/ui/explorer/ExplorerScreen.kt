@@ -108,6 +108,11 @@ import io.github.eltancex.ftsfilemanager.settings.QuickAccessManager
 import io.github.eltancex.ftsfilemanager.shortcut.DesktopShortcutManager
 import io.github.eltancex.ftsfilemanager.shortcut.ShortcutLaunchRequest
 import io.github.eltancex.ftsfilemanager.shortcut.ShortcutPinOutcome
+import io.github.eltancex.ftsfilemanager.ui.archive.ArchiveDropAction
+import io.github.eltancex.ftsfilemanager.ui.archive.ArchiveDropDecision
+import io.github.eltancex.ftsfilemanager.ui.archive.ArchiveDropOptionsLogic
+import io.github.eltancex.ftsfilemanager.ui.archive.ArchiveDropRequest
+import io.github.eltancex.ftsfilemanager.ui.archive.FluentArchiveDropOptionsDialog
 import io.github.eltancex.ftsfilemanager.ui.archive.FluentArchivePane
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentApkInstallDialog
 import io.github.eltancex.ftsfilemanager.ui.devtools.FluentAppExtractorDialog
@@ -574,6 +579,246 @@ fun ExplorerScreen(
         )
     }
 
+    fun startArchiveDrag(
+        session: ArchivePaneSession,
+        nodes: List<ArchiveVirtualNode>,
+        password: String?,
+        pane: PaneId,
+    ): Boolean {
+        if (nodes.isEmpty()) return false
+        return SystemDragAndDrop.startArchiveEntryDrag(
+            view = hostView,
+            context = context,
+            archivePath = session.archivePath,
+            archiveName = session.archiveName,
+            archiveBackend = session.archiveBackend,
+            nodes = nodes,
+            baseVirtualDir = session.virtualDir,
+            password = password,
+            sourcePaneName = pane.name,
+            darkTheme = isDarkTheme,
+        )
+    }
+
+    fun handleDropOnArchiveTarget(
+        dragEvent: DragEvent,
+        targetArchivePath: String,
+        targetArchiveName: String,
+        targetArchiveBackend: AccessBackend,
+        targetVirtualDir: String,
+        targetPane: PaneId,
+        targetIsMutableZip: Boolean,
+        targetIsReadOnlyMount: Boolean,
+        targetExistingPassword: String?,
+    ): Boolean {
+        val parsed = SystemDragAndDrop.parseDropEvent(dragEvent) ?: return false
+        return when (parsed) {
+            is ParsedDropPayload.ArchiveEntries -> {
+                val normSource = PathFormat.normalizePosixPath(parsed.archivePath)
+                val normTarget = PathFormat.normalizePosixPath(targetArchivePath)
+                if (normSource == normTarget) {
+                    false
+                } else {
+                    controller.showInfo("暂不支持压缩包间直接互拖，请先拖出到目标文件夹")
+                    false
+                }
+            }
+            is ParsedDropPayload.InternalPaths -> {
+                val req = ArchiveDropOptionsLogic.buildRequest(
+                    targetArchivePath = targetArchivePath,
+                    targetArchiveName = targetArchiveName,
+                    targetArchiveBackend = targetArchiveBackend,
+                    targetVirtualDir = targetVirtualDir,
+                    targetPane = targetPane,
+                    targetIsMutableZip = targetIsMutableZip,
+                    targetIsReadOnlyMount = targetIsReadOnlyMount,
+                    targetExistingPassword = targetExistingPassword,
+                    rawSourcePaths = parsed.paths,
+                    sourceBackend = parsed.sourceBackend,
+                )
+                if (req == null) {
+                    controller.showInfo("拖入项仅包含当前压缩包自身，已忽略")
+                    return false
+                }
+                controller.openArchiveDropOptionsDialog(req)
+                true
+            }
+            is ParsedDropPayload.ExternalUris -> {
+                if (!targetIsMutableZip || !controller.repository.isRealFileSystem || !controller.repository.supportsWriteMutations) {
+                    controller.showInfo("仅非分卷可写 .zip 支持外部文件拖入添加")
+                    return false
+                }
+                val permissions = ExternalDropImporter.acquirePermissionsSync(hostActivity, dragEvent)
+                controller.showInfo("正在将 ${parsed.uris.size} 个外部项目添加到 $targetArchiveName…")
+                uiScope.launch {
+                    val stageDir = File(context.cacheDir, "fts_arc_ext_drop_${System.nanoTime()}").apply { mkdirs() }
+                    try {
+                        val imported = withContext(Dispatchers.IO) {
+                            ExternalDropImporter.importExternalUris(
+                                context = context,
+                                permissions = permissions,
+                                uris = parsed.uris,
+                                targetDirPath = PathFormat.normalizePosixPath(stageDir.absolutePath),
+                                ops = DefaultPosixOpsAdapter(),
+                            )
+                        }
+                        if (imported.importedPaths.isEmpty()) {
+                            controller.showInfo("外部拖入失败: ${imported.firstError ?: "无法读取来源 URI"}")
+                            return@launch
+                        }
+                        val addRes = withContext(Dispatchers.IO) {
+                            runCatching {
+                                ArchiveEngine().addEntriesToZip(
+                                    archivePath = targetArchivePath,
+                                    sourcePaths = imported.importedPaths,
+                                    targetVirtualDir = targetVirtualDir,
+                                    archiveOps = resolveOps(targetArchiveBackend),
+                                    sourceOps = DefaultPosixOpsAdapter(),
+                                    existingPassword = targetExistingPassword,
+                                )
+                            }
+                        }
+                        addRes.fold(
+                            onSuccess = { op ->
+                                controller.reloadMatchingArchiveSessions(targetArchivePath)
+                                controller.refreshAllSilent()
+                                controller.showInfo("已向 $targetArchiveName 添加 ${op.entryCount} 个外部文件")
+                            },
+                            onFailure = { err ->
+                                controller.showInfo(err.message ?: "添加外部文件到压缩包失败")
+                            },
+                        )
+                    } finally {
+                        runCatching { stageDir.deleteRecursively() }
+                    }
+                }
+                true
+            }
+            is ParsedDropPayload.ExternalPlainText -> false
+        }
+    }
+
+    fun executeArchiveDropDecision(request: ArchiveDropRequest, decision: ArchiveDropDecision) {
+        controller.dismissDialog()
+        when (decision.action) {
+            ArchiveDropAction.OPEN_ARCHIVE -> {
+                val archivePath = request.droppedFirstSupportedArchivePath ?: return
+                val archiveName = PathFormat.fileName(archivePath)
+                uiScope.launch {
+                    val fileSize = withContext(Dispatchers.IO) {
+                        runCatching { resolveOps(request.sourceBackend).fileSizeNoFollow(archivePath) ?: -1L }
+                            .getOrDefault(-1L)
+                    }
+                    val entry = FsEntry(
+                        path = archivePath,
+                        name = archiveName,
+                        kind = FsEntryKind.FILE,
+                        sizeBytes = fileSize.takeIf { it >= 0L },
+                        modifiedLabel = "",
+                        modifiedEpochMs = 0L,
+                        typeLabel = ArchiveMetadataFormatter.inferTypeLabel(archiveName, false),
+                        posixMode = "-rw-rw----",
+                        owner = "",
+                        selinuxContext = "",
+                        isReadOnlyMount = controller.repository.isReadOnlyPath(archivePath, request.sourceBackend),
+                    )
+                    controller.openArchiveInPane(
+                        entry = entry,
+                        pane = request.targetPane,
+                        inNewTab = false,
+                        explicitBackend = request.sourceBackend,
+                    )
+                }
+            }
+            ArchiveDropAction.CREATE_NEW_ARCHIVE -> {
+                val parentDir = PathFormat.parentPath(request.targetArchivePath)
+                val outPath = PathFormat.childPath(parentDir, decision.newArchiveName)
+                controller.showInfo("正在新建压缩文件 ${decision.newArchiveName}…")
+                uiScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (request.sourceBackend == request.targetArchiveBackend) {
+                                ArchiveEngine().createArchive(
+                                    sourcePaths = request.sourcePaths,
+                                    outputArchivePath = outPath,
+                                    format = ArchiveFormat.ZIP,
+                                    ops = resolveOps(request.targetArchiveBackend),
+                                    options = decision.options,
+                                )
+                            } else {
+                                // Cross-backend create: stage ZIP locally then stream to target backend
+                                val stageZip = File(context.cacheDir, "fts_new_zip_${System.nanoTime()}.zip")
+                                try {
+                                    val srcOps = resolveOps(request.sourceBackend)
+                                    val dstOps = resolveOps(request.targetArchiveBackend)
+                                    val created = ArchiveEngine().createArchive(
+                                        sourcePaths = request.sourcePaths,
+                                        outputArchivePath = PathFormat.normalizePosixPath(stageZip.absolutePath),
+                                        format = ArchiveFormat.ZIP,
+                                        ops = srcOps,
+                                        options = decision.options,
+                                    )
+                                    val buf = ByteArray(128 * 1024)
+                                    stageZip.inputStream().use { input ->
+                                        dstOps.openOutputStream(outPath).use { out ->
+                                            while (true) {
+                                                val n = input.read(buf)
+                                                if (n <= 0) break
+                                                out.write(buf, 0, n)
+                                            }
+                                            out.flush()
+                                        }
+                                    }
+                                    created.copy(outputPath = outPath)
+                                } finally {
+                                    runCatching { stageZip.delete() }
+                                }
+                            }
+                        }
+                    }
+                    res.fold(
+                        onSuccess = { op ->
+                            controller.refreshAllSilent()
+                            controller.showInfo("已新建压缩文件: ${decision.newArchiveName}（${op.entryCount} 项）")
+                        },
+                        onFailure = { err ->
+                            controller.showInfo(err.message ?: "新建压缩文件失败")
+                        },
+                    )
+                }
+            }
+            ArchiveDropAction.ADD_TO_CURRENT_ARCHIVE -> {
+                controller.showInfo("正在向 ${request.targetArchiveName} 添加 ${request.sourcePaths.size} 项…")
+                uiScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ArchiveEngine().addEntriesToZip(
+                                archivePath = request.targetArchivePath,
+                                sourcePaths = request.sourcePaths,
+                                targetVirtualDir = request.targetVirtualDir,
+                                archiveOps = resolveOps(request.targetArchiveBackend),
+                                sourceOps = resolveOps(request.sourceBackend),
+                                options = decision.options,
+                                existingPassword = request.targetExistingPassword,
+                            )
+                        }
+                    }
+                    res.fold(
+                        onSuccess = { op ->
+                            controller.reloadMatchingArchiveSessions(request.targetArchivePath)
+                            controller.refreshAllSilent()
+                            val loc = if (request.targetVirtualDir.isEmpty()) "根目录" else "/${request.targetVirtualDir}"
+                            controller.showInfo("已向 ${request.targetArchiveName} ($loc) 添加 ${op.entryCount} 个条目")
+                        },
+                        onFailure = { err ->
+                            controller.showInfo(err.message ?: "添加到压缩文件失败")
+                        },
+                    )
+                }
+            }
+        }
+    }
+
     fun handleSystemDrop(
         dragEvent: DragEvent,
         targetDirPath: String,
@@ -583,6 +828,42 @@ fun ExplorerScreen(
         val parsed = SystemDragAndDrop.parseDropEvent(dragEvent) ?: return false
         val displayTarget = targetLabel ?: PathFormat.fileName(targetDirPath).ifBlank { targetDirPath }
         return when (parsed) {
+            is ParsedDropPayload.ArchiveEntries -> {
+                if (!controller.repository.isRealFileSystem || !controller.repository.supportsWriteMutations) {
+                    controller.showInfo("当前后端不支持拖出解压写入")
+                    return false
+                }
+                if (controller.repository.isReadOnlyPath(targetDirPath, targetBackend)) {
+                    controller.showInfo("目标目录为只读挂载: $targetDirPath")
+                    return false
+                }
+                controller.showInfo("正在从 ${parsed.archiveName} 解压 ${parsed.virtualPaths.size} 项到 $displayTarget…")
+                uiScope.launch {
+                    val res = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ArchiveEngine().extractArchive(
+                                archivePath = parsed.archivePath,
+                                targetDirPath = targetDirPath,
+                                selectedPrefixes = parsed.virtualPaths.toSet(),
+                                ops = resolveOps(parsed.archiveBackend),
+                                password = parsed.password,
+                                stripBaseVirtualDir = parsed.baseVirtualDir,
+                                targetOps = resolveOps(targetBackend),
+                            )
+                        }
+                    }
+                    res.fold(
+                        onSuccess = { op ->
+                            controller.refreshAllSilent()
+                            controller.showInfo("已从 ${parsed.archiveName} 拖出解压 ${op.entryCount} 项到 $displayTarget")
+                        },
+                        onFailure = { err ->
+                            controller.showInfo(err.message ?: "从压缩包拖出解压失败")
+                        },
+                    )
+                }
+                true
+            }
             is ParsedDropPayload.InternalPaths -> {
                 controller.dropPathsIntoDirectory(
                     sourcePaths = parsed.paths,
@@ -1230,7 +1511,22 @@ fun ExplorerScreen(
                 onOpenSettings = controller::openSettingsDialog,
                 onDropOnTab = { tabId, dragEvent ->
                     val targetTab = uiState.primaryTabs.firstOrNull { it.id == tabId } ?: return@FluentTabStrip false
-                    handleSystemDrop(dragEvent, targetTab.path, targetTab.backend, targetTab.title)
+                    val arc = targetTab.archiveSession
+                    if (arc != null) {
+                        handleDropOnArchiveTarget(
+                            dragEvent = dragEvent,
+                            targetArchivePath = arc.archivePath,
+                            targetArchiveName = arc.archiveName,
+                            targetArchiveBackend = arc.archiveBackend,
+                            targetVirtualDir = arc.virtualDir,
+                            targetPane = PaneId.PRIMARY,
+                            targetIsMutableZip = arc.isMutableZip,
+                            targetIsReadOnlyMount = arc.isReadOnlyMount,
+                            targetExistingPassword = arc.password,
+                        )
+                    } else {
+                        handleSystemDrop(dragEvent, targetTab.path, targetTab.backend, targetTab.title)
+                    }
                 },
             )
 
@@ -1467,13 +1763,44 @@ fun ExplorerScreen(
                                     onDropOnFolder = { folder, dragEvent ->
                                         handleSystemDrop(dragEvent, folder.path, uiState.activePrimaryTab.backend, folder.name)
                                     },
-                                    onDropOnPane = { dragEvent ->
-                                        handleSystemDrop(
-                                            dragEvent,
-                                            uiState.activePrimaryTab.path,
-                                            uiState.activePrimaryTab.backend,
-                                            uiState.activePrimaryTab.title,
+                                    onDropOnArchiveFile = { zipEntry, dragEvent ->
+                                        handleDropOnArchiveTarget(
+                                            dragEvent = dragEvent,
+                                            targetArchivePath = zipEntry.path,
+                                            targetArchiveName = zipEntry.name,
+                                            targetArchiveBackend = uiState.activePrimaryTab.backend,
+                                            targetVirtualDir = "",
+                                            targetPane = PaneId.PRIMARY,
+                                            targetIsMutableZip = !uiState.activePrimaryTab.isReadOnlyMount && !zipEntry.isReadOnlyMount,
+                                            targetIsReadOnlyMount = uiState.activePrimaryTab.isReadOnlyMount || zipEntry.isReadOnlyMount,
+                                            targetExistingPassword = null,
                                         )
+                                    },
+                                    onDropOnPane = { dragEvent ->
+                                        val arc = uiState.activePrimaryTab.archiveSession
+                                        if (arc != null) {
+                                            handleDropOnArchiveTarget(
+                                                dragEvent = dragEvent,
+                                                targetArchivePath = arc.archivePath,
+                                                targetArchiveName = arc.archiveName,
+                                                targetArchiveBackend = arc.archiveBackend,
+                                                targetVirtualDir = arc.virtualDir,
+                                                targetPane = PaneId.PRIMARY,
+                                                targetIsMutableZip = arc.isMutableZip,
+                                                targetIsReadOnlyMount = arc.isReadOnlyMount,
+                                                targetExistingPassword = arc.password,
+                                            )
+                                        } else {
+                                            handleSystemDrop(
+                                                dragEvent,
+                                                uiState.activePrimaryTab.path,
+                                                uiState.activePrimaryTab.backend,
+                                                uiState.activePrimaryTab.title,
+                                            )
+                                        }
+                                    },
+                                    onStartArchiveDrag = { session, nodes, pwd ->
+                                        startArchiveDrag(session, nodes, pwd, PaneId.PRIMARY)
                                     },
                                     loadThumbnail = loadThumbnail,
                                     getCachedThumbnail = getCachedThumbnail,
@@ -1562,13 +1889,44 @@ fun ExplorerScreen(
                                     onDropOnFolder = { folder, dragEvent ->
                                         handleSystemDrop(dragEvent, folder.path, uiState.secondaryTab.backend, folder.name)
                                     },
-                                    onDropOnPane = { dragEvent ->
-                                        handleSystemDrop(
-                                            dragEvent,
-                                            uiState.secondaryTab.path,
-                                            uiState.secondaryTab.backend,
-                                            uiState.secondaryTab.title,
+                                    onDropOnArchiveFile = { zipEntry, dragEvent ->
+                                        handleDropOnArchiveTarget(
+                                            dragEvent = dragEvent,
+                                            targetArchivePath = zipEntry.path,
+                                            targetArchiveName = zipEntry.name,
+                                            targetArchiveBackend = uiState.secondaryTab.backend,
+                                            targetVirtualDir = "",
+                                            targetPane = PaneId.SECONDARY,
+                                            targetIsMutableZip = !uiState.secondaryTab.isReadOnlyMount && !zipEntry.isReadOnlyMount,
+                                            targetIsReadOnlyMount = uiState.secondaryTab.isReadOnlyMount || zipEntry.isReadOnlyMount,
+                                            targetExistingPassword = null,
                                         )
+                                    },
+                                    onDropOnPane = { dragEvent ->
+                                        val arc = uiState.secondaryTab.archiveSession
+                                        if (arc != null) {
+                                            handleDropOnArchiveTarget(
+                                                dragEvent = dragEvent,
+                                                targetArchivePath = arc.archivePath,
+                                                targetArchiveName = arc.archiveName,
+                                                targetArchiveBackend = arc.archiveBackend,
+                                                targetVirtualDir = arc.virtualDir,
+                                                targetPane = PaneId.SECONDARY,
+                                                targetIsMutableZip = arc.isMutableZip,
+                                                targetIsReadOnlyMount = arc.isReadOnlyMount,
+                                                targetExistingPassword = arc.password,
+                                            )
+                                        } else {
+                                            handleSystemDrop(
+                                                dragEvent,
+                                                uiState.secondaryTab.path,
+                                                uiState.secondaryTab.backend,
+                                                uiState.secondaryTab.title,
+                                            )
+                                        }
+                                    },
+                                    onStartArchiveDrag = { session, nodes, pwd ->
+                                        startArchiveDrag(session, nodes, pwd, PaneId.SECONDARY)
                                     },
                                     loadThumbnail = loadThumbnail,
                                     getCachedThumbnail = getCachedThumbnail,
@@ -1636,13 +1994,44 @@ fun ExplorerScreen(
                                 onDropOnFolder = { folder, dragEvent ->
                                     handleSystemDrop(dragEvent, folder.path, uiState.activePrimaryTab.backend, folder.name)
                                 },
-                                onDropOnPane = { dragEvent ->
-                                    handleSystemDrop(
-                                        dragEvent,
-                                        uiState.activePrimaryTab.path,
-                                        uiState.activePrimaryTab.backend,
-                                        uiState.activePrimaryTab.title,
+                                onDropOnArchiveFile = { zipEntry, dragEvent ->
+                                    handleDropOnArchiveTarget(
+                                        dragEvent = dragEvent,
+                                        targetArchivePath = zipEntry.path,
+                                        targetArchiveName = zipEntry.name,
+                                        targetArchiveBackend = uiState.activePrimaryTab.backend,
+                                        targetVirtualDir = "",
+                                        targetPane = PaneId.PRIMARY,
+                                        targetIsMutableZip = !uiState.activePrimaryTab.isReadOnlyMount && !zipEntry.isReadOnlyMount,
+                                        targetIsReadOnlyMount = uiState.activePrimaryTab.isReadOnlyMount || zipEntry.isReadOnlyMount,
+                                        targetExistingPassword = null,
                                     )
+                                },
+                                onDropOnPane = { dragEvent ->
+                                    val arc = uiState.activePrimaryTab.archiveSession
+                                    if (arc != null) {
+                                        handleDropOnArchiveTarget(
+                                            dragEvent = dragEvent,
+                                            targetArchivePath = arc.archivePath,
+                                            targetArchiveName = arc.archiveName,
+                                            targetArchiveBackend = arc.archiveBackend,
+                                            targetVirtualDir = arc.virtualDir,
+                                            targetPane = PaneId.PRIMARY,
+                                            targetIsMutableZip = arc.isMutableZip,
+                                            targetIsReadOnlyMount = arc.isReadOnlyMount,
+                                            targetExistingPassword = arc.password,
+                                        )
+                                    } else {
+                                        handleSystemDrop(
+                                            dragEvent,
+                                            uiState.activePrimaryTab.path,
+                                            uiState.activePrimaryTab.backend,
+                                            uiState.activePrimaryTab.title,
+                                        )
+                                    }
+                                },
+                                onStartArchiveDrag = { session, nodes, pwd ->
+                                    startArchiveDrag(session, nodes, pwd, PaneId.PRIMARY)
                                 },
                                 loadThumbnail = loadThumbnail,
                                 getCachedThumbnail = getCachedThumbnail,
@@ -2463,6 +2852,13 @@ fun ExplorerScreen(
                     },
                 )
             }
+            is ExplorerDialogState.ArchiveDropOptions -> {
+                FluentArchiveDropOptionsDialog(
+                    request = dialog.request,
+                    onDismiss = controller::dismissDialog,
+                    onConfirm = { decision -> executeArchiveDropDecision(dialog.request, decision) },
+                )
+            }
             is ExplorerDialogState.Checksum -> {
                 FluentChecksumDialog(
                     entry = dialog.targetEntry,
@@ -2966,6 +3362,7 @@ private fun ExplorerPaneContainer(
     onStartEntryDrag: (FsEntry) -> Boolean,
     onStartSelectedDrag: () -> Boolean,
     onDropOnFolder: (FsEntry, DragEvent) -> Boolean,
+    onDropOnArchiveFile: (FsEntry, DragEvent) -> Boolean = { _, _ -> false },
     onDropOnPane: (DragEvent) -> Boolean,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)?,
     getCachedThumbnail: ((FsEntry, Int) -> ImageBitmap?)? = null,
@@ -2977,12 +3374,14 @@ private fun ExplorerPaneContainer(
     onArchiveMutated: (String) -> Unit = {},
     onArchiveExtracted: (targetDir: String, count: Int) -> Unit = { _, _ -> },
     onPreviewArchiveFile: (ArchivePaneSession, ArchiveVirtualNode, String?) -> Unit = { _, _, _ -> },
+    onStartArchiveDrag: ((ArchivePaneSession, List<ArchiveVirtualNode>, String?) -> Boolean)? = null,
     onInfoMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = FluentThemeAccessor.colors
     val typography = FluentThemeAccessor.typography
     var isDropTargetHovered by remember { mutableStateOf(false) }
+    var dropHoverLabel by remember { mutableStateOf("") }
     var isRangeSelectMode by remember(paneId, tab.path) { mutableStateOf(false) }
 
     LaunchedEffect(tab.selectedPaths.isEmpty()) {
@@ -2991,15 +3390,37 @@ private fun ExplorerPaneContainer(
         }
     }
 
-    val dndTarget = remember(tab.path, tab.backend, onDropOnPane) {
+    val dndTarget = remember(tab.path, tab.backend, tab.archiveSession?.archivePath, tab.archiveSession?.archiveName, onDropOnPane) {
         object : DragAndDropTarget {
             override fun onEntered(event: DragAndDropEvent) {
+                val activeArc = tab.archiveSession
+                val arcDrag = SystemDragAndDrop.peekArchiveDragPayload(event)
+                if (activeArc != null) {
+                    if (arcDrag != null) {
+                        // Don't show drop overlay when dragging archive entries over an archive pane
+                        isDropTargetHovered = false
+                        return
+                    }
+                    val internal = SystemDragAndDrop.peekInternalDragPayload(event)
+                    val selfOnly = internal != null &&
+                        internal.sourceBackend == activeArc.archiveBackend &&
+                        internal.paths.all { PathFormat.normalizePosixPath(it) == PathFormat.normalizePosixPath(activeArc.archivePath) }
+                    isDropTargetHovered = !selfOnly
+                    dropHoverLabel = "松开以添加到 ${activeArc.archiveName}"
+                    return
+                }
+                if (arcDrag != null) {
+                    isDropTargetHovered = true
+                    dropHoverLabel = "松开以解压到 ${tab.title}"
+                    return
+                }
                 val internal = SystemDragAndDrop.peekInternalDragPayload(event)
                 // Don't obscure folder rows when dragging items that already live in this exact pane
                 val sameFolderDrag = internal != null &&
                     internal.sourceBackend == tab.backend &&
                     SystemDragAndDrop.filterValidDropSources(internal.paths, tab.path, copyMode = false).isEmpty()
                 isDropTargetHovered = !sameFolderDrag
+                dropHoverLabel = "松开以拖放到 ${tab.title}"
             }
 
             override fun onExited(event: DragAndDropEvent) {
@@ -3111,6 +3532,9 @@ private fun ExplorerPaneContainer(
                     onArchiveMutated = onArchiveMutated,
                     onExtracted = onArchiveExtracted,
                     onPreviewFile = { node, pwd -> onPreviewArchiveFile(activeArchive, node, pwd) },
+                    onStartArchiveDrag = onStartArchiveDrag?.let { handler ->
+                        { nodes, pwd -> handler(activeArchive, nodes, pwd) }
+                    },
                     onInfoMessage = onInfoMessage,
                     modifier = Modifier.weight(1f),
                 )
@@ -3144,6 +3568,7 @@ private fun ExplorerPaneContainer(
                     onConnectPrivileged = onConnectPrivileged,
                     onStartEntryDrag = onStartEntryDrag,
                     onDropOnFolder = onDropOnFolder,
+                    onDropOnArchiveFile = onDropOnArchiveFile,
                     loadThumbnail = loadThumbnail,
                     getCachedThumbnail = getCachedThumbnail,
                     onGridColumnsChanged = onGridColumnsChanged,
@@ -3205,7 +3630,7 @@ private fun ExplorerPaneContainer(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     BasicText(
-                        text = "松开以拖放到 ${tab.title}",
+                        text = dropHoverLabel.ifBlank { "松开以拖放到 ${tab.title}" },
                         style = typography.captionStrong.copy(color = colors.accent),
                     )
                 }

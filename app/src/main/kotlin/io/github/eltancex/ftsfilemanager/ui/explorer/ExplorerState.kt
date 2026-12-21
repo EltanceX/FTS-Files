@@ -5,6 +5,7 @@ import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.archive.ArchiveListing
 import io.github.eltancex.ftsfilemanager.archive.ArchiveMetadataFormatter
 import io.github.eltancex.ftsfilemanager.archive.ArchiveSortField
+import io.github.eltancex.ftsfilemanager.ui.archive.ArchiveDropRequest
 import io.github.eltancex.ftsfilemanager.diagnostics.DiagnosticErrorSnapshot
 import io.github.eltancex.ftsfilemanager.dnd.SystemDragAndDrop
 import io.github.eltancex.ftsfilemanager.jobs.BatchRenameRecord
@@ -162,6 +163,10 @@ sealed interface ExplorerDialogState {
         val targets: List<FsEntry>,
         val parentDir: String,
         val backend: AccessBackend,
+    ) : ExplorerDialogState
+
+    data class ArchiveDropOptions(
+        val request: ArchiveDropRequest,
     ) : ExplorerDialogState
 
     data class Checksum(
@@ -2144,6 +2149,35 @@ class ExplorerController(
             val cur = tab.archiveSession ?: return@updateTabById tab
             tab.copy(archiveSession = transform(cur))
         }
+    }
+
+    fun openArchiveDropOptionsDialog(request: ArchiveDropRequest) {
+        setState(state.copy(activeDialog = ExplorerDialogState.ArchiveDropOptions(request)))
+    }
+
+    fun reloadMatchingArchiveSessions(archivePath: String) {
+        val norm = PathFormat.normalizePosixPath(archivePath)
+        val cur = state
+        setState(
+            cur.copy(
+                primaryTabs = cur.primaryTabs.map { tab ->
+                    val arc = tab.archiveSession
+                    if (arc != null && PathFormat.normalizePosixPath(arc.archivePath) == norm) {
+                        tab.copy(archiveSession = arc.copy(reloadToken = arc.reloadToken + 1))
+                    } else {
+                        tab
+                    }
+                },
+                secondaryTab = cur.secondaryTab.let { sec ->
+                    val arc = sec.archiveSession
+                    if (arc != null && PathFormat.normalizePosixPath(arc.archivePath) == norm) {
+                        sec.copy(archiveSession = arc.copy(reloadToken = arc.reloadToken + 1))
+                    } else {
+                        sec
+                    }
+                },
+            ),
+        )
     }
 
     fun openArchiveBrowserDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {

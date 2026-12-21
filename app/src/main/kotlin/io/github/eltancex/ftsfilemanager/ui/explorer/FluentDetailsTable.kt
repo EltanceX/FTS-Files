@@ -177,6 +177,7 @@ fun FluentFileViewport(
     onConnectPrivileged: (AccessBackend) -> Unit = {},
     onStartEntryDrag: ((FsEntry) -> Boolean)? = null,
     onDropOnFolder: ((FsEntry, DragEvent) -> Boolean)? = null,
+    onDropOnArchiveFile: ((FsEntry, DragEvent) -> Boolean)? = null,
     loadThumbnail: (suspend (FsEntry, Int) -> ImageBitmap?)? = null,
     getCachedThumbnail: ((FsEntry, Int) -> ImageBitmap?)? = null,
     onGridColumnsChanged: (Int) -> Unit = {},
@@ -876,10 +877,14 @@ fun FluentFileViewport(
                                         onFocusPane()
                                         onStartEntryDrag?.invoke(entry) ?: false
                                     },
-                                    onDropOnFolder = if (entry.isDirectory && onDropOnFolder != null) {
-                                        { dragEvent -> onDropOnFolder(entry, dragEvent) }
-                                    } else {
-                                        null
+                                    onDropOnFolder = when {
+                                        entry.isDirectory && onDropOnFolder != null ->
+                                            { dragEvent -> onDropOnFolder(entry, dragEvent) }
+                                        !entry.isDirectory &&
+                                            entry.name.endsWith(".zip", ignoreCase = true) &&
+                                            onDropOnArchiveFile != null ->
+                                            { dragEvent -> onDropOnArchiveFile(entry, dragEvent) }
+                                        else -> null
                                     },
                                     onLongClickFallback = { offset ->
                                         onFocusPane()
@@ -949,10 +954,14 @@ fun FluentFileViewport(
                                             onFocusPane()
                                             onStartEntryDrag?.invoke(entry) ?: false
                                         },
-                                        onDropOnFolder = if (entry.isDirectory && onDropOnFolder != null) {
-                                            { dragEvent -> onDropOnFolder(entry, dragEvent) }
-                                        } else {
-                                            null
+                                        onDropOnFolder = when {
+                                            entry.isDirectory && onDropOnFolder != null ->
+                                                { dragEvent -> onDropOnFolder(entry, dragEvent) }
+                                            !entry.isDirectory &&
+                                                entry.name.endsWith(".zip", ignoreCase = true) &&
+                                                onDropOnArchiveFile != null ->
+                                                { dragEvent -> onDropOnArchiveFile(entry, dragEvent) }
+                                            else -> null
                                         },
                                         onLongClickFallback = { offset ->
                                             onFocusPane()
@@ -1289,6 +1298,11 @@ private fun FileDetailsRow(
         } else {
             object : DragAndDropTarget {
                 override fun onEntered(event: DragAndDropEvent) {
+                    val archiveDrag = SystemDragAndDrop.peekArchiveDragPayload(event)
+                    if (archiveDrag != null) {
+                        isDropHovered = entry.isDirectory
+                        return
+                    }
                     val internal = SystemDragAndDrop.peekInternalDragPayload(event)
                     isDropHovered = internal == null || entry.path !in internal.paths
                 }
@@ -1586,6 +1600,11 @@ private fun FileGridTile(
         } else {
             object : DragAndDropTarget {
                 override fun onEntered(event: DragAndDropEvent) {
+                    val archiveDrag = SystemDragAndDrop.peekArchiveDragPayload(event)
+                    if (archiveDrag != null) {
+                        isDropHovered = entry.isDirectory
+                        return
+                    }
                     val internal = SystemDragAndDrop.peekInternalDragPayload(event)
                     isDropHovered = internal == null || entry.path !in internal.paths
                 }

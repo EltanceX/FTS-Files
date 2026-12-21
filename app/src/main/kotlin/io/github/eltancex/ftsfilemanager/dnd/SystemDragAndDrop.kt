@@ -16,6 +16,7 @@ import android.view.View
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import io.github.eltancex.ftsfilemanager.archive.ArchiveVirtualNode
 import io.github.eltancex.ftsfilemanager.open.SelectedDocumentsProvider
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
@@ -23,9 +24,16 @@ import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import java.io.File
 
 const val FTS_DND_MIME = "application/x-fts-file-paths"
+const val FTS_ARCHIVE_DND_MIME = "application/x-fts-archive-entries"
 private const val EXTRA_FTS_PATHS = "fts_drag_paths"
 private const val EXTRA_FTS_BACKEND = "fts_drag_backend"
 private const val EXTRA_FTS_ALL_DIRS = "fts_drag_all_dirs"
+private const val EXTRA_FTS_ARC_PATH = "fts_arc_path"
+private const val EXTRA_FTS_ARC_NAME = "fts_arc_name"
+private const val EXTRA_FTS_ARC_BACKEND = "fts_arc_backend"
+private const val EXTRA_FTS_ARC_VPATHS = "fts_arc_vpaths"
+private const val EXTRA_FTS_ARC_BASE_DIR = "fts_arc_base_dir"
+private const val EXTRA_FTS_ARC_PANE = "fts_arc_pane"
 private const val MAX_CROSS_APP_DRAG_URIS = 32
 
 data class InternalDragPayload(
@@ -34,11 +42,31 @@ data class InternalDragPayload(
     val allDirectories: Boolean,
 )
 
+data class ArchiveEntryDragPayload(
+    val archivePath: String,
+    val archiveName: String,
+    val archiveBackend: AccessBackend,
+    val virtualPaths: List<String>,
+    val baseVirtualDir: String,
+    val password: String?,
+    val sourcePaneName: String,
+)
+
 sealed interface ParsedDropPayload {
     data class InternalPaths(
         val paths: List<String>,
         val sourceBackend: AccessBackend,
         val allDirectories: Boolean,
+    ) : ParsedDropPayload
+
+    data class ArchiveEntries(
+        val archivePath: String,
+        val archiveName: String,
+        val archiveBackend: AccessBackend,
+        val virtualPaths: List<String>,
+        val baseVirtualDir: String,
+        val password: String?,
+        val sourcePaneName: String,
     ) : ParsedDropPayload
 
     data class ExternalUris(
@@ -141,13 +169,78 @@ object SystemDragAndDrop {
         }.getOrDefault(false)
     }
 
+    /**
+     * Initiates an in-app / multi-window Drag & Drop session for selected entries inside an archive view.
+     * Dragging onto any folder pane, subfolder row, navigation tree item, breadcrumb segment, or folder tab
+     * triggers targeted extraction of [nodes] while stripping [baseVirtualDir].
+     * Never issues external `content://` URIs (respects Ordinary-First boundary).
+     */
+    fun startArchiveEntryDrag(
+        view: View,
+        context: Context,
+        archivePath: String,
+        archiveName: String,
+        archiveBackend: AccessBackend,
+        nodes: List<ArchiveVirtualNode>,
+        baseVirtualDir: String,
+        password: String?,
+        sourcePaneName: String,
+        darkTheme: Boolean,
+    ): Boolean {
+        if (nodes.isEmpty()) return false
+        val normArchive = PathFormat.normalizePosixPath(archivePath)
+        val vPaths = nodes.map { it.virtualPath }.distinct()
+        val payload = ArchiveEntryDragPayload(
+            archivePath = normArchive,
+            archiveName = archiveName,
+            archiveBackend = archiveBackend,
+            virtualPaths = vPaths,
+            baseVirtualDir = baseVirtualDir,
+            password = password,
+            sourcePaneName = sourcePaneName,
+        )
+        val extras = PersistableBundle().apply {
+            putString(EXTRA_FTS_ARC_PATH, normArchive)
+            putString(EXTRA_FTS_ARC_NAME, archiveName)
+            putString(EXTRA_FTS_ARC_BACKEND, archiveBackend.name)
+            putStringArray(EXTRA_FTS_ARC_VPATHS, vPaths.toTypedArray())
+            putString(EXTRA_FTS_ARC_BASE_DIR, baseVirtualDir)
+            putString(EXTRA_FTS_ARC_PANE, sourcePaneName)
+        }
+        val desc = ClipDescription(
+            if (nodes.size == 1) nodes.first().name else "$archiveName (${nodes.size})",
+            arrayOf(FTS_ARCHIVE_DND_MIME),
+        ).apply {
+            this.extras = extras
+        }
+        val clip = ClipData(desc, ClipData.Item(vPaths.joinToString("\n")))
+        val label = if (nodes.size == 1) {
+            "解压 ${nodes.first().name}"
+        } else {
+            "解压 ${nodes.first().name} 等 ${nodes.size} 项"
+        }
+        val shadow = FluentDragShadowBuilder(
+            context = context,
+            label = label,
+            itemCount = nodes.size,
+            isFolder = nodes.size == 1 && nodes.first().isDirectory,
+            darkTheme = darkTheme,
+        )
+        return runCatching {
+            view.startDragAndDrop(clip, shadow, payload, 0)
+        }.getOrDefault(false)
+    }
+
     fun acceptsDragEvent(event: DragAndDropEvent): Boolean {
         val androidEvent = event.toAndroidDragEvent()
-        if (androidEvent.localState is InternalDragPayload) return true
+        if (androidEvent.localState is InternalDragPayload || androidEvent.localState is ArchiveEntryDragPayload) {
+            return true
+        }
         val mimes = event.mimeTypes()
         if (mimes.isEmpty()) return true
         return mimes.any { mime ->
             mime == FTS_DND_MIME ||
+                mime == FTS_ARCHIVE_DND_MIME ||
                 mime == "*/*" ||
                 mime.startsWith("image/") ||
                 mime.startsWith("video/") ||
@@ -156,6 +249,26 @@ object SystemDragAndDrop {
                 mime.startsWith("text/") ||
                 mime == ClipDescription.MIMETYPE_TEXT_URILIST
         }
+    }
+
+    fun peekArchiveDragPayload(event: DragAndDropEvent): ArchiveEntryDragPayload? {
+        val androidEvent = event.toAndroidDragEvent()
+        (androidEvent.localState as? ArchiveEntryDragPayload)?.let { return it }
+        val extras = androidEvent.clipDescription?.extras ?: return null
+        val arcPath = extras.getString(EXTRA_FTS_ARC_PATH)?.takeIf { it.isNotBlank() } ?: return null
+        val vPaths = extras.getStringArray(EXTRA_FTS_ARC_VPATHS)?.toList()?.takeIf { it.isNotEmpty() } ?: return null
+        val backend = runCatching {
+            AccessBackend.valueOf(extras.getString(EXTRA_FTS_ARC_BACKEND) ?: AccessBackend.ORDINARY.name)
+        }.getOrDefault(AccessBackend.ORDINARY)
+        return ArchiveEntryDragPayload(
+            archivePath = arcPath,
+            archiveName = extras.getString(EXTRA_FTS_ARC_NAME) ?: PathFormat.fileName(arcPath),
+            archiveBackend = backend,
+            virtualPaths = vPaths,
+            baseVirtualDir = extras.getString(EXTRA_FTS_ARC_BASE_DIR).orEmpty(),
+            password = null,
+            sourcePaneName = extras.getString(EXTRA_FTS_ARC_PANE).orEmpty(),
+        )
     }
 
     fun peekInternalDragPayload(event: DragAndDropEvent): InternalDragPayload? {
@@ -171,7 +284,22 @@ object SystemDragAndDrop {
     }
 
     fun parseDropEvent(androidEvent: DragEvent): ParsedDropPayload? {
-        // 1. In-process fast path
+        // 1. In-process archive entry drag fast path
+        (androidEvent.localState as? ArchiveEntryDragPayload)?.let { arc ->
+            if (arc.virtualPaths.isNotEmpty()) {
+                return ParsedDropPayload.ArchiveEntries(
+                    archivePath = arc.archivePath,
+                    archiveName = arc.archiveName,
+                    archiveBackend = arc.archiveBackend,
+                    virtualPaths = arc.virtualPaths,
+                    baseVirtualDir = arc.baseVirtualDir,
+                    password = arc.password,
+                    sourcePaneName = arc.sourcePaneName,
+                )
+            }
+        }
+
+        // 2. In-process internal file path drag fast path
         (androidEvent.localState as? InternalDragPayload)?.let { local ->
             if (local.paths.isNotEmpty()) {
                 return ParsedDropPayload.InternalPaths(
@@ -182,9 +310,26 @@ object SystemDragAndDrop {
             }
         }
 
-        // 2. Multi-window FTS Files extras path
+        // 3. Multi-window FTS Files extras path (archive entries or file paths)
         val desc = androidEvent.clipDescription
         val extras = desc?.extras
+        val extraArcPath = extras?.getString(EXTRA_FTS_ARC_PATH)?.takeIf { it.isNotBlank() }
+        val extraArcVPaths = extras?.getStringArray(EXTRA_FTS_ARC_VPATHS)?.toList()?.filter { it.isNotBlank() }
+        if (extraArcPath != null && !extraArcVPaths.isNullOrEmpty()) {
+            val backend = runCatching {
+                AccessBackend.valueOf(extras.getString(EXTRA_FTS_ARC_BACKEND) ?: AccessBackend.ORDINARY.name)
+            }.getOrDefault(AccessBackend.ORDINARY)
+            return ParsedDropPayload.ArchiveEntries(
+                archivePath = extraArcPath,
+                archiveName = extras.getString(EXTRA_FTS_ARC_NAME) ?: PathFormat.fileName(extraArcPath),
+                archiveBackend = backend,
+                virtualPaths = extraArcVPaths,
+                baseVirtualDir = extras.getString(EXTRA_FTS_ARC_BASE_DIR).orEmpty(),
+                password = null,
+                sourcePaneName = extras.getString(EXTRA_FTS_ARC_PANE).orEmpty(),
+            )
+        }
+
         val extraPaths = extras?.getStringArray(EXTRA_FTS_PATHS)?.toList()?.filter { it.startsWith("/") }
         if (!extraPaths.isNullOrEmpty()) {
             val backend = runCatching {
