@@ -85,8 +85,10 @@ import io.github.eltancex.ftsfilemanager.jobs.JobManagerUiState
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.nativebridge.CapabilitySnapshot
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.open.BuiltInTargetCompatibility
 import io.github.eltancex.ftsfilemanager.open.ExternalOpenResult
 import io.github.eltancex.ftsfilemanager.open.ExternalOpener
+import io.github.eltancex.ftsfilemanager.open.FileContentInspector
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.player.BuiltInAudioController
 import io.github.eltancex.ftsfilemanager.player.BuiltInVideoController
@@ -140,6 +142,7 @@ import io.github.eltancex.ftsfilemanager.ui.viewer.FluentPdfViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBreadcrumbBar
+import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButton
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentButtonVariant
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentCommandBar
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentDialog
@@ -816,6 +819,97 @@ fun ExplorerScreen(
                         onFailure = { err ->
                             controller.showInfo(err.message ?: "添加到压缩文件失败")
                         },
+                    )
+                }
+            }
+        }
+    }
+
+    fun launchBuiltInTargetDirect(
+        entry: FsEntry,
+        backend: AccessBackend,
+        pane: PaneId,
+        target: BuiltInOpenTarget,
+        detectedArchiveFormat: ArchiveFormat? = null,
+    ) {
+        when (target) {
+            BuiltInOpenTarget.TEXT_EDITOR ->
+                controller.openTextEditorDialog(entry, pane)
+            BuiltInOpenTarget.IMAGE_VIEWER ->
+                controller.openImageViewerDialog(entry, pane)
+            BuiltInOpenTarget.PDF_VIEWER ->
+                controller.openPdfViewerDialog(entry, pane)
+            BuiltInOpenTarget.AUDIO_PLAYER ->
+                openAudioInBuiltInPlayer(entry, pane)
+            BuiltInOpenTarget.VIDEO_PLAYER ->
+                openVideoInBuiltInPlayer(entry, pane)
+            BuiltInOpenTarget.READ_ONLY_VIEWER ->
+                controller.openFileViewerDialog(entry, pane)
+            BuiltInOpenTarget.HEX_EDITOR ->
+                controller.openHexEditorDialog(entry, pane)
+            BuiltInOpenTarget.ARCHIVE_BROWSER -> {
+                val fmt = detectedArchiveFormat ?: ArchiveFormat.detect(entry.name)
+                if (fmt != null) {
+                    controller.openArchiveInPane(
+                        entry = entry,
+                        pane = pane,
+                        explicitBackend = backend,
+                        explicitFormat = fmt,
+                    )
+                } else {
+                    controller.openArchiveBrowserDialog(entry)
+                }
+            }
+        }
+    }
+
+    fun openBuiltInTargetWithContentCheck(
+        entry: FsEntry,
+        backend: AccessBackend,
+        pane: PaneId,
+        target: BuiltInOpenTarget,
+    ) {
+        if (target == BuiltInOpenTarget.TEXT_EDITOR ||
+            target == BuiltInOpenTarget.HEX_EDITOR ||
+            target == BuiltInOpenTarget.READ_ONLY_VIEWER ||
+            !controller.repository.isRealFileSystem
+        ) {
+            launchBuiltInTargetDirect(entry, backend, pane, target)
+            return
+        }
+        uiScope.launch {
+            val inspected = withContext(Dispatchers.IO) {
+                runCatching {
+                    FileContentInspector.inspectFile(
+                        path = entry.path,
+                        ops = resolveOps(backend),
+                        fileNameHint = entry.name,
+                    )
+                }.getOrNull()
+            }
+            if (inspected == null) {
+                launchBuiltInTargetDirect(entry, backend, pane, target)
+                return@launch
+            }
+            when (val compat = FileContentInspector.checkTargetCompatibility(target, inspected)) {
+                is BuiltInTargetCompatibility.Supported -> {
+                    launchBuiltInTargetDirect(
+                        entry = entry,
+                        backend = backend,
+                        pane = pane,
+                        target = target,
+                        detectedArchiveFormat = inspected.detectedArchiveFormat,
+                    )
+                }
+                is BuiltInTargetCompatibility.Unsupported -> {
+                    controller.openToolMismatchDialog(
+                        entry = entry,
+                        backend = backend,
+                        pane = pane,
+                        attemptedTarget = target,
+                        inspection = inspected,
+                        reason = compat.reason,
+                        suggestedTarget = compat.suggestedTarget,
                     )
                 }
             }
@@ -3162,6 +3256,21 @@ fun ExplorerScreen(
                     backend = dialog.backend,
                     isRealFileSystem = controller.repository.isRealFileSystem,
                     currentSavedRule = currentSavedRule,
+                    inspectFileContent = if (controller.repository.isRealFileSystem) {
+                        {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    FileContentInspector.inspectFile(
+                                        path = dialog.targetEntry.path,
+                                        ops = resolveOps(dialog.backend),
+                                        fileNameHint = dialog.targetEntry.name,
+                                    )
+                                }.getOrNull()
+                            }
+                        }
+                    } else {
+                        null
+                    },
                     onConfirmChoice = { target, rememberAsDefault, resolvedRuleKey ->
                         if (rememberAsDefault && resolvedRuleKey != null) {
                             onUpdateSettings { cur ->
@@ -3173,24 +3282,12 @@ fun ExplorerScreen(
                         }
                         controller.dismissDialog()
                         when (target) {
-                            is DefaultOpenTarget.BuiltIn -> when (target.target) {
-                                BuiltInOpenTarget.TEXT_EDITOR ->
-                                    controller.openTextEditorDialog(dialog.targetEntry, dialog.pane)
-                                BuiltInOpenTarget.IMAGE_VIEWER ->
-                                    controller.openImageViewerDialog(dialog.targetEntry, dialog.pane)
-                                BuiltInOpenTarget.PDF_VIEWER ->
-                                    controller.openPdfViewerDialog(dialog.targetEntry, dialog.pane)
-                                BuiltInOpenTarget.AUDIO_PLAYER ->
-                                    openAudioInBuiltInPlayer(dialog.targetEntry, dialog.pane)
-                                BuiltInOpenTarget.VIDEO_PLAYER ->
-                                    openVideoInBuiltInPlayer(dialog.targetEntry, dialog.pane)
-                                BuiltInOpenTarget.READ_ONLY_VIEWER ->
-                                    controller.openFileViewerDialog(dialog.targetEntry, dialog.pane)
-                                BuiltInOpenTarget.HEX_EDITOR ->
-                                    controller.openHexEditorDialog(dialog.targetEntry, dialog.pane)
-                                BuiltInOpenTarget.ARCHIVE_BROWSER ->
-                                    controller.openArchiveBrowserDialog(dialog.targetEntry)
-                            }
+                            is DefaultOpenTarget.BuiltIn -> openBuiltInTargetWithContentCheck(
+                                entry = dialog.targetEntry,
+                                backend = dialog.backend,
+                                pane = dialog.pane,
+                                target = target.target,
+                            )
                             is DefaultOpenTarget.ExternalApp -> {
                                 launchExternalComponent(
                                     entry = dialog.targetEntry,
@@ -3219,6 +3316,94 @@ fun ExplorerScreen(
                     },
                     onDismiss = controller::dismissDialog,
                 )
+            }
+            is ExplorerDialogState.OpenToolMismatch -> {
+                val suggested = dialog.suggestedTarget
+                FluentDialog(
+                    title = "文件类型与所选内置工具不匹配",
+                    onDismissRequest = controller::dismissDialog,
+                    confirmLabel = if (suggested != null) "改用「${suggested.label}」打开" else "用 Hex 查看",
+                    confirmVariant = FluentButtonVariant.ACCENT,
+                    dismissLabel = "关闭",
+                    onConfirm = {
+                        controller.dismissDialog()
+                        if (suggested != null) {
+                            launchBuiltInTargetDirect(
+                                entry = dialog.targetEntry,
+                                backend = dialog.backend,
+                                pane = dialog.pane,
+                                target = suggested,
+                                detectedArchiveFormat = dialog.inspection.detectedArchiveFormat,
+                            )
+                        } else {
+                            controller.openHexEditorDialog(dialog.targetEntry, dialog.pane)
+                        }
+                    },
+                ) {
+                    Column(
+                        modifier = Modifier.testTag("open_tool_mismatch_dialog"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BasicText(
+                            text = dialog.reason,
+                            style = typography.body.copy(color = colors.textPrimary),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(FluentTokens.CornerMedium))
+                                .background(colors.layerCard)
+                                .border(
+                                    FluentTokens.StrokeWidth,
+                                    colors.strokeDefault,
+                                    RoundedCornerShape(FluentTokens.CornerMedium),
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                BasicText(
+                                    text = dialog.targetEntry.name,
+                                    style = typography.bodyStrong.copy(color = colors.textPrimary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                BasicText(
+                                    text = "探测类型: ${dialog.inspection.formatDetail} · ${dialog.inspection.mimeType}",
+                                    style = typography.monoCaption.copy(color = colors.textSecondary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FluentBadge(
+                                text = dialog.inspection.kind.label,
+                                background = colors.accentSubtle,
+                                foreground = colors.accent,
+                            )
+                        }
+                        if (suggested != null && suggested != BuiltInOpenTarget.HEX_EDITOR) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                FluentButton(
+                                    label = "改为用 Hex 编辑器查看原始字节",
+                                    leadingIcon = FluentIcon.Terminal,
+                                    variant = FluentButtonVariant.SUBTLE,
+                                    onClick = {
+                                        controller.dismissDialog()
+                                        controller.openHexEditorDialog(dialog.targetEntry, dialog.pane)
+                                    },
+                                    modifier = Modifier.testTag("mismatch_open_hex_btn"),
+                                )
+                            }
+                        }
+                    }
+                }
             }
             is ExplorerDialogState.RemoteProfileEditor -> {
                 FluentRemoteProfileDialog(

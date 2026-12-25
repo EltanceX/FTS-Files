@@ -19,10 +19,12 @@ import io.github.eltancex.ftsfilemanager.jobs.UndoExecutionOutcome
 import io.github.eltancex.ftsfilemanager.jobs.UndoStackUiState
 import io.github.eltancex.ftsfilemanager.jobs.UndoableFileOp
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.open.ContentInspectionResult
 import io.github.eltancex.ftsfilemanager.open.FileOpenAction
 import io.github.eltancex.ftsfilemanager.remote.RemoteProfile
 import io.github.eltancex.ftsfilemanager.search.CompiledQueryFilter
 import io.github.eltancex.ftsfilemanager.settings.AppSettings
+import io.github.eltancex.ftsfilemanager.settings.BuiltInOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.ExplorerSessionSnapshot
 import io.github.eltancex.ftsfilemanager.settings.SavedTabSnapshot
@@ -220,6 +222,16 @@ sealed interface ExplorerDialogState {
         val targetEntry: FsEntry,
         val backend: AccessBackend,
         val pane: PaneId,
+    ) : ExplorerDialogState
+
+    data class OpenToolMismatch(
+        val targetEntry: FsEntry,
+        val backend: AccessBackend,
+        val pane: PaneId,
+        val attemptedTarget: BuiltInOpenTarget,
+        val inspection: ContentInspectionResult,
+        val reason: String,
+        val suggestedTarget: BuiltInOpenTarget?,
     ) : ExplorerDialogState
 
     data class RemoteProfileEditor(
@@ -2062,8 +2074,9 @@ class ExplorerController(
         inNewTab: Boolean = false,
         explicitBackend: AccessBackend? = null,
         explicitReadOnlyMount: Boolean? = null,
+        explicitFormat: ArchiveFormat? = null,
     ) {
-        val format = ArchiveFormat.detect(entry.name)
+        val format = explicitFormat ?: ArchiveFormat.detect(entry.name)
         if (entry.isDirectory || format == null) {
             showInfo("当前项目不是支持的归档格式 (.zip/.7z/.apk/.tar.*)")
             return
@@ -2345,6 +2358,30 @@ class ExplorerController(
                 activeDialog = ExplorerDialogState.Checksum(
                     targetEntry = target,
                     backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openToolMismatchDialog(
+        entry: FsEntry,
+        backend: AccessBackend,
+        pane: PaneId,
+        attemptedTarget: BuiltInOpenTarget,
+        inspection: ContentInspectionResult,
+        reason: String,
+        suggestedTarget: BuiltInOpenTarget?,
+    ) {
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.OpenToolMismatch(
+                    targetEntry = entry,
+                    backend = backend,
+                    pane = pane,
+                    attemptedTarget = attemptedTarget,
+                    inspection = inspection,
+                    reason = reason,
+                    suggestedTarget = suggestedTarget,
                 ),
             ),
         )

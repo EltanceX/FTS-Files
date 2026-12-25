@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.nativebridge.NativeMidiSynth
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.open.FileContentInspector
 import io.github.eltancex.ftsfilemanager.open.RemoteStreamProvider
 import io.github.eltancex.ftsfilemanager.privileged.PrivilegedBackendManager
 import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
@@ -811,6 +812,72 @@ class BuiltInAudioController(
             return
         }
 
+        // Support extensionless or renamed MIDI files by sniffing header magic bytes
+        if (!BuiltInFileRouter.isAudioFileName(entry.name) && !BuiltInFileRouter.isVideoFileName(entry.name)) {
+            runCatching { exoPlayer?.stop() }
+            val prevFactory = activeDataSourceFactory
+            activeDataSourceFactory = null
+            runCatching { prevFactory?.close() }
+            _state.update {
+                it.copy(
+                    isActive = true,
+                    currentIndex = index,
+                    metadata = AudioTrackMetadata(title = AudioQueueLogic.displayTitleFallback(entry.name)),
+                    isLoading = true,
+                    isPrepared = false,
+                    isPlaying = false,
+                    errorMessage = null,
+                )
+            }
+            midiLoadJob = scope.launch {
+                val isMidiByContent = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val header = FileContentInspector.readHeaderBytes(entry.path, resolveOps(backend), 64)
+                        FileContentInspector.isMidiMagic(header)
+                    }.getOrDefault(false)
+                }
+                if (disposed || gen != loadGeneration) return@launch
+                if (isMidiByContent) {
+                    loadMidiTrack(
+                        index = index,
+                        entry = entry,
+                        backend = backend,
+                        gen = gen,
+                        autoPlay = autoPlay,
+                        resumePositionMs = resumePositionMs,
+                    )
+                } else {
+                    loadExoTrack(
+                        index = index,
+                        entry = entry,
+                        backend = backend,
+                        gen = gen,
+                        autoPlay = autoPlay,
+                        resumePositionMs = resumePositionMs,
+                    )
+                }
+            }
+            return
+        }
+
+        loadExoTrack(
+            index = index,
+            entry = entry,
+            backend = backend,
+            gen = gen,
+            autoPlay = autoPlay,
+            resumePositionMs = resumePositionMs,
+        )
+    }
+
+    private fun loadExoTrack(
+        index: Int,
+        entry: FsEntry,
+        backend: AccessBackend,
+        gen: Int,
+        autoPlay: Boolean,
+        resumePositionMs: Long,
+    ) {
         val prevFactory = activeDataSourceFactory
         activeDataSourceFactory = null
         runCatching { prevFactory?.close() }

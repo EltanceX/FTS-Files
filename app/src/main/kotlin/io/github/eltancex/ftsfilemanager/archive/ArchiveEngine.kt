@@ -2,6 +2,7 @@ package io.github.eltancex.ftsfilemanager.archive
 
 import io.github.eltancex.ftsfilemanager.jobs.DefaultPosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
+import io.github.eltancex.ftsfilemanager.open.FileContentInspector
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import io.github.eltancex.ftsfilemanager.vfs.SortDirection
 import net.lingala.zip4j.ZipFile
@@ -57,6 +58,20 @@ class ArchiveEngine(
     private val isWindowsHost: Boolean =
         System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT).contains("win")
 
+    fun resolveArchiveFormat(
+        archivePath: String,
+        ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
+        explicitFormat: ArchiveFormat? = null,
+    ): ArchiveFormat? {
+        if (explicitFormat != null) return explicitFormat
+        val normArchive = normInputPath(archivePath)
+        val fileName = PathFormat.fileName(normArchive)
+        ArchiveFormat.detect(fileName)?.let { return it }
+        return runCatching {
+            FileContentInspector.inspectFile(archivePath, ops, fileName).detectedArchiveFormat
+        }.getOrNull()
+    }
+
     fun listEntries(
         archivePath: String,
         ops: PosixOpsAdapter = DefaultPosixOpsAdapter(),
@@ -64,7 +79,7 @@ class ArchiveEngine(
     ): ArchiveListing {
         val normArchive = normInputPath(archivePath)
         val fileName = PathFormat.fileName(normArchive)
-        val format = ArchiveFormat.detect(fileName)
+        val format = resolveArchiveFormat(archivePath, ops)
             ?: throw IOException("不支持的压缩格式: $fileName")
 
         val entries = ArrayList<ArchiveEntryInfo>()
@@ -352,7 +367,7 @@ class ArchiveEngine(
     ): ArchiveOperationResult {
         val normArchive = normInputPath(archivePath)
         val fileName = PathFormat.fileName(normArchive)
-        val format = ArchiveFormat.detect(fileName)
+        val format = resolveArchiveFormat(archivePath, ops)
             ?: throw IOException("不支持的压缩格式: $fileName")
 
         val normTargetRoot = normInputPath(targetDirPath)
@@ -569,7 +584,7 @@ class ArchiveEngine(
             ?: throw IOException("无效的压缩包条目路径: $virtualPath")
         val normArchive = normInputPath(archivePath)
         val fileName = PathFormat.fileName(normArchive)
-        val format = ArchiveFormat.detect(fileName)
+        val format = resolveArchiveFormat(archivePath, ops)
             ?: throw IOException("不支持的压缩格式: $fileName")
 
         targetHostFile.parentFile?.mkdirs()
@@ -911,7 +926,7 @@ class ArchiveEngine(
     ): ArchiveIntegrityReport {
         val normArchive = normInputPath(archivePath)
         val fileName = PathFormat.fileName(normArchive)
-        val format = ArchiveFormat.detect(fileName)
+        val format = resolveArchiveFormat(archivePath, ops)
             ?: throw IOException("不支持的压缩格式: $fileName")
 
         var testedEntries = 0

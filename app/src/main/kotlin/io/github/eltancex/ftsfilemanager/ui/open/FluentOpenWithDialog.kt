@@ -46,6 +46,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
+import io.github.eltancex.ftsfilemanager.open.ContentInspectionResult
+import io.github.eltancex.ftsfilemanager.open.DetectedContentKind
 import io.github.eltancex.ftsfilemanager.open.ExternalAppCandidate
 import io.github.eltancex.ftsfilemanager.open.ExternalOpener
 import io.github.eltancex.ftsfilemanager.open.OpenWithMimeCategory
@@ -72,7 +74,120 @@ private data class BuiltInOptionUi(
     val title: String,
     val subtitle: String,
     val icon: FluentIcon,
+    val isRecommended: Boolean = false,
 )
+
+private fun buildAllBuiltInOptions(
+    fileName: String,
+    inspected: ContentInspectionResult?,
+): List<BuiltInOptionUi> {
+    val isVideoLike = inspected?.kind == DetectedContentKind.VIDEO ||
+        (inspected == null && BuiltInFileRouter.isVideoFileName(fileName))
+    val recommendedSet: LinkedHashSet<BuiltInOpenTarget> = linkedSetOf()
+    if (inspected != null) {
+        // Primary match(es) from actual file content
+        when (inspected.kind) {
+            DetectedContentKind.PDF -> recommendedSet += BuiltInOpenTarget.PDF_VIEWER
+            DetectedContentKind.IMAGE -> recommendedSet += BuiltInOpenTarget.IMAGE_VIEWER
+            DetectedContentKind.ARCHIVE -> if (inspected.detectedArchiveFormat != null) {
+                recommendedSet += BuiltInOpenTarget.ARCHIVE_BROWSER
+            } else {
+                recommendedSet += BuiltInOpenTarget.HEX_EDITOR
+            }
+            DetectedContentKind.MIDI, DetectedContentKind.AUDIO -> recommendedSet += BuiltInOpenTarget.AUDIO_PLAYER
+            DetectedContentKind.VIDEO -> {
+                recommendedSet += BuiltInOpenTarget.VIDEO_PLAYER
+                recommendedSet += BuiltInOpenTarget.AUDIO_PLAYER
+            }
+            DetectedContentKind.TEXT, DetectedContentKind.EMPTY -> {
+                recommendedSet += BuiltInOpenTarget.TEXT_EDITOR
+                recommendedSet += BuiltInOpenTarget.READ_ONLY_VIEWER
+            }
+            DetectedContentKind.FONT, DetectedContentKind.BINARY -> {
+                recommendedSet += BuiltInOpenTarget.HEX_EDITOR
+                recommendedSet += BuiltInOpenTarget.READ_ONLY_VIEWER
+            }
+        }
+    } else {
+        // Filename fallback while probing or in Mock mode
+        if (BuiltInFileRouter.isTextEditableFileName(fileName)) recommendedSet += BuiltInOpenTarget.TEXT_EDITOR
+        if (BuiltInFileRouter.isImageFileName(fileName)) recommendedSet += BuiltInOpenTarget.IMAGE_VIEWER
+        if (BuiltInFileRouter.isPdfFileName(fileName)) recommendedSet += BuiltInOpenTarget.PDF_VIEWER
+        if (BuiltInFileRouter.isAudioFileName(fileName)) recommendedSet += BuiltInOpenTarget.AUDIO_PLAYER
+        if (BuiltInFileRouter.isVideoFileName(fileName)) {
+            recommendedSet += BuiltInOpenTarget.VIDEO_PLAYER
+            recommendedSet += BuiltInOpenTarget.AUDIO_PLAYER
+        }
+        if (ArchiveFormat.isSupportedArchive(fileName)) recommendedSet += BuiltInOpenTarget.ARCHIVE_BROWSER
+    }
+
+    val catalog = listOf(
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.TEXT_EDITOR,
+            title = "内置文本编辑器",
+            subtitle = "语法高亮、查找替换、保留 BOM/换行符原地保存",
+            icon = FluentIcon.Edit,
+        ),
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.IMAGE_VIEWER,
+            title = "内置图片查看器",
+            subtitle = "双指缩放、90° 旋转、同目录画廊切换与 EXIF 信息",
+            icon = FluentIcon.Eye,
+        ),
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.PDF_VIEWER,
+            title = "内置 PDF 查看器",
+            subtitle = "连续滚动、锚点缩放、左右双页视图、夜间反色与远程直读",
+            icon = FluentIcon.Eye,
+        ),
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.AUDIO_PLAYER,
+            title = if (isVideoLike) "内置音乐播放器（仅播音频）" else "内置音乐播放器",
+            subtitle = if (isVideoLike) {
+                "禁用视频画面、仅解码音轨后台播放，支持收起至迷你条与独立音量"
+            } else {
+                "支持常规音频、MIDI 音色库与视频纯音轨播放、混音与独立音量"
+            },
+            icon = FluentIcon.MusicNote,
+        ),
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.VIDEO_PLAYER,
+            title = "内置视频播放器",
+            subtitle = "ExoPlayer 硬件解码、一键全屏、倍速、同目录队列与远程流式直连",
+            icon = FluentIcon.VideoFilm,
+        ),
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.ARCHIVE_BROWSER,
+            title = "内置归档浏览器",
+            subtitle = "免解压浏览多列目录结构、拖放与选择性提取 (ZIP/7Z/TAR/GZ/BZ2/XZ)",
+            icon = FluentIcon.FolderAdd,
+        ),
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.HEX_EDITOR,
+            title = "内置 Hex 编辑器",
+            subtitle = "原地覆写二进制补丁、字节查找与 Data Inspector",
+            icon = FluentIcon.Terminal,
+        ),
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.READ_ONLY_VIEWER,
+            title = "内置只读 / Hex 查看器",
+            subtitle = "大文件分页安全预览、JSON 格式化与十六进制查看",
+            icon = FluentIcon.Eye,
+        ),
+    )
+
+    val byTarget = catalog.associateBy { it.target }
+    val ordered = ArrayList<BuiltInOptionUi>(catalog.size)
+    for (rec in recommendedSet) {
+        byTarget[rec]?.let { ordered += it.copy(isRecommended = true) }
+    }
+    for (item in catalog) {
+        if (item.target !in recommendedSet) {
+            ordered += item
+        }
+    }
+    return ordered
+}
 
 private sealed interface OpenWithSelection {
     data class BuiltIn(val target: BuiltInOpenTarget) : OpenWithSelection
@@ -96,6 +211,7 @@ fun FluentOpenWithDialog(
     backend: AccessBackend,
     isRealFileSystem: Boolean,
     currentSavedRule: DefaultOpenTarget?,
+    inspectFileContent: (suspend () -> ContentInspectionResult?)? = null,
     onConfirmChoice: (target: DefaultOpenTarget, rememberAsDefault: Boolean, ruleKey: String?) -> Unit,
     onClearSavedRule: (ruleKey: String) -> Unit,
     onFallbackSystemChooser: (() -> Unit)?,
@@ -107,103 +223,22 @@ fun FluentOpenWithDialog(
     val canOpenExternal = !backend.isPrivileged && isRealFileSystem
     val ruleKey = remember(entry.name) { BuiltInFileRouter.fileTypeRuleKey(entry.name) }
     val detectedMime = remember(entry.name) { ExternalOpener.detectMimeType(entry.name) }
-    val builtInOptions = remember(entry.name) {
-        buildList {
-            if (BuiltInFileRouter.isTextEditableFileName(entry.name)) {
-                add(
-                    BuiltInOptionUi(
-                        target = BuiltInOpenTarget.TEXT_EDITOR,
-                        title = "内置文本编辑器",
-                        subtitle = "语法高亮、查找替换、保留 BOM/换行符原地保存",
-                        icon = FluentIcon.Edit,
-                    ),
-                )
-            }
-            if (BuiltInFileRouter.isImageFileName(entry.name)) {
-                add(
-                    BuiltInOptionUi(
-                        target = BuiltInOpenTarget.IMAGE_VIEWER,
-                        title = "内置图片查看器",
-                        subtitle = "双指缩放、90° 旋转、同目录画廊切换与 EXIF 信息",
-                        icon = FluentIcon.Eye,
-                    ),
-                )
-            }
-            if (BuiltInFileRouter.isPdfFileName(entry.name)) {
-                add(
-                    BuiltInOptionUi(
-                        target = BuiltInOpenTarget.PDF_VIEWER,
-                        title = "内置 PDF 查看器",
-                        subtitle = "连续滚动、高清缩放、页码跳转、夜间反色与远程流式直读",
-                        icon = FluentIcon.Eye,
-                    ),
-                )
-            }
-            if (BuiltInFileRouter.isAudioFileName(entry.name)) {
-                add(
-                    BuiltInOptionUi(
-                        target = BuiltInOpenTarget.AUDIO_PLAYER,
-                        title = "内置音乐播放器",
-                        subtitle = "同目录队列切歌、倍速、循环模式与底部迷你条后台续播",
-                        icon = FluentIcon.MusicNote,
-                    ),
-                )
-            }
-            if (BuiltInFileRouter.isVideoFileName(entry.name)) {
-                add(
-                    BuiltInOptionUi(
-                        target = BuiltInOpenTarget.VIDEO_PLAYER,
-                        title = "内置视频播放器",
-                        subtitle = "ExoPlayer 硬件解码、一键全屏、倍速、同目录队列与远程流式直连",
-                        icon = FluentIcon.VideoFilm,
-                    ),
-                )
-                add(
-                    BuiltInOptionUi(
-                        target = BuiltInOpenTarget.AUDIO_PLAYER,
-                        title = "内置音乐播放器（仅播音频）",
-                        subtitle = "禁用视频画面、仅解码音轨后台播放，支持收起至迷你条与独立音量",
-                        icon = FluentIcon.MusicNote,
-                    ),
-                )
-            }
-            if (ArchiveFormat.isSupportedArchive(entry.name)) {
-                add(
-                    BuiltInOptionUi(
-                        target = BuiltInOpenTarget.ARCHIVE_BROWSER,
-                        title = "内置归档浏览器",
-                        subtitle = "免解压浏览目录结构并支持选择性提取",
-                        icon = FluentIcon.FolderAdd,
-                    ),
-                )
-            }
-            if (!BuiltInFileRouter.isTextEditableFileName(entry.name)) {
-                add(
-                    BuiltInOptionUi(
-                        target = BuiltInOpenTarget.TEXT_EDITOR,
-                        title = "内置文本编辑器",
-                        subtitle = "以纯文本方式打开并编辑（若为二进制将自动保护拦截）",
-                        icon = FluentIcon.Edit,
-                    ),
-                )
-            }
-            add(
-                BuiltInOptionUi(
-                    target = BuiltInOpenTarget.HEX_EDITOR,
-                    title = "内置 Hex 编辑器",
-                    subtitle = "原地覆写二进制补丁、字节查找与 Data Inspector",
-                    icon = FluentIcon.Terminal,
-                ),
-            )
-            add(
-                BuiltInOptionUi(
-                    target = BuiltInOpenTarget.READ_ONLY_VIEWER,
-                    title = "内置只读 / Hex 查看器",
-                    subtitle = "大文件分页安全预览、JSON 格式化与十六进制查看",
-                    icon = FluentIcon.Eye,
-                ),
-            )
+    var inspectedContent by remember(entry.path, backend) { mutableStateOf<ContentInspectionResult?>(null) }
+    var isInspectingContent by remember(entry.path, backend) { mutableStateOf(inspectFileContent != null) }
+
+    LaunchedEffect(entry.path, backend, inspectFileContent) {
+        if (inspectFileContent == null) {
+            inspectedContent = null
+            isInspectingContent = false
+            return@LaunchedEffect
         }
+        isInspectingContent = true
+        inspectedContent = runCatching { inspectFileContent() }.getOrNull()
+        isInspectingContent = false
+    }
+
+    val builtInOptions = remember(entry.name, inspectedContent) {
+        buildAllBuiltInOptions(entry.name, inspectedContent)
     }
 
     var selectedCategory by remember(entry.path) { mutableStateOf(OpenWithMimeCategory.AUTO) }
@@ -303,6 +338,12 @@ fun FluentOpenWithDialog(
                                 background = colors.subtleSelected,
                                 foreground = colors.accent,
                             )
+                        } else {
+                            FluentBadge(
+                                text = "无扩展名",
+                                background = colors.subtleHover,
+                                foreground = colors.textSecondary,
+                            )
                         }
                     }
 
@@ -332,8 +373,25 @@ fun FluentOpenWithDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val metaLine = buildString {
+                                append(PathFormat.formatBytes(entry.sizeBytes))
+                                when {
+                                    inspectedContent != null -> {
+                                        append(" · 内容识别: ")
+                                        append(inspectedContent!!.formatDetail)
+                                        append(" (")
+                                        append(inspectedContent!!.mimeType)
+                                        append(")")
+                                    }
+                                    isInspectingContent -> append(" · 正在探测实际文件内容…")
+                                    else -> {
+                                        append(" · ")
+                                        append(detectedMime)
+                                    }
+                                }
+                            }
                             BasicText(
-                                text = "${PathFormat.formatBytes(entry.sizeBytes)} · $detectedMime",
+                                text = metaLine,
                                 style = typography.monoCaption.copy(color = colors.textSecondary),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -387,19 +445,34 @@ fun FluentOpenWithDialog(
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    // Section 1: Built-in tools
-                    BasicText(
-                        text = "FTS Files 内置工具",
-                        style = typography.bodyStrong.copy(color = colors.textSecondary),
-                    )
+                    // Section 1: Built-in tools (all tools always available, recommended matches first)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(
+                            text = "FTS Files 内置工具 (${builtInOptions.size})",
+                            style = typography.bodyStrong.copy(color = colors.textSecondary),
+                        )
+                        BasicText(
+                            text = "打开时按实际文件内容校验",
+                            style = typography.micro.copy(color = colors.textSecondary),
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         builtInOptions.forEach { opt ->
                             val isSelected = (selection as? OpenWithSelection.BuiltIn)?.target == opt.target
                             val isSaved = (currentSavedRule as? DefaultOpenTarget.BuiltIn)?.target == opt.target
+                            val badgeLabel = when {
+                                isSaved -> "已设默认"
+                                opt.isRecommended -> "推荐"
+                                else -> "内置"
+                            }
                             OpenWithOptionRow(
                                 title = opt.title,
                                 subtitle = opt.subtitle,
-                                badgeText = if (isSaved) "已设默认" else "内置",
+                                badgeText = badgeLabel,
                                 selected = isSelected,
                                 onSelect = { selection = OpenWithSelection.BuiltIn(opt.target) },
                                 onDoubleActivate = { submit(OpenWithSelection.BuiltIn(opt.target)) },

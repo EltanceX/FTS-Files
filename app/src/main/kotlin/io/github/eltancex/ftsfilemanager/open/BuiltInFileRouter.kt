@@ -219,7 +219,7 @@ object BuiltInFileRouter {
                             )
                         }
                         BuiltInOpenTarget.ARCHIVE_BROWSER -> {
-                            if (ArchiveFormat.isSupportedArchive(entry.name) && isRealFileSystem) {
+                            if (isRealFileSystem) {
                                 return FileOpenDecision(
                                     action = FileOpenAction.ARCHIVE_BROWSER,
                                     matchedRuleKey = ruleKey,
