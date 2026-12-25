@@ -83,6 +83,7 @@ enum class FluentIcon {
     VolumeOff,
     PageSingle,
     PageTwoSpread,
+    FontGlyph,
 }
 
 @Composable
@@ -1057,6 +1058,26 @@ fun FluentGlyph(
                     style = stroke,
                 )
             }
+            FluentIcon.FontGlyph -> {
+                // Crisp typography "Aa" glyph
+                drawPath(
+                    Path().apply {
+                        moveTo(w * 0.14f, h * 0.78f)
+                        lineTo(w * 0.34f, h * 0.22f)
+                        lineTo(w * 0.54f, h * 0.78f)
+                    },
+                    tint,
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.21f, h * 0.60f), Offset(w * 0.47f, h * 0.60f), stroke.width, StrokeCap.Round)
+                drawCircle(
+                    color = tint,
+                    radius = w * 0.13f,
+                    center = Offset(w * 0.72f, h * 0.65f),
+                    style = stroke,
+                )
+                drawLine(tint, Offset(w * 0.85f, h * 0.50f), Offset(w * 0.85f, h * 0.78f), stroke.width, StrokeCap.Round)
+            }
         }
     }
 }
@@ -1072,6 +1093,7 @@ enum class FileIconCategory {
     VIDEO,
     APK,
     PDF,
+    FONT,
     BINARY,
 }
 
@@ -1309,6 +1331,44 @@ fun FluentFileBadgeIcon(
                             drawLine(Color.White, l1Start, l1End, barStrokeW, StrokeCap.Round)
                             drawCircle(Color.White, radius = dotRadius, center = dotCenter)
                             drawLine(red.copy(alpha = 0.55f), footerStart, footerEnd, footerW, StrokeCap.Round)
+                        }
+                    }
+                    FileIconCategory.FONT -> {
+                        // Distinctive indigo Fluent 2 typography sheet with bold stylized "A" glyph
+                        val indigo = colors.fontIndigo
+                        val fillTint = indigo.copy(alpha = if (colors.isDark) 0.22f else 0.12f)
+                        val pageFill = colors.layerContent
+                        val borderStroke = Stroke(width = w * 0.075f, join = StrokeJoin.Round)
+                        val glyphStroke = Stroke(width = w * 0.088f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val sheet = Path().apply {
+                            moveTo(w * 0.18f, h * 0.10f)
+                            lineTo(w * 0.60f, h * 0.10f)
+                            lineTo(w * 0.82f, h * 0.32f)
+                            lineTo(w * 0.82f, h * 0.90f)
+                            lineTo(w * 0.18f, h * 0.90f)
+                            close()
+                        }
+                        val fold = Path().apply {
+                            moveTo(w * 0.60f, h * 0.10f)
+                            lineTo(w * 0.60f, h * 0.32f)
+                            lineTo(w * 0.82f, h * 0.32f)
+                            close()
+                        }
+                        val letterA = Path().apply {
+                            moveTo(w * 0.31f, h * 0.76f)
+                            lineTo(w * 0.50f, h * 0.34f)
+                            lineTo(w * 0.69f, h * 0.76f)
+                        }
+                        val barStart = Offset(w * 0.38f, h * 0.62f)
+                        val barEnd = Offset(w * 0.62f, h * 0.62f)
+                        onDrawBehind {
+                            drawPath(sheet, pageFill)
+                            drawPath(sheet, fillTint)
+                            drawPath(fold, indigo.copy(alpha = if (colors.isDark) 0.34f else 0.20f))
+                            drawPath(sheet, indigo, style = borderStroke)
+                            drawPath(fold, indigo.copy(alpha = 0.72f), style = borderStroke)
+                            drawPath(letterA, indigo, style = glyphStroke)
+                            drawLine(indigo, barStart, barEnd, w * 0.075f, StrokeCap.Round)
                         }
                     }
                     else -> {

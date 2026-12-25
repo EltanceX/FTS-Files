@@ -281,6 +281,7 @@ object ArchiveMetadataFormatter {
             "mp4", "mkv", "mov", "webm", "avi", "flv", "wmv", "m4v", "ts", "m2ts", "3gp", "3gpp", "mpg", "mpeg", "rmvb", "vob" ->
                 FileIconCategory.VIDEO
             "apk", "apks", "xapk", "apkm", "aab" -> FileIconCategory.APK
+            "ttf", "otf", "ttc", "otc", "woff", "woff2" -> FileIconCategory.FONT
             else -> if (ext.length == 3 && ext[0] == 'z' && ext[1].isDigit() && ext[2].isDigit()) {
                 FileIconCategory.ARCHIVE
             } else {

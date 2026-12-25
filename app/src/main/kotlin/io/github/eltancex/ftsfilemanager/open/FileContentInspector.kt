@@ -143,6 +143,7 @@ object FileContentInspector {
                 formatDetail = detail,
                 mimeType = mime,
                 recommendedTargets = listOf(
+                    BuiltInOpenTarget.FONT_VIEWER,
                     BuiltInOpenTarget.HEX_EDITOR,
                     BuiltInOpenTarget.READ_ONLY_VIEWER,
                 ),
@@ -273,6 +274,17 @@ object FileContentInspector {
                 } else {
                     BuiltInTargetCompatibility.Unsupported(
                         reason = "内置 PDF 查看器不支持此文件：检测到实际内容为「${result.formatDetail}」",
+                        suggestedTarget = suggested,
+                    )
+                }
+            }
+
+            BuiltInOpenTarget.FONT_VIEWER -> {
+                if (result.kind == DetectedContentKind.FONT) {
+                    BuiltInTargetCompatibility.Supported
+                } else {
+                    BuiltInTargetCompatibility.Unsupported(
+                        reason = "内置字体查看器不支持此文件：检测到实际内容为「${result.formatDetail}」（当前支持 TTF / OTF / TTC / OTC / WOFF / WOFF2）",
                         suggestedTarget = suggested,
                     )
                 }

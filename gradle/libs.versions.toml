@@ -15,6 +15,7 @@ commonsNet = "3.11.1"
 zip4j = "2.11.5"
 commonsCompress = "1.27.1"
 xz = "1.10"
+brotliDec = "0.1.2"
 slf4j = "1.7.36"
 junit = "4.13.2"
 androidxTestExtJunit = "1.2.1"
@@ -44,6 +45,7 @@ commons-net = { group = "commons-net", name = "commons-net", version.ref = "comm
 zip4j = { group = "net.lingala.zip4j", name = "zip4j", version.ref = "zip4j" }
 commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 tukaani-xz = { group = "org.tukaani", name = "xz", version.ref = "xz" }
+brotli-dec = { group = "org.brotli", name = "dec", version.ref = "brotliDec" }
 slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4j" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExtJunit" }

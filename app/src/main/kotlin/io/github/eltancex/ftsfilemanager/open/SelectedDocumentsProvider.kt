@@ -318,6 +318,11 @@ class SelectedDocumentsProvider : DocumentsProvider() {
                 "flac" -> "audio/flac"
                 "wav" -> "audio/wav"
                 "ogg", "opus" -> "audio/ogg"
+                "ttf" -> "font/ttf"
+                "otf" -> "font/otf"
+                "ttc", "otc" -> "font/collection"
+                "woff" -> "font/woff"
+                "woff2" -> "font/woff2"
                 else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
             }
         }

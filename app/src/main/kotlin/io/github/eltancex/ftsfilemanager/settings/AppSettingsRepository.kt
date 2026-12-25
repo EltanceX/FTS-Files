@@ -145,6 +145,7 @@ class AppSettingsRepository(
             maxInlineImageBytes = (map["maxInlineImageBytes"] as? Number)?.toLong()
                 ?: AppSettings.DEFAULT_MAX_INLINE_IMAGE_BYTES,
             openPdfWithBuiltInViewer = map["openPdfWithBuiltInViewer"] as? Boolean ?: true,
+            openFontsWithBuiltInViewer = map["openFontsWithBuiltInViewer"] as? Boolean ?: true,
             openAudioWithBuiltInPlayer = map["openAudioWithBuiltInPlayer"] as? Boolean ?: true,
             openVideoWithBuiltInPlayer = map["openVideoWithBuiltInPlayer"] as? Boolean ?: true,
             allowConcurrentAudioPlayback = map["allowConcurrentAudioPlayback"] as? Boolean ?: false,
@@ -179,6 +180,7 @@ class AppSettingsRepository(
             put("openImagesWithBuiltInViewer", s.openImagesWithBuiltInViewer)
             put("maxInlineImageBytes", s.maxInlineImageBytes)
             put("openPdfWithBuiltInViewer", s.openPdfWithBuiltInViewer)
+            put("openFontsWithBuiltInViewer", s.openFontsWithBuiltInViewer)
             put("openAudioWithBuiltInPlayer", s.openAudioWithBuiltInPlayer)
             put("openVideoWithBuiltInPlayer", s.openVideoWithBuiltInPlayer)
             put("allowConcurrentAudioPlayback", s.allowConcurrentAudioPlayback)

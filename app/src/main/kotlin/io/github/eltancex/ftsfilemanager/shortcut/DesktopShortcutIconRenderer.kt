@@ -79,6 +79,7 @@ object DesktopShortcutIconRenderer {
         FileIconCategory.CODE -> IconPalette(0xFFEFF6FF.toInt(), 0xFFD8E8FF.toInt(), 0xFF005A9E.toInt(), "</>")
         FileIconCategory.SYMLINK -> IconPalette(0xFFF2F6FA.toInt(), 0xFFDCE6F0.toInt(), 0xFF3E6B94.toInt(), "↗")
         FileIconCategory.DOCUMENT -> IconPalette(0xFFF2F7FF.toInt(), 0xFFDDEAFF.toInt(), 0xFF0067C0.toInt(), "DOC")
+        FileIconCategory.FONT -> IconPalette(0xFFEEF2FF.toInt(), 0xFFE0E7FF.toInt(), 0xFF4F46E5.toInt(), "Aa")
         FileIconCategory.BINARY -> IconPalette(0xFFF3F4F6.toInt(), 0xFFE2E5EA.toInt(), 0xFF525A66.toInt(), "BIN")
     }
 

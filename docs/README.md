@@ -14,6 +14,7 @@
 - [v1.8 Step 1：顶部标签栏 Windows 风格拖拽排序与会话持久化](v1.8-step1-tab-reorder.md)：新增 `TabReorderLogic` 自适应标签宽度（124–220dp）与 55% 覆盖换位/10% 迟滞/边缘自动滚屏引擎、`ExplorerController.reorderPrimaryTab` 会话实时持久化及 `FluentTabStrip` `key(tab.id)` 零中断跟手拖拽排序。
 - [v1.8 Step 2：内置归档浏览器选中文件点击「复制」按钮复制与粘贴闭环](v1.8-step2-archive-copy-paste.md)：扩展 `ClipboardState` 支持 `ArchiveClipboardSource`、新增 `ArchiveClipboardTransfer` 四象限传输引擎，并打通归档工具栏、顶部命令栏「复制/粘贴」按钮与 `Ctrl+C`/`Ctrl+V` 快捷键（支持前缀剥离解压到目录及粘贴添加进可写 `.zip`）。
 - [v1.8 Step 3：通用文件内容探针 `FileContentInspector` 与全文件任意内置工具打开](v1.8-step3-content-open-any.md)：新增 8 KiB 多后端魔数与结构探针、`FluentOpenWithDialog` 对全部文件（含无后缀）平铺开放全部内置工具并按实际内容推荐置顶、解除归档/MIDI 等后缀硬限并新增内容不匹配友好提示与一键切换推荐工具弹窗。
+- [v1.8 Step 4：内置字体查看器（`.ttf` / `.otf` / `.ttc` / `.otc` / `.woff` / `.woff2`）](v1.8-step4-font-viewer.md)：引入轻量 MIT `org.brotli:dec` 实现纯 Kotlin WOFF 1.0 / WOFF 2.0 转码与 OpenType 表解析（`name`/`head`/`OS/2`/`maxp`/`post`/`cmap`）、Win11 阶梯瀑布流/可编辑样张/真实字符集网格、TTC 多子字体切换与右侧预览窗格联动，并在 `/storage/emulated/0/tmp/Fonts` 全部 9 款真实字体上实测通过。
 
 ## v1.7 演进规划
 

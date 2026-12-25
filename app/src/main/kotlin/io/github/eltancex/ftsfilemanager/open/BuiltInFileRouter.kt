@@ -15,6 +15,7 @@ enum class FileOpenAction {
     HEX_EDITOR,
     IMAGE_VIEWER,
     PDF_VIEWER,
+    FONT_VIEWER,
     AUDIO_PLAYER,
     VIDEO_PLAYER,
     ARCHIVE_BROWSER,
@@ -76,6 +77,10 @@ object BuiltInFileRouter {
         "mp4", "mkv", "mov", "webm", "m4v", "avi", "3gp", "3gpp", "ts", "m2ts", "flv", "wmv", "mpg", "mpeg",
     )
 
+    private val fontExtensions: Set<String> = setOf(
+        "ttf", "otf", "ttc", "otc", "woff", "woff2",
+    )
+
     fun isTextEditableFileName(fileName: String): Boolean {
         val trimmed = fileName.trim()
         if (trimmed.isEmpty()) return false
@@ -130,6 +135,13 @@ object BuiltInFileRouter {
 
     fun isPdfFileName(fileName: String): Boolean =
         fileName.trim().endsWith(".pdf", ignoreCase = true)
+
+    fun isFontFileName(fileName: String): Boolean {
+        val lower = fileName.trim().lowercase(Locale.ROOT)
+        val dotIndex = lower.lastIndexOf('.')
+        if (dotIndex <= 0 || dotIndex >= lower.lastIndex) return false
+        return lower.substring(dotIndex + 1) in fontExtensions
+    }
 
     /**
      * Normalizes a file name into a lowercase extension rule key (without leading dot),
@@ -191,6 +203,12 @@ object BuiltInFileRouter {
                         BuiltInOpenTarget.PDF_VIEWER -> {
                             return FileOpenDecision(
                                 action = FileOpenAction.PDF_VIEWER,
+                                matchedRuleKey = ruleKey,
+                            )
+                        }
+                        BuiltInOpenTarget.FONT_VIEWER -> {
+                            return FileOpenDecision(
+                                action = FileOpenAction.FONT_VIEWER,
                                 matchedRuleKey = ruleKey,
                             )
                         }
@@ -292,6 +310,19 @@ object BuiltInFileRouter {
             }
         }
 
+        if (isFontFileName(entry.name)) {
+            return if (settings.openFontsWithBuiltInViewer) {
+                FileOpenDecision(FileOpenAction.FONT_VIEWER)
+            } else if (!backend.isPrivileged) {
+                FileOpenDecision(FileOpenAction.EXTERNAL)
+            } else {
+                FileOpenDecision(
+                    action = FileOpenAction.FONT_VIEWER,
+                    notice = "特权目录文件无法直接外开，已使用内置字体查看器打开",
+                )
+            }
+        }
+
         if (isAudioFileName(entry.name)) {
             return if (settings.openAudioWithBuiltInPlayer) {
                 FileOpenDecision(FileOpenAction.AUDIO_PLAYER)
@@ -372,6 +403,12 @@ object BuiltInFileRouter {
             return FileOpenDecision(
                 action = FileOpenAction.PDF_VIEWER,
                 notice = "特权目录文件无法直接外开，已改用内置 PDF 查看器",
+            )
+        }
+        if (isFontFileName(entry.name)) {
+            return FileOpenDecision(
+                action = FileOpenAction.FONT_VIEWER,
+                notice = "特权目录文件无法直接外开，已改用内置字体查看器",
             )
         }
         if (isAudioFileName(entry.name)) {

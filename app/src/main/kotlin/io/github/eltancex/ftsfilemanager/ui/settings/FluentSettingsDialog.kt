@@ -378,6 +378,18 @@ fun FluentSettingsDialog(
                 FluentHorizontalDivider()
 
                 SettingsSwitchRow(
+                    title = "字体文件默认启动内置字体查看器",
+                    subtitle = "打开 TTF / OTF / TTC / OTC / WOFF / WOFF2 字体时直接使用内置查看器，支持阶梯字号瀑布流、自定义样张、字符集与 OpenType 元数据。",
+                    checked = settings.openFontsWithBuiltInViewer,
+                    switchTag = "settings_switch_font_viewer",
+                    onCheckedChange = { enabled ->
+                        onUpdateSettings { it.copy(openFontsWithBuiltInViewer = enabled) }
+                    },
+                )
+
+                FluentHorizontalDivider()
+
+                SettingsSwitchRow(
                     title = "音频文件默认启动内置音乐播放器",
                     subtitle = "打开 MP3 / FLAC / M4A / AAC / OGG / WAV / OPUS / MIDI (.mid/.midi/.rmi/.smf) 等音频时直接使用内置播放器，支持收起至底部迷你条边浏览边播。",
                     checked = settings.openAudioWithBuiltInPlayer,

@@ -103,7 +103,10 @@ private fun buildAllBuiltInOptions(
                 recommendedSet += BuiltInOpenTarget.TEXT_EDITOR
                 recommendedSet += BuiltInOpenTarget.READ_ONLY_VIEWER
             }
-            DetectedContentKind.FONT, DetectedContentKind.BINARY -> {
+            DetectedContentKind.FONT -> {
+                recommendedSet += BuiltInOpenTarget.FONT_VIEWER
+            }
+            DetectedContentKind.BINARY -> {
                 recommendedSet += BuiltInOpenTarget.HEX_EDITOR
                 recommendedSet += BuiltInOpenTarget.READ_ONLY_VIEWER
             }
@@ -113,6 +116,7 @@ private fun buildAllBuiltInOptions(
         if (BuiltInFileRouter.isTextEditableFileName(fileName)) recommendedSet += BuiltInOpenTarget.TEXT_EDITOR
         if (BuiltInFileRouter.isImageFileName(fileName)) recommendedSet += BuiltInOpenTarget.IMAGE_VIEWER
         if (BuiltInFileRouter.isPdfFileName(fileName)) recommendedSet += BuiltInOpenTarget.PDF_VIEWER
+        if (BuiltInFileRouter.isFontFileName(fileName)) recommendedSet += BuiltInOpenTarget.FONT_VIEWER
         if (BuiltInFileRouter.isAudioFileName(fileName)) recommendedSet += BuiltInOpenTarget.AUDIO_PLAYER
         if (BuiltInFileRouter.isVideoFileName(fileName)) {
             recommendedSet += BuiltInOpenTarget.VIDEO_PLAYER
@@ -139,6 +143,12 @@ private fun buildAllBuiltInOptions(
             title = "内置 PDF 查看器",
             subtitle = "连续滚动、锚点缩放、左右双页视图、夜间反色与远程直读",
             icon = FluentIcon.Eye,
+        ),
+        BuiltInOptionUi(
+            target = BuiltInOpenTarget.FONT_VIEWER,
+            title = "内置字体查看器",
+            subtitle = "支持 TTF / OTF / TTC / OTC / WOFF / WOFF2，Win11 阶梯瀑布流、自定义样张与字符集",
+            icon = FluentIcon.FontGlyph,
         ),
         BuiltInOptionUi(
             target = BuiltInOpenTarget.AUDIO_PLAYER,

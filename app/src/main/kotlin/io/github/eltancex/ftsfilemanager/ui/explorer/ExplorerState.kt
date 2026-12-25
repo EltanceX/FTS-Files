@@ -206,6 +206,12 @@ sealed interface ExplorerDialogState {
         val backend: AccessBackend,
     ) : ExplorerDialogState
 
+    data class FontViewer(
+        val targetEntry: FsEntry,
+        val siblingFonts: List<FsEntry>,
+        val backend: AccessBackend,
+    ) : ExplorerDialogState
+
     data class BatchRename(
         val targets: List<FsEntry>,
         val siblingNames: Set<String>,
@@ -894,6 +900,7 @@ class ExplorerController(
                 FileOpenAction.TEXT_EDITOR -> openTextEditorDialog(entry, pane)
                 FileOpenAction.IMAGE_VIEWER -> openImageViewerDialog(entry, pane)
                 FileOpenAction.PDF_VIEWER -> openPdfViewerDialog(entry, pane)
+                FileOpenAction.FONT_VIEWER -> openFontViewerDialog(entry, pane)
                 FileOpenAction.AUDIO_PLAYER -> {
                     if (onOpenAudioPlayer != null) {
                         onOpenAudioPlayer(entry, tab.entries, tab.backend, tab.path)
@@ -2288,6 +2295,15 @@ class ExplorerController(
                     ),
                 ),
             )
+            FileOpenAction.FONT_VIEWER -> setState(
+                state.copy(
+                    activeDialog = ExplorerDialogState.FontViewer(
+                        targetEntry = localEntry,
+                        siblingFonts = listOf(localEntry),
+                        backend = AccessBackend.ORDINARY,
+                    ),
+                ),
+            )
             FileOpenAction.TEXT_EDITOR -> setState(
                 state.copy(
                     activeDialog = ExplorerDialogState.TextEditor(
@@ -2494,6 +2510,26 @@ class ExplorerController(
             state.copy(
                 activeDialog = ExplorerDialogState.PdfViewer(
                     targetEntry = target,
+                    backend = tab.backend,
+                ),
+            ),
+        )
+    }
+
+    fun openFontViewerDialog(entry: FsEntry? = null, pane: PaneId = state.activePane) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val target = entry ?: tab.selectedEntries.singleOrNull() ?: return
+        if (target.isDirectory) {
+            showInfo("内置字体查看器仅支持字体文件")
+            return
+        }
+        val siblings = tab.entries.filter { !it.isDirectory && BuiltInFileRouter.isFontFileName(it.name) }
+        val gallery = if (siblings.any { it.path == target.path }) siblings else listOf(target)
+        setState(
+            state.copy(
+                activeDialog = ExplorerDialogState.FontViewer(
+                    targetEntry = target,
+                    siblingFonts = gallery,
                     backend = tab.backend,
                 ),
             ),

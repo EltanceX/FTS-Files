@@ -47,8 +47,10 @@ import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.InputInteractionMode
 import io.github.eltancex.ftsfilemanager.vfs.MockVfsRepository
 import io.github.eltancex.ftsfilemanager.vfs.OrdinaryPosixVfsRepository
+import io.github.eltancex.ftsfilemanager.viewer.FontSessionLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -84,6 +86,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lifecycleScope.launch(Dispatchers.IO) {
+            FontSessionLoader.cleanupStaleCache(applicationContext.cacheDir)
+        }
 
         val useMock = intent?.getBooleanExtra(EXTRA_USE_MOCK_VFS, false) == true
         val initialCaps = NativeProbe.collect(applicationContext)

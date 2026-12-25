@@ -54,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.jobs.PosixOpsAdapter
 import io.github.eltancex.ftsfilemanager.open.BuiltInFileRouter
@@ -86,6 +88,10 @@ import io.github.eltancex.ftsfilemanager.vfs.EntryPreviewDetails
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.FsEntryKind
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+import io.github.eltancex.ftsfilemanager.viewer.FontLoadOutcome
+import io.github.eltancex.ftsfilemanager.viewer.FontLoadedSession
+import io.github.eltancex.ftsfilemanager.viewer.FontPreviewPresets
+import io.github.eltancex.ftsfilemanager.viewer.FontSessionLoader
 import io.github.eltancex.ftsfilemanager.viewer.PdfDocumentSession
 import io.github.eltancex.ftsfilemanager.viewer.PdfOpenOutcome
 import io.github.eltancex.ftsfilemanager.viewer.PdfViewerMath
@@ -106,6 +112,7 @@ enum class PreviewContentKind {
     MULTI_SELECTION,
     DIRECTORY,
     PDF,
+    FONT,
     IMAGE,
     TEXT,
     VIDEO,
@@ -141,6 +148,7 @@ object PreviewPaneLogic {
         if (entry.isDirectory || entry.kind == FsEntryKind.DIRECTORY) return PreviewContentKind.DIRECTORY
         return when {
             BuiltInFileRouter.isPdfFileName(entry.name) -> PreviewContentKind.PDF
+            BuiltInFileRouter.isFontFileName(entry.name) -> PreviewContentKind.FONT
             BuiltInFileRouter.isImageFileName(entry.name) -> PreviewContentKind.IMAGE
             BuiltInFileRouter.isVideoFileName(entry.name) -> PreviewContentKind.VIDEO
             BuiltInFileRouter.isAudioFileName(entry.name) -> PreviewContentKind.AUDIO
@@ -216,6 +224,7 @@ fun FluentPreviewPane(
     onSwitchToDetailsPane: () -> Unit,
     onOpenDirectory: (FsEntry) -> Unit,
     onOpenPdfViewer: (FsEntry) -> Unit,
+    onOpenFontViewer: (FsEntry) -> Unit = {},
     onOpenImageViewer: (FsEntry) -> Unit,
     onOpenTextEditor: (FsEntry) -> Unit,
     onOpenAudioPlayer: (FsEntry) -> Unit,
@@ -295,7 +304,7 @@ fun FluentPreviewPane(
                     PreviewHintCard(
                         icon = FluentIcon.PanelRightPreview,
                         title = "选择要预览的文件。",
-                        subtitle = "支持 PDF 多页实时滚动预览、图片大图、代码文本以及音视频封面预览。",
+                        subtitle = "支持 PDF 多页实时滚动、字体排版瀑布流、图片大图、代码文本以及音视频封面预览。",
                         testTagName = "preview_empty_state",
                     )
                 }
@@ -330,6 +339,15 @@ fun FluentPreviewPane(
                         privilegedManager = privilegedManager,
                         remoteManager = remoteManager,
                         onOpenFullViewer = { onOpenPdfViewer(singleEntry) },
+                    )
+                }
+                PreviewContentKind.FONT -> {
+                    PreviewFontBody(
+                        entry = singleEntry!!,
+                        backend = tab.backend,
+                        isRealFileSystem = isRealFileSystem,
+                        resolveOps = resolveOps,
+                        onOpenFontViewer = { onOpenFontViewer(singleEntry) },
                     )
                 }
                 PreviewContentKind.IMAGE -> {
@@ -1262,6 +1280,180 @@ private fun PreviewMediaBody(
             text = "预览窗格不会自动播放音视频，点击上方按钮开启内置播放器。",
             style = typography.micro.copy(color = colors.textSecondary, textAlign = TextAlign.Center),
         )
+    }
+}
+
+@Composable
+private fun PreviewFontBody(
+    entry: FsEntry,
+    backend: AccessBackend,
+    isRealFileSystem: Boolean,
+    resolveOps: (AccessBackend) -> PosixOpsAdapter,
+    onOpenFontViewer: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = FluentThemeAccessor.colors
+    val typography = FluentThemeAccessor.typography
+
+    var isLoading by remember(entry.path, backend) { mutableStateOf(true) }
+    var outcome by remember(entry.path, backend) { mutableStateOf<FontLoadOutcome?>(null) }
+    val session: FontLoadedSession? = (outcome as? FontLoadOutcome.Ready)?.session
+
+    DisposableEffect(session) {
+        onDispose {
+            session?.close()
+        }
+    }
+
+    LaunchedEffect(entry.path, backend, isRealFileSystem) {
+        if (!isRealFileSystem) {
+            isLoading = false
+            outcome = FontLoadOutcome.Failed("Mock 预览模式暂不解码字体字节")
+            return@LaunchedEffect
+        }
+        isLoading = true
+        delay(PreviewPaneLogic.SELECTION_DEBOUNCE_MS)
+        outcome = withContext(Dispatchers.IO) {
+            FontSessionLoader.load(
+                context = context,
+                path = entry.path,
+                fileNameHint = entry.name,
+                ops = resolveOps(backend),
+            )
+        }
+        isLoading = false
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("preview_font_body")
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        when {
+            isLoading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(
+                        text = "正在加载字体实时预览…",
+                        style = typography.caption.copy(color = colors.textSecondary),
+                    )
+                }
+            }
+            outcome is FontLoadOutcome.Failed -> {
+                PreviewHintCard(
+                    category = FileIconCategory.FONT,
+                    title = "字体预览失败",
+                    subtitle = (outcome as FontLoadOutcome.Failed).message,
+                    actionLabel = "打开字体查看器",
+                    onAction = onOpenFontViewer,
+                )
+            }
+            session != null -> {
+                val info = session.inspectResult
+                val face = info.faces.firstOrNull()
+                val fontFamily = remember(session) {
+                    runCatching { session.fontFamilyForFace(0) }.getOrNull()
+                }
+                if (face != null && fontFamily != null) {
+                    val cardShape = RoundedCornerShape(FluentTokens.CornerLarge)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(cardShape)
+                            .background(colors.layerContent)
+                            .border(FluentTokens.StrokeWidth, colors.strokeDefault, cardShape)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FluentBadge(
+                                text = info.containerFormat.badge,
+                                background = colors.fontIndigo.copy(alpha = 0.16f),
+                                foreground = colors.fontIndigo,
+                            )
+                            BasicText(
+                                text = buildString {
+                                    append(face.weightLabel)
+                                    face.glyphCount?.let { append(" · $it 字形") }
+                                    if (info.isCollection) append(" · ${info.faces.size} 款合集")
+                                },
+                                style = typography.micro.copy(color = colors.textSecondary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        BasicText(
+                            text = face.displayTitle,
+                            style = TextStyle(
+                                fontFamily = fontFamily,
+                                fontSize = 28.sp,
+                                lineHeight = 34.sp,
+                                color = colors.textPrimary,
+                            ),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("preview_font_family_title"),
+                        )
+
+                        FluentHorizontalDivider()
+
+                        val sampleLine = FontPreviewPresets.defaultWaterfallLine(face)
+                        FontPreviewPresets.PREVIEW_PANE_WATERFALL_SP.forEach { spVal ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                BasicText(
+                                    text = "${spVal}pt",
+                                    style = typography.micro.copy(color = colors.accent),
+                                    modifier = Modifier.width(30.dp),
+                                )
+                                BasicText(
+                                    text = sampleLine,
+                                    style = TextStyle(
+                                        fontFamily = fontFamily,
+                                        fontSize = spVal.sp,
+                                        lineHeight = (spVal * 1.28f).sp,
+                                        color = colors.textPrimary,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FluentButton(
+                            label = "打开完整字体查看器",
+                            leadingIcon = FluentIcon.FontGlyph,
+                            variant = FluentButtonVariant.ACCENT,
+                            onClick = onOpenFontViewer,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("preview_open_font_btn"),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -80,6 +80,7 @@ fun FluentDetailsPane(
     onOpenTextEditor: (FsEntry) -> Unit = {},
     onOpenImageViewer: (FsEntry) -> Unit = {},
     onOpenPdfViewer: (FsEntry) -> Unit = {},
+    onOpenFontViewer: (FsEntry) -> Unit = {},
     onOpenAudioPlayer: (FsEntry) -> Unit = {},
     onOpenVideoPlayer: (FsEntry) -> Unit = {},
     onOpenArchive: (FsEntry) -> Unit = {},
@@ -205,6 +206,7 @@ fun FluentDetailsPane(
                 val isTextFile = !entry.isDirectory && BuiltInFileRouter.isTextEditableFileName(entry.name)
                 val isImageFile = !entry.isDirectory && BuiltInFileRouter.isImageFileName(entry.name)
                 val isPdfFile = !entry.isDirectory && BuiltInFileRouter.isPdfFileName(entry.name)
+                val isFontFile = !entry.isDirectory && BuiltInFileRouter.isFontFileName(entry.name)
                 val isAudioFile = !entry.isDirectory && BuiltInFileRouter.isAudioFileName(entry.name)
                 val isVideoFile = !entry.isDirectory && BuiltInFileRouter.isVideoFileName(entry.name)
                 val isApkFile = !entry.isDirectory && BuiltInFileRouter.isApkFileName(entry.name)
@@ -245,6 +247,14 @@ fun FluentDetailsPane(
                             variant = FluentButtonVariant.ACCENT,
                             onClick = { onOpenPdfViewer(entry) },
                             modifier = Modifier.testTag("details_open_pdf_viewer"),
+                        )
+                    } else if (isFontFile) {
+                        FluentButton(
+                            label = "查看字体",
+                            leadingIcon = FluentIcon.FontGlyph,
+                            variant = FluentButtonVariant.ACCENT,
+                            onClick = { onOpenFontViewer(entry) },
+                            modifier = Modifier.testTag("details_open_font_viewer"),
                         )
                     } else if (isAudioFile) {
                         FluentButton(

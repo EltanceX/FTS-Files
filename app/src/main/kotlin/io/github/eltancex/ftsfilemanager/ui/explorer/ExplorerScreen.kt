@@ -138,6 +138,7 @@ import io.github.eltancex.ftsfilemanager.ui.remote.FluentRemoteProfileDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.FluentSettingsDialog
 import io.github.eltancex.ftsfilemanager.ui.settings.openExternalBrowserUrl
 import io.github.eltancex.ftsfilemanager.ui.viewer.FluentImageViewerDialog
+import io.github.eltancex.ftsfilemanager.ui.viewer.FluentFontViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.viewer.FluentPdfViewerDialog
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FileIconCategory
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
@@ -839,6 +840,8 @@ fun ExplorerScreen(
                 controller.openImageViewerDialog(entry, pane)
             BuiltInOpenTarget.PDF_VIEWER ->
                 controller.openPdfViewerDialog(entry, pane)
+            BuiltInOpenTarget.FONT_VIEWER ->
+                controller.openFontViewerDialog(entry, pane)
             BuiltInOpenTarget.AUDIO_PLAYER ->
                 openAudioInBuiltInPlayer(entry, pane)
             BuiltInOpenTarget.VIDEO_PLAYER ->
@@ -2360,6 +2363,7 @@ fun ExplorerScreen(
                                         defaultAction == FileOpenAction.TEXT_EDITOR -> "打开（内置文本编辑）"
                                         defaultAction == FileOpenAction.IMAGE_VIEWER -> "打开（内置图片查看）"
                                         defaultAction == FileOpenAction.PDF_VIEWER -> "打开（内置 PDF 阅读）"
+                                        defaultAction == FileOpenAction.FONT_VIEWER -> "打开（内置字体查看）"
                                         defaultAction == FileOpenAction.AUDIO_PLAYER -> "打开（内置音乐播放）"
                                         defaultAction == FileOpenAction.VIDEO_PLAYER -> "打开（内置视频播放）"
                                         defaultAction == FileOpenAction.ARCHIVE_BROWSER -> "打开（浏览归档）"
@@ -2455,6 +2459,16 @@ fun ExplorerScreen(
                                                     label = "内置 PDF 阅读",
                                                     icon = FluentIcon.Eye,
                                                     onClick = { controller.openPdfViewerDialog(menuReq.entry, menuReq.pane) },
+                                                ),
+                                            )
+                                        }
+                                        if (BuiltInFileRouter.isFontFileName(menuReq.entry.name) && defaultAction != FileOpenAction.FONT_VIEWER) {
+                                            add(
+                                                FluentMenuEntry(
+                                                    id = "ctx_font_viewer",
+                                                    label = "内置字体查看",
+                                                    icon = FluentIcon.FontGlyph,
+                                                    onClick = { controller.openFontViewerDialog(menuReq.entry, menuReq.pane) },
                                                 ),
                                             )
                                         }
@@ -2817,6 +2831,7 @@ fun ExplorerScreen(
                                 onSwitchToDetailsPane = controller::toggleDetailsPane,
                                 onOpenDirectory = { dir -> controller.navigateTo(dir.path) },
                                 onOpenPdfViewer = { entry -> controller.openPdfViewerDialog(entry) },
+                                onOpenFontViewer = { entry -> controller.openFontViewerDialog(entry) },
                                 onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
                                 onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
                                 onOpenAudioPlayer = { entry -> openAudioInBuiltInPlayer(entry, uiState.activePane) },
@@ -2844,6 +2859,7 @@ fun ExplorerScreen(
                                 onOpenTextEditor = { entry -> controller.openTextEditorDialog(entry) },
                                 onOpenImageViewer = { entry -> controller.openImageViewerDialog(entry) },
                                 onOpenPdfViewer = { entry -> controller.openPdfViewerDialog(entry) },
+                                onOpenFontViewer = { entry -> controller.openFontViewerDialog(entry) },
                                 onOpenAudioPlayer = { entry -> openAudioInBuiltInPlayer(entry, uiState.activePane) },
                                 onOpenVideoPlayer = { entry -> openVideoInBuiltInPlayer(entry, uiState.activePane) },
                                 onOpenArchive = { entry -> controller.openArchiveBrowserDialog(entry) },
@@ -3219,6 +3235,21 @@ fun ExplorerScreen(
                     backend = dialog.backend,
                     privilegedManager = privilegedManager,
                     remoteManager = remoteManager,
+                    onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
+                    onOpenExternal = if (!dialog.backend.isPrivileged) {
+                        { entry -> controller.openOpenWithDialog(entry) }
+                    } else {
+                        null
+                    },
+                    onDismiss = controller::dismissDialog,
+                )
+            }
+            is ExplorerDialogState.FontViewer -> {
+                FluentFontViewerDialog(
+                    initialEntry = dialog.targetEntry,
+                    siblingFonts = dialog.siblingFonts,
+                    backend = dialog.backend,
+                    resolveOps = ::resolveOps,
                     onOpenProperties = { entry -> controller.openPropertiesDialog(entry) },
                     onOpenExternal = if (!dialog.backend.isPrivileged) {
                         { entry -> controller.openOpenWithDialog(entry) }

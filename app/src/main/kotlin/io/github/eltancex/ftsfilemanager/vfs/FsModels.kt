@@ -68,6 +68,7 @@ data class FsEntry(
                 "mp4", "mkv", "mov", "webm", "avi", "flv", "wmv", "m4v", "ts", "m2ts", "3gp", "3gpp", "mpg", "mpeg", "rmvb", "vob" ->
                     FileIconCategory.VIDEO
                 "apk", "apks", "xapk", "apkm", "aab" -> FileIconCategory.APK
+                "ttf", "otf", "ttc", "otc", "woff", "woff2" -> FileIconCategory.FONT
                 else -> if (isSplitZipPartExtension(extensionLower)) {
                     FileIconCategory.ARCHIVE
                 } else {
