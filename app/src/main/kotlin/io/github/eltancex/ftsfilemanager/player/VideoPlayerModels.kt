@@ -138,6 +138,7 @@ data class VideoPlayerUiState(
     val isFullscreen: Boolean = false,
     val scaleMode: VideoScaleMode = VideoScaleMode.FIT,
     val playbackSpeed: Float = 1.0f,
+    val isSpeedBoostActive: Boolean = false,
     val volume: Float = 1.0f,
     val isMuted: Boolean = false,
     val isLoading: Boolean = false,

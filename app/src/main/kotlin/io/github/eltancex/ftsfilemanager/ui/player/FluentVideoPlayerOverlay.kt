@@ -1,7 +1,7 @@
 package io.github.eltancex.ftsfilemanager.ui.player
 
 import android.app.Activity
-import android.view.SurfaceView
+import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -11,6 +11,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -43,6 +49,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +61,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -65,10 +74,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import io.github.eltancex.ftsfilemanager.player.HorizontalSeekPreview
+import io.github.eltancex.ftsfilemanager.player.VideoGestureMath
 import io.github.eltancex.ftsfilemanager.player.VideoPlaybackSpeed
 import io.github.eltancex.ftsfilemanager.player.VideoPlayerUiState
 import io.github.eltancex.ftsfilemanager.player.VideoScaleMode
 import io.github.eltancex.ftsfilemanager.player.VideoTimeFormat
+import io.github.eltancex.ftsfilemanager.player.VideoViewportTransform
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentBadge
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentGlyph
 import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentIcon
@@ -77,7 +89,12 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTokens
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
 
 private val CinemaBackdrop = Color(0xCC0A0C10)
 private val CinemaSurface = Color(0xFF121418)
@@ -89,25 +106,36 @@ private val CinemaChipBg = Color(0x29FFFFFF)
 private val CinemaChipActiveBg = Color(0xFF0078D4)
 private val CinemaAccent = Color(0xFF4CC2FF)
 
+private enum class GestureStageMode {
+    UNDECIDED,
+    LONG_PRESS_BOOST,
+    HORIZONTAL_SEEK,
+    ZOOMED_PAN,
+    PINCH_ZOOM,
+    IGNORED_DRAG,
+}
+
 /**
  * 100% custom Fluent 2 in-window full-width video player overlay with one-click fullscreen toggle.
  *
- * Uses `androidx.media3:media3-exoplayer` pure core via [SurfaceView] (strictly zero `media3-ui`
- * or third-party UI widget dependencies). Stops and releases completely on close.
+ * Uses `androidx.media3:media3-exoplayer` pure core via [TextureView] (strictly zero `media3-ui`
+ * or third-party UI widget dependencies) for artifact-free arbitrary pinch-to-zoom (`0.5x–4.0x`),
+ * pan, rounded clips, and Bilibili-style touch gestures. Stops and releases completely on close.
  */
 @Composable
 fun FluentVideoPlayerOverlay(
     state: VideoPlayerUiState,
     hostActivity: Activity?,
     restoreImmersiveStatusBar: Boolean,
-    onAttachSurface: (SurfaceView) -> Unit,
-    onDetachSurface: (SurfaceView) -> Unit,
+    onAttachTexture: (TextureView) -> Unit,
+    onDetachTexture: (TextureView) -> Unit,
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSeekRelative: (Long) -> Unit,
     onCycleSpeed: () -> Unit,
+    onTemporarySpeedBoost: (Boolean) -> Unit,
     onCycleScaleMode: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleFullscreen: () -> Unit,
@@ -124,6 +152,12 @@ fun FluentVideoPlayerOverlay(
     var hudInteractionSeq by remember { mutableIntStateOf(0) }
     var isScrubbing by remember { mutableStateOf(false) }
     var gestureFeedback by remember { mutableStateOf<String?>(null) }
+    var viewportTransform by remember(state.currentEntry?.path, state.scaleMode) {
+        mutableStateOf(VideoViewportTransform())
+    }
+    var zoomPillVisible by remember { mutableStateOf(false) }
+    var zoomPillSeq by remember { mutableIntStateOf(0) }
+    var horizontalSeekPreview by remember { mutableStateOf<HorizontalSeekPreview?>(null) }
 
     // Hardware Back / gesture back: exit fullscreen first, otherwise close & release player
     BackHandler(enabled = state.isActive) {
@@ -197,6 +231,15 @@ fun FluentVideoPlayerOverlay(
         }
     }
 
+    // Auto-dismiss transient zoom percentage pill after pinch stops
+    LaunchedEffect(zoomPillSeq) {
+        if (zoomPillSeq > 0) {
+            zoomPillVisible = true
+            delay(1_150L)
+            zoomPillVisible = false
+        }
+    }
+
     // Auto-dismiss transient controller status note
     LaunchedEffect(state.statusNote) {
         if (state.statusNote != null) {
@@ -251,26 +294,41 @@ fun FluentVideoPlayerOverlay(
             Box(modifier = playerShellModifier) {
                 VideoSurfaceStage(
                     state = state,
+                    viewportTransform = viewportTransform,
+                    showZoomPill = zoomPillVisible,
+                    horizontalSeekPreview = horizontalSeekPreview,
                     gestureFeedback = gestureFeedback,
-                    onAttachSurface = onAttachSurface,
-                    onDetachSurface = onDetachSurface,
+                    onAttachTexture = onAttachTexture,
+                    onDetachTexture = onDetachTexture,
+                    onViewportTransformChange = { next, showPill ->
+                        viewportTransform = next
+                        if (showPill) zoomPillSeq++
+                    },
+                    onResetZoom = {
+                        viewportTransform = VideoViewportTransform()
+                        gestureFeedback = "已还原 100%"
+                        pokeHud()
+                    },
+                    onHorizontalSeekPreviewChange = { preview ->
+                        horizontalSeekPreview = preview
+                        isScrubbing = preview != null
+                    },
+                    onCommitHorizontalSeek = { targetMs ->
+                        horizontalSeekPreview = null
+                        isScrubbing = false
+                        onSeekTo(targetMs)
+                        pokeHud()
+                    },
+                    onTemporarySpeedBoost = { active ->
+                        onTemporarySpeedBoost(active)
+                    },
                     onSingleTap = {
                         showControls = !showControls
                         if (showControls) hudInteractionSeq++
                     },
-                    onDoubleTapLeft = {
-                        onSeekRelative(-10_000L)
-                        gestureFeedback = "-10 秒"
-                        pokeHud()
-                    },
-                    onDoubleTapCenter = {
+                    onDoubleTap = {
                         onTogglePlayPause()
                         gestureFeedback = if (state.isPlaying) "已暂停" else "继续播放"
-                        pokeHud()
-                    },
-                    onDoubleTapRight = {
-                        onSeekRelative(10_000L)
-                        gestureFeedback = "+10 秒"
                         pokeHud()
                     },
                     onRetry = onTogglePlayPause,
@@ -386,21 +444,37 @@ fun FluentVideoPlayerOverlay(
                 ) {
                     VideoSurfaceStage(
                         state = state,
+                        viewportTransform = viewportTransform,
+                        showZoomPill = zoomPillVisible,
+                        horizontalSeekPreview = horizontalSeekPreview,
                         gestureFeedback = gestureFeedback,
-                        onAttachSurface = onAttachSurface,
-                        onDetachSurface = onDetachSurface,
-                        onSingleTap = onTogglePlayPause,
-                        onDoubleTapLeft = {
-                            onSeekRelative(-10_000L)
-                            gestureFeedback = "-10 秒"
+                        onAttachTexture = onAttachTexture,
+                        onDetachTexture = onDetachTexture,
+                        onViewportTransformChange = { next, showPill ->
+                            viewportTransform = next
+                            if (showPill) zoomPillSeq++
                         },
-                        onDoubleTapCenter = {
+                        onResetZoom = {
+                            viewportTransform = VideoViewportTransform()
+                            gestureFeedback = "已还原 100%"
+                        },
+                        onHorizontalSeekPreviewChange = { preview ->
+                            horizontalSeekPreview = preview
+                            isScrubbing = preview != null
+                        },
+                        onCommitHorizontalSeek = { targetMs ->
+                            horizontalSeekPreview = null
+                            isScrubbing = false
+                            onSeekTo(targetMs)
+                        },
+                        onTemporarySpeedBoost = onTemporarySpeedBoost,
+                        onSingleTap = {
+                            // Bilibili-style: double-tap toggles play/pause; single tap keeps playback running
+                            hudInteractionSeq++
+                        },
+                        onDoubleTap = {
                             onTogglePlayPause()
                             gestureFeedback = if (state.isPlaying) "已暂停" else "继续播放"
-                        },
-                        onDoubleTapRight = {
-                            onSeekRelative(10_000L)
-                            gestureFeedback = "+10 秒"
                         },
                         onRetry = onTogglePlayPause,
                         modifier = Modifier.fillMaxSize(),
@@ -442,45 +516,47 @@ fun FluentVideoPlayerOverlay(
 @Composable
 private fun VideoSurfaceStage(
     state: VideoPlayerUiState,
+    viewportTransform: VideoViewportTransform,
+    showZoomPill: Boolean,
+    horizontalSeekPreview: HorizontalSeekPreview?,
     gestureFeedback: String?,
-    onAttachSurface: (SurfaceView) -> Unit,
-    onDetachSurface: (SurfaceView) -> Unit,
+    onAttachTexture: (TextureView) -> Unit,
+    onDetachTexture: (TextureView) -> Unit,
+    onViewportTransformChange: (VideoViewportTransform, showZoomPill: Boolean) -> Unit,
+    onResetZoom: () -> Unit,
+    onHorizontalSeekPreviewChange: (HorizontalSeekPreview?) -> Unit,
+    onCommitHorizontalSeek: (Long) -> Unit,
+    onTemporarySpeedBoost: (Boolean) -> Unit,
     onSingleTap: () -> Unit,
-    onDoubleTapLeft: () -> Unit,
-    onDoubleTapCenter: () -> Unit,
-    onDoubleTapRight: () -> Unit,
+    onDoubleTap: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val typography = FluentThemeAccessor.typography
     val density = LocalDensity.current
-    var surfaceRef by remember { mutableStateOf<SurfaceView?>(null) }
+    var textureRef by remember { mutableStateOf<TextureView?>(null) }
+
+    val latestState by rememberUpdatedState(state)
+    val latestTransform by rememberUpdatedState(viewportTransform)
+    val latestOnTransform by rememberUpdatedState(onViewportTransformChange)
+    val latestOnSeekPreview by rememberUpdatedState(onHorizontalSeekPreviewChange)
+    val latestOnCommitSeek by rememberUpdatedState(onCommitHorizontalSeek)
+    val latestOnSpeedBoost by rememberUpdatedState(onTemporarySpeedBoost)
+    val latestOnSingleTap by rememberUpdatedState(onSingleTap)
+    val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
 
     DisposableEffect(Unit) {
         onDispose {
-            surfaceRef?.let { onDetachSurface(it) }
-            surfaceRef = null
+            latestOnSpeedBoost(false)
+            textureRef?.let { onDetachTexture(it) }
+            textureRef = null
         }
     }
 
     BoxWithConstraints(
         modifier = modifier
             .clipToBounds()
-            .background(Color.Black)
-            .pointerInput(state.isFullscreen) {
-                detectTapGestures(
-                    onTap = { onSingleTap() },
-                    onDoubleTap = { offset ->
-                        val width = size.width.toFloat().coerceAtLeast(1f)
-                        val ratio = offset.x / width
-                        when {
-                            ratio < 0.35f -> onDoubleTapLeft()
-                            ratio > 0.65f -> onDoubleTapRight()
-                            else -> onDoubleTapCenter()
-                        }
-                    },
-                )
-            },
+            .background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
         val stageW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -514,26 +590,360 @@ private fun VideoSurfaceStage(
             stageW to stageH
         }
 
+        val latestBaseW by rememberUpdatedState(targetWpx)
+        val latestBaseH by rememberUpdatedState(targetHpx)
+
         val targetWdp = with(density) { targetWpx.toDp() }
         val targetHdp = with(density) { targetHpx.toDp() }
 
-        AndroidView(
-            factory = { ctx ->
-                SurfaceView(ctx).also { sv ->
-                    surfaceRef = sv
-                    onAttachSurface(sv)
-                }
-            },
-            update = { sv ->
-                if (surfaceRef !== sv) {
-                    surfaceRef = sv
-                    onAttachSurface(sv)
-                }
-            },
+        val touchSlopPx = with(density) { VideoGestureMath.TOUCH_SLOP_DP.dp.toPx() }
+        val edgeGuardPx = with(density) { VideoGestureMath.EDGE_GUARD_DP.dp.toPx() }
+        val doubleTapMaxDistPx = with(density) { VideoGestureMath.DOUBLE_TAP_MAX_DIST_DP.dp.toPx() }
+
+        // Unified Bilibili-style gesture detector layer
+        Box(
             modifier = Modifier
-                .size(width = targetWdp, height = targetHdp)
-                .testTag("video_player_surface"),
-        )
+                .fillMaxSize()
+                .testTag("video_player_gesture_layer")
+                .pointerInput(stageW, stageH) {
+                    var lastTapTimeMs = 0L
+                    var lastTapPos = Offset.Zero
+                    var pendingSingleTapJob: Job? = null
+
+                    coroutineScope {
+                        awaitEachGesture {
+                            val firstDown = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = firstDown.position
+                            var mode = GestureStageMode.UNDECIDED
+                            var speedBoostActivated = false
+                            var seekStartPosMs = latestState.positionMs
+                            var latestSeekPreview: HorizontalSeekPreview? = null
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var lastSinglePos = downPos
+                            var hadMultiTouch = false
+                            var pinchPastSlop = false
+                            var prevCentroid = downPos
+
+                            val longPressJob = launch {
+                                delay(VideoGestureMath.LONG_PRESS_DELAY_MS)
+                                if (mode == GestureStageMode.UNDECIDED &&
+                                    !hadMultiTouch &&
+                                    latestState.isPlaying &&
+                                    latestState.errorMessage == null
+                                ) {
+                                    mode = GestureStageMode.LONG_PRESS_BOOST
+                                    speedBoostActivated = true
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = null
+                                    latestOnSpeedBoost(true)
+                                }
+                            }
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressed = event.changes.filter { it.pressed }
+                                    if (pressed.isEmpty()) break
+
+                                    if (pressed.size >= 2) {
+                                        hadMultiTouch = true
+                                        longPressJob.cancel()
+                                        if (speedBoostActivated) {
+                                            speedBoostActivated = false
+                                            latestOnSpeedBoost(false)
+                                        }
+                                        if (mode == GestureStageMode.HORIZONTAL_SEEK) {
+                                            latestSeekPreview = null
+                                            latestOnSeekPreview(null)
+                                        }
+                                        mode = GestureStageMode.PINCH_ZOOM
+
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        val centroidSize = event.calculateCentroidSize(useCurrent = true)
+                                        if (!pinchPastSlop &&
+                                            (abs(1f - zoomChange) * centroidSize > touchSlopPx * 0.4f ||
+                                                panChange.getDistance() > touchSlopPx * 0.4f)
+                                        ) {
+                                            pinchPastSlop = true
+                                            prevCentroid = centroid
+                                        }
+                                        if (pinchPastSlop && (abs(zoomChange - 1f) > 0.001f || panChange != Offset.Zero)) {
+                                            val validCentroid = centroid != Offset.Unspecified &&
+                                                centroid.x.isFinite() &&
+                                                centroid.y.isFinite()
+                                            val next = VideoGestureMath.applyPinchTransform(
+                                                current = latestTransform,
+                                                zoomChange = zoomChange,
+                                                panChangeX = panChange.x,
+                                                panChangeY = panChange.y,
+                                                centroidX = if (validCentroid) centroid.x else prevCentroid.x,
+                                                centroidY = if (validCentroid) centroid.y else prevCentroid.y,
+                                                baseWidthPx = latestBaseW,
+                                                baseHeightPx = latestBaseH,
+                                                stageWidthPx = stageW,
+                                                stageHeightPx = stageH,
+                                            )
+                                            latestOnTransform(next, true)
+                                            if (validCentroid) prevCentroid = centroid
+                                        }
+                                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                        continue
+                                    }
+
+                                    // Single pointer active
+                                    val p = pressed.first()
+                                    if (mode == GestureStageMode.PINCH_ZOOM) {
+                                        // Wait for all fingers to lift after a pinch to avoid jumping into pan/seek
+                                        if (p.positionChanged()) p.consume()
+                                        continue
+                                    }
+
+                                    val stepDelta = p.position - lastSinglePos
+                                    lastSinglePos = p.position
+                                    totalDx += stepDelta.x
+                                    totalDy += stepDelta.y
+
+                                    when (mode) {
+                                        GestureStageMode.UNDECIDED -> {
+                                            if (hypot(totalDx, totalDy) > touchSlopPx) {
+                                                longPressJob.cancel()
+                                                if (latestTransform.isZoomedIn) {
+                                                    mode = GestureStageMode.ZOOMED_PAN
+                                                    val next = VideoGestureMath.applySingleFingerPan(
+                                                        current = latestTransform,
+                                                        dx = totalDx,
+                                                        dy = totalDy,
+                                                        baseWidthPx = latestBaseW,
+                                                        baseHeightPx = latestBaseH,
+                                                        stageWidthPx = stageW,
+                                                        stageHeightPx = stageH,
+                                                    )
+                                                    latestOnTransform(next, false)
+                                                    if (p.positionChanged()) p.consume()
+                                                } else if (!VideoGestureMath.isInsideSystemEdgeGuard(downPos.x, stageW, edgeGuardPx) &&
+                                                    VideoGestureMath.isHorizontalDragDominant(totalDx, totalDy) &&
+                                                    latestState.durationMs > 0L
+                                                ) {
+                                                    mode = GestureStageMode.HORIZONTAL_SEEK
+                                                    seekStartPosMs = latestState.positionMs
+                                                    val preview = VideoGestureMath.computeHorizontalSeek(
+                                                        startPositionMs = seekStartPosMs,
+                                                        durationMs = latestState.durationMs,
+                                                        totalDxPx = totalDx,
+                                                        stageWidthPx = stageW,
+                                                    )
+                                                    latestSeekPreview = preview
+                                                    latestOnSeekPreview(preview)
+                                                    if (p.positionChanged()) p.consume()
+                                                } else {
+                                                    mode = GestureStageMode.IGNORED_DRAG
+                                                }
+                                            }
+                                        }
+                                        GestureStageMode.ZOOMED_PAN -> {
+                                            if (stepDelta != Offset.Zero) {
+                                                val next = VideoGestureMath.applySingleFingerPan(
+                                                    current = latestTransform,
+                                                    dx = stepDelta.x,
+                                                    dy = stepDelta.y,
+                                                    baseWidthPx = latestBaseW,
+                                                    baseHeightPx = latestBaseH,
+                                                    stageWidthPx = stageW,
+                                                    stageHeightPx = stageH,
+                                                )
+                                                latestOnTransform(next, false)
+                                            }
+                                            if (p.positionChanged()) p.consume()
+                                        }
+                                        GestureStageMode.HORIZONTAL_SEEK -> {
+                                            val preview = VideoGestureMath.computeHorizontalSeek(
+                                                startPositionMs = seekStartPosMs,
+                                                durationMs = latestState.durationMs,
+                                                totalDxPx = totalDx,
+                                                stageWidthPx = stageW,
+                                            )
+                                            latestSeekPreview = preview
+                                            latestOnSeekPreview(preview)
+                                            if (p.positionChanged()) p.consume()
+                                        }
+                                        GestureStageMode.LONG_PRESS_BOOST -> {
+                                            if (p.positionChanged()) p.consume()
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                            } finally {
+                                longPressJob.cancel()
+                                if (speedBoostActivated) {
+                                    latestOnSpeedBoost(false)
+                                }
+                            }
+
+                            // Pointer up finalization
+                            if (mode == GestureStageMode.HORIZONTAL_SEEK) {
+                                val finalPreview = latestSeekPreview
+                                if (finalPreview != null) {
+                                    latestOnCommitSeek(finalPreview.targetPositionMs)
+                                } else {
+                                    latestOnSeekPreview(null)
+                                }
+                            } else if (mode == GestureStageMode.UNDECIDED && !hadMultiTouch) {
+                                val now = System.currentTimeMillis()
+                                val distFromLast = hypot(downPos.x - lastTapPos.x, downPos.y - lastTapPos.y)
+                                if (now - lastTapTimeMs <= VideoGestureMath.DOUBLE_TAP_TIMEOUT_MS &&
+                                    distFromLast <= doubleTapMaxDistPx
+                                ) {
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = null
+                                    lastTapTimeMs = 0L
+                                    latestOnDoubleTap()
+                                } else {
+                                    lastTapTimeMs = now
+                                    lastTapPos = downPos
+                                    pendingSingleTapJob?.cancel()
+                                    pendingSingleTapJob = launch {
+                                        delay(VideoGestureMath.DOUBLE_TAP_TIMEOUT_MS)
+                                        latestOnSingleTap()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    TextureView(ctx).also { tv ->
+                        tv.isOpaque = false
+                        textureRef = tv
+                        onAttachTexture(tv)
+                    }
+                },
+                update = { tv ->
+                    if (textureRef !== tv) {
+                        textureRef = tv
+                        onAttachTexture(tv)
+                    }
+                },
+                modifier = Modifier
+                    .size(width = targetWdp, height = targetHdp)
+                    .graphicsLayer {
+                        scaleX = viewportTransform.zoom
+                        scaleY = viewportTransform.zoom
+                        translationX = viewportTransform.panX
+                        translationY = viewportTransform.panY
+                    }
+                    .testTag("video_player_surface"),
+            )
+        }
+
+        // Bilibili-style top-center 2.0x long-press speed boost pill
+        if (state.isSpeedBoostActive) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = if (state.isFullscreen) 68.dp else 16.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xE60067C0))
+                    .border(FluentTokens.StrokeWidth, Color(0x88FFFFFF), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 16.dp, vertical = 7.dp)
+                    .testTag("video_player_speed_boost_pill"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                BasicText(
+                    text = "▶▶ ${VideoPlaybackSpeed.formatLabel(maxOf(VideoGestureMath.LONG_PRESS_BOOST_SPEED, state.playbackSpeed))} 倍速播放中",
+                    style = typography.captionStrong.copy(color = Color.White),
+                )
+            }
+        }
+
+        // Bilibili-style center horizontal seek scrub HUD (time + signed delta + mini progress bar)
+        if (horizontalSeekPreview != null) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(FluentTokens.CornerLarge))
+                    .background(Color(0xE011141B))
+                    .border(FluentTokens.StrokeWidth, CinemaCardBorder, RoundedCornerShape(FluentTokens.CornerLarge))
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .widthIn(min = 210.dp)
+                    .testTag("video_player_scrub_hud"),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicText(
+                        text = "${VideoTimeFormat.formatDuration(horizontalSeekPreview.targetPositionMs)} / ${VideoTimeFormat.formatDuration(horizontalSeekPreview.durationMs)}",
+                        style = typography.subtitle.copy(color = CinemaTextPrimary),
+                    )
+                    BasicText(
+                        text = VideoGestureMath.formatSignedDelta(horizontalSeekPreview.deltaMs),
+                        style = typography.captionStrong.copy(color = CinemaAccent),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x40FFFFFF)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(horizontalSeekPreview.fraction)
+                            .background(CinemaAccent),
+                    )
+                }
+            }
+        }
+
+        // Pinch zoom live percentage pill
+        if (showZoomPill && horizontalSeekPreview == null) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xCC141820))
+                    .border(FluentTokens.StrokeWidth, CinemaCardBorder, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("video_player_zoom_pill"),
+            ) {
+                BasicText(
+                    text = "缩放 ${viewportTransform.zoomPercent}%",
+                    style = typography.bodyStrong.copy(color = CinemaTextPrimary),
+                )
+            }
+        }
+
+        // Floating "还原 100%" button whenever user zoom/pan is non-default
+        if (viewportTransform.isModified) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = if (state.isFullscreen) 108.dp else 14.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xD9181B21))
+                    .border(FluentTokens.StrokeWidth, CinemaAccent.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
+                    .clickable(onClick = onResetZoom)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .testTag("video_player_reset_zoom_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FluentGlyph(icon = FluentIcon.Refresh, tint = CinemaAccent, size = 13.dp)
+                BasicText(
+                    text = "还原 100% (${viewportTransform.zoomPercent}%)",
+                    style = typography.captionStrong.copy(color = CinemaTextPrimary),
+                )
+            }
+        }
 
         // Buffering / loading pill
         if ((state.isLoading || state.isBuffering) && state.errorMessage == null) {
@@ -612,7 +1022,7 @@ private fun VideoSurfaceStage(
 
         // Gesture feedback / transient status note pill
         val toastText = gestureFeedback ?: state.statusNote
-        if (!toastText.isNullOrBlank()) {
+        if (!toastText.isNullOrBlank() && !state.isSpeedBoostActive) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)

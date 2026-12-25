@@ -10,6 +10,8 @@ import io.github.eltancex.ftsfilemanager.remote.RemoteConnectionManager
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
 import io.github.eltancex.ftsfilemanager.vfs.PathFormat
 import java.io.File
+import java.io.FileInputStream
+import java.util.Locale
 
 data class VideoQuickMetadata(
     val durationMs: Long,
@@ -41,7 +43,7 @@ object VideoMetadataProbe {
         privilegedManager: PrivilegedBackendManager? = null,
         remoteManager: RemoteConnectionManager? = null,
     ): VideoQuickMetadata? {
-        return withRetriever(context, path, backend, privilegedManager, remoteManager) { retriever ->
+        val retrieverMeta = withRetriever(context, path, backend, privilegedManager, remoteManager) { retriever ->
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
             val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
@@ -66,6 +68,78 @@ object VideoMetadataProbe {
                     mimeType = mime,
                 )
             }
+        }
+        if (retrieverMeta != null && retrieverMeta.durationMs > 0L) {
+            return retrieverMeta
+        }
+
+        // Sparse-PCR MPEG-TS fallback: Android MediaMetadataRetriever uses a small tail window
+        // and often yields duration=0 for live-stream .ts/.m2ts recordings.
+        val lower = path.lowercase(Locale.ROOT)
+        val looksLikeTs = lower.endsWith(".ts") || lower.endsWith(".m2ts") ||
+            retrieverMeta?.mimeType?.contains("mp2t", ignoreCase = true) == true
+        if (!looksLikeTs) return retrieverMeta
+
+        val tsProbe = probeMpegTsDuration(context, path, backend, privilegedManager, remoteManager)
+            ?: return retrieverMeta
+        return if (retrieverMeta != null) {
+            retrieverMeta.copy(
+                durationMs = tsProbe.durationMs,
+                bitrateBps = retrieverMeta.bitrateBps ?: tsProbe.bitrateBps,
+                mimeType = retrieverMeta.mimeType ?: "video/mp2t",
+            )
+        } else {
+            VideoQuickMetadata(
+                durationMs = tsProbe.durationMs,
+                width = 0,
+                height = 0,
+                bitrateBps = tsProbe.bitrateBps,
+                mimeType = "video/mp2t",
+            )
+        }
+    }
+
+    fun probeMpegTsDuration(
+        context: Context,
+        path: String,
+        backend: AccessBackend,
+        privilegedManager: PrivilegedBackendManager? = null,
+        remoteManager: RemoteConnectionManager? = null,
+    ): MpegTsProbeResult? {
+        var pfd: ParcelFileDescriptor? = null
+        return try {
+            when {
+                backend == AccessBackend.ORDINARY && !PathFormat.isRemotePath(path) -> {
+                    MpegTsProbe.probeFile(File(path))
+                }
+                backend.isPrivileged -> {
+                    pfd = privilegedManager?.serviceFor(backend)?.openFileRead(path)
+                    val opened = pfd ?: return null
+                    FileInputStream(opened.fileDescriptor).use { fis ->
+                        MpegTsProbe.probeChannel(fis.channel)
+                    }
+                }
+                backend == AccessBackend.SMB ||
+                    backend == AccessBackend.SFTP ||
+                    path.startsWith("smb://", ignoreCase = true) ||
+                    path.startsWith("sftp://", ignoreCase = true) -> {
+                    val rm = remoteManager ?: RemoteConnectionManager.getShared(context.applicationContext)
+                    val opened = RemoteStreamProvider.openProxyDescriptor(
+                        context = context.applicationContext,
+                        remotePath = path,
+                        remoteManager = rm,
+                    )
+                    pfd = opened
+                    FileInputStream(opened.fileDescriptor).use { fis ->
+                        MpegTsProbe.probeChannel(fis.channel)
+                    }
+                }
+                else -> null
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { pfd?.close() }
         }
     }
 

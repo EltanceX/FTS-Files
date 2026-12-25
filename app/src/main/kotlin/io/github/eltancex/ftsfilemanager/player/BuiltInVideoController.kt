@@ -7,7 +7,7 @@ import android.content.IntentFilter
 import android.media.AudioAttributes as AndroidAudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.view.SurfaceView
+import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes as Media3AudioAttributes
@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * In-app video playback controller backed strictly by `androidx.media3:media3-exoplayer` pure core
@@ -67,8 +68,9 @@ class BuiltInVideoController(
 
     private var exoPlayer: ExoPlayer? = null
     private var activeDataSourceFactory: VfsMediaDataSourceFactory? = null
-    private var attachedSurfaceView: SurfaceView? = null
+    private var attachedTextureView: TextureView? = null
     private var tickerJob: Job? = null
+    private var durationFallbackJob: Job? = null
     private var loadGeneration = 0
     private var disposed = false
 
@@ -162,29 +164,37 @@ class BuiltInVideoController(
                 }
                 Player.STATE_READY -> {
                     syncVideoDimensions(player)
+                    val resolvedDur = dur
                     _state.update {
                         it.copy(
                             isLoading = false,
                             isBuffering = false,
                             isPrepared = true,
                             isEnded = false,
-                            durationMs = dur,
+                            durationMs = resolvedDur,
                             positionMs = pos,
                             bufferedPositionMs = buf,
                             bytesStreamed = activeDataSourceFactory?.totalBytesRead ?: it.bytesStreamed,
                             errorMessage = null,
                         )
                     }
+                    if (resolvedDur <= 0L) {
+                        scheduleTsDurationFallback(loadGeneration)
+                    }
                 }
                 Player.STATE_ENDED -> {
                     stopTicker()
                     unregisterNoisyReceiver()
+                    if (_state.value.isSpeedBoostActive) {
+                        exoPlayer?.playbackParameters = PlaybackParameters(_state.value.playbackSpeed)
+                    }
                     _state.update {
                         it.copy(
                             isLoading = false,
                             isBuffering = false,
                             isPlaying = false,
                             isEnded = true,
+                            isSpeedBoostActive = false,
                             durationMs = dur,
                             positionMs = dur,
                             bufferedPositionMs = dur,
@@ -276,20 +286,20 @@ class BuiltInVideoController(
         loadAndPlayIndex(index)
     }
 
-    fun attachSurfaceView(surfaceView: SurfaceView) {
+    fun attachTextureView(textureView: TextureView) {
         if (disposed) return
-        attachedSurfaceView = surfaceView
+        attachedTextureView = textureView
         exoPlayer?.let { player ->
-            player.setVideoSurfaceView(surfaceView)
+            player.setVideoTextureView(textureView)
             syncVideoDimensions(player)
         }
     }
 
-    fun detachSurfaceView(surfaceView: SurfaceView) {
-        if (attachedSurfaceView === surfaceView) {
-            attachedSurfaceView = null
+    fun detachTextureView(textureView: TextureView) {
+        if (attachedTextureView === textureView) {
+            attachedTextureView = null
         }
-        exoPlayer?.clearVideoSurfaceView(surfaceView)
+        exoPlayer?.clearVideoTextureView(textureView)
     }
 
     fun togglePlayPause() {
@@ -360,8 +370,24 @@ class BuiltInVideoController(
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 3.0f)
-        _state.update { it.copy(playbackSpeed = clamped) }
+        _state.update { it.copy(playbackSpeed = clamped, isSpeedBoostActive = false) }
         exoPlayer?.playbackParameters = PlaybackParameters(clamped)
+    }
+
+    fun setTemporarySpeedBoost(active: Boolean, boostSpeed: Float = VideoGestureMath.LONG_PRESS_BOOST_SPEED) {
+        if (disposed) return
+        val cur = _state.value
+        if (!cur.isActive) return
+        if (active) {
+            if (cur.isSpeedBoostActive) return
+            val targetBoost = maxOf(boostSpeed, cur.playbackSpeed).coerceIn(0.25f, 3.0f)
+            _state.update { it.copy(isSpeedBoostActive = true) }
+            exoPlayer?.playbackParameters = PlaybackParameters(targetBoost)
+        } else {
+            if (!cur.isSpeedBoostActive) return
+            _state.update { it.copy(isSpeedBoostActive = false) }
+            exoPlayer?.playbackParameters = PlaybackParameters(cur.playbackSpeed)
+        }
     }
 
     fun cycleScaleMode() {
@@ -401,6 +427,8 @@ class BuiltInVideoController(
     fun stopAndRelease() {
         loadGeneration++
         stopTicker()
+        durationFallbackJob?.cancel()
+        durationFallbackJob = null
         unregisterNoisyReceiver()
         abandonAudioFocus()
         pausedByTransientFocus = false
@@ -421,7 +449,7 @@ class BuiltInVideoController(
     fun dispose() {
         if (disposed) return
         disposed = true
-        attachedSurfaceView = null
+        attachedTextureView = null
         stopAndRelease()
         scope.cancel()
     }
@@ -442,7 +470,7 @@ class BuiltInVideoController(
         created.setAudioAttributes(media3AudioAttributes, /* handleAudioFocus = */ false)
         created.setHandleAudioBecomingNoisy(false)
         created.addListener(playerListener)
-        attachedSurfaceView?.let { created.setVideoSurfaceView(it) }
+        attachedTextureView?.let { created.setVideoTextureView(it) }
         exoPlayer = created
         return created
     }
@@ -453,6 +481,8 @@ class BuiltInVideoController(
         val backend = cur.backend
         val gen = ++loadGeneration
         stopTicker()
+        durationFallbackJob?.cancel()
+        durationFallbackJob = null
         pausedByTransientFocus = false
 
         // Close previous DataSourceFactory (releases previous SMB/SFTP reader or FTP cache)
@@ -481,6 +511,7 @@ class BuiltInVideoController(
                 isPrepared = false,
                 isPlaying = false,
                 isEnded = false,
+                isSpeedBoostActive = false,
                 positionMs = 0L,
                 bufferedPositionMs = 0L,
                 durationMs = 0L,
@@ -504,7 +535,10 @@ class BuiltInVideoController(
             .setUri(uri)
             .setMediaId(entry.path)
             .build()
-        val mediaSource = ProgressiveMediaSource.Factory(factory).createMediaSource(mediaItem)
+        val mediaSource = ProgressiveMediaSource.Factory(
+            factory,
+            FtsMediaExtractors.createExtractorsFactory(),
+        ).createMediaSource(mediaItem)
 
         player.stop()
         player.setMediaSource(mediaSource)
@@ -548,14 +582,42 @@ class BuiltInVideoController(
 
     private fun pauseInternal(statusNote: String?) {
         exoPlayer?.playWhenReady = false
+        if (_state.value.isSpeedBoostActive) {
+            exoPlayer?.playbackParameters = PlaybackParameters(_state.value.playbackSpeed)
+        }
         stopTicker()
         unregisterNoisyReceiver()
         _state.update {
             it.copy(
                 isPlaying = false,
+                isSpeedBoostActive = false,
                 positionMs = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: it.positionMs,
                 statusNote = statusNote ?: it.statusNote,
             )
+        }
+    }
+
+    private fun scheduleTsDurationFallback(expectedGen: Int) {
+        val cur = _state.value
+        val entry = cur.currentEntry ?: return
+        val backend = cur.backend
+        durationFallbackJob?.cancel()
+        durationFallbackJob = scope.launch {
+            val probed = withContext(Dispatchers.IO) {
+                VideoMetadataProbe.probeMpegTsDuration(
+                    context = appContext,
+                    path = entry.path,
+                    backend = backend,
+                    privilegedManager = privilegedManager,
+                    remoteManager = remoteManager,
+                )
+            }
+            if (disposed || expectedGen != loadGeneration || probed == null || probed.durationMs <= 0L) {
+                return@launch
+            }
+            _state.update { st ->
+                if (st.durationMs <= 0L) st.copy(durationMs = probed.durationMs) else st
+            }
         }
     }
 

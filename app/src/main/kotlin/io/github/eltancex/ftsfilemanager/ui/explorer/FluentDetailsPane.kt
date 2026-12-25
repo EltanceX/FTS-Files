@@ -203,12 +203,14 @@ fun FluentDetailsPane(
                     extraBadge = headerExtraBadge,
                     extraBadgeTag = headerExtraBadgeTag,
                 )
-                val isTextFile = !entry.isDirectory && BuiltInFileRouter.isTextEditableFileName(entry.name)
                 val isImageFile = !entry.isDirectory && BuiltInFileRouter.isImageFileName(entry.name)
                 val isPdfFile = !entry.isDirectory && BuiltInFileRouter.isPdfFileName(entry.name)
                 val isFontFile = !entry.isDirectory && BuiltInFileRouter.isFontFileName(entry.name)
                 val isAudioFile = !entry.isDirectory && BuiltInFileRouter.isAudioFileName(entry.name)
-                val isVideoFile = !entry.isDirectory && BuiltInFileRouter.isVideoFileName(entry.name)
+                val isTsExtension = !entry.isDirectory && entry.name.endsWith(".ts", ignoreCase = true)
+                val isVideoFile = !entry.isDirectory && BuiltInFileRouter.isVideoFileName(entry.name) &&
+                    (!isTsExtension || (entry.sizeBytes ?: 0L) > 256L * 1024L || details?.videoInfoSummary != null)
+                val isTextFile = !entry.isDirectory && !isVideoFile && BuiltInFileRouter.isTextEditableFileName(entry.name)
                 val isApkFile = !entry.isDirectory && BuiltInFileRouter.isApkFileName(entry.name)
                 val quickInstallBackend: AccessBackend? = when {
                     !isApkFile || onInstallApkPrivileged == null -> null

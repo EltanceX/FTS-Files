@@ -947,7 +947,10 @@ class BuiltInAudioController(
             .setUri(uri)
             .setMediaId(entry.path)
             .build()
-        val mediaSource = ProgressiveMediaSource.Factory(factory).createMediaSource(mediaItem)
+        val mediaSource = ProgressiveMediaSource.Factory(
+            factory,
+            FtsMediaExtractors.createExtractorsFactory(),
+        ).createMediaSource(mediaItem)
 
         player.stop()
         player.setMediaSource(mediaSource)
