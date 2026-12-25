@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.eltancex.ftsfilemanager"
         minSdk = 29
         targetSdk = 36
-        versionCode = 170
-        versionName = "1.7.0"
+        versionCode = 180
+        versionName = "1.8.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

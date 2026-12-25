@@ -16,6 +16,7 @@
 - [v1.8 Step 3：通用文件内容探针 `FileContentInspector` 与全文件任意内置工具打开](v1.8-step3-content-open-any.md)：新增 8 KiB 多后端魔数与结构探针、`FluentOpenWithDialog` 对全部文件（含无后缀）平铺开放全部内置工具并按实际内容推荐置顶、解除归档/MIDI 等后缀硬限并新增内容不匹配友好提示与一键切换推荐工具弹窗。
 - [v1.8 Step 4：内置字体查看器（`.ttf` / `.otf` / `.ttc` / `.otc` / `.woff` / `.woff2`）](v1.8-step4-font-viewer.md)：引入轻量 MIT `org.brotli:dec` 实现纯 Kotlin WOFF 1.0 / WOFF 2.0 转码与 OpenType 表解析（`name`/`head`/`OS/2`/`maxp`/`post`/`cmap`）、Win11 阶梯瀑布流/可编辑样张/真实字符集网格、TTC 多子字体切换与右侧预览窗格联动，并在 `/storage/emulated/0/tmp/Fonts` 全部 9 款真实字体上实测通过。
 - [v1.8 Step 5：内置视频播放器 `.ts` 深度优化与 Bilibili 风格快捷手势重构](v1.8-step5-ts-video-gestures.md)：扩大 Media3 `TsExtractor` PCR 搜索窗口至 2 MiB + 纯 Kotlin `MpegTsProbe`（188B/192B/33-bit 回绕/PES PTS 回退）根治稀疏 PCR `.ts` `00:00` 与不可拖动问题（覆盖视频/仅播音频/详情栏），迁移底层至 `TextureView` 并重构统一 Bilibili 风格手势（长按 2.0x 临时倍速、双指 0.5x–4.0x 锚点缩放与放大平移、双击任意处播放/暂停、原比例左右滑动精准调进度）。
+- [v1.8 Step 6：v1.8.0 全量验收与 R8 Release 发布报告](v1.8-release-acceptance.md)：`211` 项 JVM 单测 + `83` 项真机本机全量回归、`lintDebug`/`lintVitalRelease` 零错误、16 KB ELF 对齐校验、R8 实机冷启动 `268 ms` / `8.99 MB` APK 与 SHA-256 校验清单。
 
 ## v1.7 演进规划
 

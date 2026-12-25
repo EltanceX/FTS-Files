@@ -60,6 +60,18 @@ object AppVersionCatalog {
 
     val releaseHistory: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            version = "v1.8.0",
+            title = "内置字体查看器、视频 .ts 深度优化与 B 站手势、标签栏拖拽排序、归档复制与按内容任意打开",
+            summary = "新增支持 .ttf/.otf/.ttc/.otc/.woff/.woff2 的内置字体查看器与预览联动，深度优化稀疏 PCR .ts 视频播放并将视频手势重构为 Bilibili 风格，同时补齐顶部标签拖拽排序、归档浏览器复制粘贴闭环以及基于文件内容探针的全文件任意内置工具打开。",
+            highlights = listOf(
+                "顶部标签栏 Windows 风格拖拽排序与持久化：重构自适应宽度标签栏（124–220dp），支持任意标签长按/指针横向拖拽重排（55% 覆盖换位 + 10% 防抖迟滞 + 边缘自动滚屏），并实时持久化至启动会话",
+                "内置归档浏览器复制按钮与粘贴闭环：归档工具栏、顶部命令栏及 Ctrl+C 支持直接复制归档内多选文件与目录，支持粘贴定向解压到任意文件夹（自动剥离前缀）或粘贴添加至其他可写 .zip 压缩包",
+                "通用文件内容探针与全文件任意内置工具打开：新增 8 KiB 多后端魔数与结构探针 FileContentInspector，「打开方式」对所有文件（含无后缀及改后缀文件）开放全部内置工具并按真实内容置顶推荐，打开时再按内容校验并提供友好不匹配提示与一键切换",
+                "内置字体查看器（含 WOFF/WOFF2 与右侧预览联动）：引入轻量 MIT org.brotli:dec 纯 Kotlin 转码 WOFF 1.0/2.0，支持 .ttf/.otf/.ttc/.otc/.woff/.woff2 全格式 OpenType 元数据解析、Win11 阶梯瀑布流、自定义样张（含字号滑块）、真实字符集网格、TTC 多子字体切换与右侧预览窗格联动",
+                "内置视频播放器 .ts 深度优化与 Bilibili 风格快捷手势：扩大 Media3 TsExtractor PCR 搜索窗口至 2 MiB 并结合纯 Kotlin MpegTsProbe（188B/192B/33-bit 回绕/PES PTS 回退）根治稀疏 PCR .ts 显示 00:00 与不可拖动问题；迁移至 TextureView 并重构 B 站手势（长按 2.0x 临时倍速、双指 0.5x–4.0x 锚点缩放与平移、双击任意处播放/暂停、原比例左右滑动精准调进度）",
+            ),
+        ),
+        AppReleaseNote(
             version = "v1.7.0",
             title = "触控连续多选与全部取消、桌面快捷方式、MIDI/SF2 播放及压缩包原生多列窗格双向拖放",
             summary = "大幅提升平板触控批量操作与桌面直达效率，为内置音乐播放器扩展 MIDI 与可选 NDK TinySoundFont 自定义音色库，并将内置压缩包管理器全面升级为 Bandizip 风格原生多列窗格与文件夹双向拖放。",

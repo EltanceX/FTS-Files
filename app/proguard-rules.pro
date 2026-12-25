@@ -67,3 +67,6 @@
 -keep class androidx.media3.exoplayer.video.** { *; }
 -keep class androidx.media3.exoplayer.audio.** { *; }
 -keep class androidx.media3.extractor.** { *; }
+
+# MIT Brotli decoder (WOFF2 font transcoding)
+-dontwarn org.brotli.dec.**

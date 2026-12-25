@@ -141,7 +141,9 @@ class V12Step3OpenWithDeviceTest {
         composeRule.onNodeWithTag("open_with_dialog_root").assertIsDisplayed()
 
         // Select Built-in Read-Only Viewer and check "Remember as default"
-        composeRule.onNodeWithTag("open_with_builtin_read_only_viewer").performClick()
+        composeRule.onNodeWithTag("open_with_builtin_read_only_viewer")
+            .performScrollTo()
+            .performClick()
         composeRule.onNodeWithTag("open_with_remember_checkbox").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("设为默认并打开").assertIsDisplayed()
