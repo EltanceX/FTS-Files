@@ -771,6 +771,18 @@ class ExplorerController(
         )
     }
 
+    fun reorderPrimaryTab(fromIndex: Int, toIndex: Int) {
+        val tabs = state.primaryTabs
+        if (fromIndex !in tabs.indices || toIndex !in tabs.indices || fromIndex == toIndex) return
+        val reordered = io.github.eltancex.ftsfilemanager.ui.fluent2.TabReorderLogic.moveItem(
+            items = tabs,
+            fromIndex = fromIndex,
+            toIndex = toIndex,
+        )
+        if (reordered === tabs) return
+        setState(state.copy(primaryTabs = reordered))
+    }
+
     fun toggleSplitView() {
         val enabling = !state.isSplitView
         setState(

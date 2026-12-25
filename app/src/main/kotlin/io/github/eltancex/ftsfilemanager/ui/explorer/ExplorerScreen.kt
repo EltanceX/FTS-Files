@@ -1501,6 +1501,7 @@ fun ExplorerScreen(
                 onSelectTab = controller::selectTab,
                 onCloseTab = controller::closeTab,
                 onAddTab = { controller.addTab() },
+                onReorderTab = controller::reorderPrimaryTab,
                 isSplitView = uiState.isSplitView,
                 onToggleSplitView = controller::toggleSplitView,
                 showNavDrawerButton = !isMedium,

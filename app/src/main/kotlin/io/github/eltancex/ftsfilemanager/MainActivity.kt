@@ -192,6 +192,7 @@ class MainActivity : ComponentActivity() {
                         ),
                         isSplitView = s.isSplitView,
                         viewMode = s.viewMode,
+                        rightPaneMode = s.rightPaneMode,
                     )
                 }
             }

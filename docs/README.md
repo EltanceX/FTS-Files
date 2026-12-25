@@ -8,6 +8,11 @@
 - [首版实现步骤与验收标准](v1-implementation-steps.md)：从 Phase 0 基线到 Phase 6 开发者增强的分阶段交付计划、本机工具链及调试平板基线。
 - [开源项目与本地参考基线](open-source-references.md)：Android VFS/Root/Shizuku、Win11 Fluent 2 交互标杆、Compose Fluent 组件库以及 `disksize-android` / `rtpath` 可复用资产对照。
 
+## v1.8 演进规划
+
+- [v1.8 详细实现方案与分步路线图](v1.8-plan.md)：顶部标签栏 Windows 风格拖拽排序与持久化、内置归档浏览器选中复制与粘贴闭环、通用文件内容探针 `FileContentInspector` 与全文件任意内置工具打开、内置字体查看器（`.ttf`/`.otf`/`.ttc`/`.otc`/`.woff`/`.woff2`）及内置视频播放器 `.ts` 深度优化与 Bilibili 风格快捷手势重构。
+- [v1.8 Step 1：顶部标签栏 Windows 风格拖拽排序与会话持久化](v1.8-step1-tab-reorder.md)：新增 `TabReorderLogic` 自适应标签宽度（124–220dp）与 55% 覆盖换位/10% 迟滞/边缘自动滚屏引擎、`ExplorerController.reorderPrimaryTab` 会话实时持久化及 `FluentTabStrip` `key(tab.id)` 零中断跟手拖拽排序。
+
 ## v1.7 演进规划
 
 - [v1.7 详细实现方案与分步路线图](v1.7-plan.md)：触控模式连续多选优化与「全部取消」按钮、文件/文件夹桌面快捷方式、内置音频播放器 MIDI 支持（系统 Sonivox + 可选 NDK TinySoundFont `.sf2` 音色库），以及内置压缩包管理器升级（原生窗格多列视图、ZIP 原子增删校验与文件夹 ↔ 压缩包双向拖放）。
