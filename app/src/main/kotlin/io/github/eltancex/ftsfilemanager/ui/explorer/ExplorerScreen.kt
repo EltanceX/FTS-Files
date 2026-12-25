@@ -70,9 +70,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.eltancex.ftsfilemanager.archive.ArchiveClipboardTransfer
 import io.github.eltancex.ftsfilemanager.archive.ArchiveEngine
 import io.github.eltancex.ftsfilemanager.archive.ArchiveFormat
 import io.github.eltancex.ftsfilemanager.archive.ArchiveMetadataFormatter
+import io.github.eltancex.ftsfilemanager.archive.ArchivePasswordRequiredException
 import io.github.eltancex.ftsfilemanager.archive.ArchiveVirtualNode
 import io.github.eltancex.ftsfilemanager.dnd.ExternalDropImporter
 import io.github.eltancex.ftsfilemanager.dnd.ParsedDropPayload
@@ -155,6 +157,7 @@ import io.github.eltancex.ftsfilemanager.ui.fluent2.FluentTreeView
 import io.github.eltancex.ftsfilemanager.ui.jobs.FluentConflictDialog
 import io.github.eltancex.ftsfilemanager.ui.jobs.FluentJobProgressCard
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
+import io.github.eltancex.ftsfilemanager.vfs.ClipboardMode
 import io.github.eltancex.ftsfilemanager.vfs.FolderSizeEngine
 import io.github.eltancex.ftsfilemanager.vfs.FolderSizeSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
@@ -819,6 +822,138 @@ fun ExplorerScreen(
         }
     }
 
+    fun handlePasteAction(pane: PaneId = uiState.activePane) {
+        val stateNow = controller.uiState.value
+        val clip = stateNow.clipboard ?: return
+        val targetTab = if (pane == PaneId.SECONDARY && stateNow.isSplitView) {
+            stateNow.secondaryTab
+        } else {
+            stateNow.activePrimaryTab
+        }
+        val targetArc = targetTab.archiveSession
+        val arcSource = clip.archiveSource
+
+        // 1. Folder -> Folder: existing fast path (FileJobManager / Undo)
+        if (arcSource == null && targetArc == null) {
+            controller.pasteClipboard(pane)
+            return
+        }
+
+        if (!controller.repository.isRealFileSystem || !controller.repository.supportsWriteMutations) {
+            controller.showInfo("当前后端不支持归档剪贴板粘贴写入")
+            return
+        }
+
+        // 2. Archive -> Folder: targeted extract stripping current virtual directory prefix
+        if (arcSource != null && targetArc == null) {
+            if (targetTab.isReadOnlyMount || controller.repository.isReadOnlyPath(targetTab.path, targetTab.backend)) {
+                controller.showInfo("目标目录为只读挂载: ${targetTab.path}")
+                return
+            }
+            val targetLabel = targetTab.title
+            controller.showInfo("正在从 ${arcSource.archiveName} 粘贴 ${arcSource.selectedVirtualPaths.size} 项到 $targetLabel…")
+            uiScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ArchiveClipboardTransfer.pasteArchiveToDirectory(
+                            source = arcSource,
+                            targetDirPath = targetTab.path,
+                            sourceOps = resolveOps(arcSource.archiveBackend),
+                            targetOps = resolveOps(targetTab.backend),
+                        )
+                    }
+                }
+                res.fold(
+                    onSuccess = { out ->
+                        controller.refreshAllSilent()
+                        controller.showInfo("已从 ${arcSource.archiveName} 粘贴解压 ${out.entryCount} 项到 $targetLabel")
+                    },
+                    onFailure = { err ->
+                        val msg = if (err is ArchivePasswordRequiredException) {
+                            "压缩包 ${arcSource.archiveName} 已加密，请先在归档视图中输入密码后再复制"
+                        } else {
+                            err.message ?: "从归档粘贴失败"
+                        }
+                        controller.showInfo(msg)
+                    },
+                )
+            }
+            return
+        }
+
+        val dstArc = targetArc ?: return
+        if (!dstArc.isMutableZip) {
+            controller.showInfo("目标归档 ${dstArc.archiveName} 为只读格式或分卷，仅可写 .zip 支持粘贴添加")
+            return
+        }
+
+        // 3. Folder -> Writable ZIP
+        if (arcSource == null) {
+            val sources = clip.sourcePaths
+            if (sources.isEmpty()) return
+            val cutNote = if (clip.mode == ClipboardMode.CUT) "（原文件已保留）" else ""
+            controller.showInfo("正在将 ${sources.size} 项粘贴添加到 ${dstArc.archiveName}…")
+            uiScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ArchiveClipboardTransfer.pasteFilesToZip(
+                            sourcePaths = sources,
+                            targetArchivePath = dstArc.archivePath,
+                            targetVirtualDir = dstArc.virtualDir,
+                            sourceOps = resolveOps(clip.sourceBackend),
+                            targetArchiveOps = resolveOps(dstArc.archiveBackend),
+                            targetExistingPassword = dstArc.password,
+                        )
+                    }
+                }
+                res.fold(
+                    onSuccess = { out ->
+                        controller.reloadMatchingArchiveSessions(dstArc.archivePath)
+                        controller.refreshAllSilent()
+                        controller.showInfo("已粘贴添加 ${out.entryCount} 项到 ${dstArc.archiveName}$cutNote")
+                    },
+                    onFailure = { err ->
+                        controller.showInfo(err.message ?: "粘贴到压缩包失败")
+                    },
+                )
+            }
+            return
+        }
+
+        // 4. Archive -> Writable ZIP
+        controller.showInfo("正在从 ${arcSource.archiveName} 粘贴 ${arcSource.selectedVirtualPaths.size} 项到 ${dstArc.archiveName}…")
+        uiScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    ArchiveClipboardTransfer.pasteArchiveToZip(
+                        source = arcSource,
+                        targetArchivePath = dstArc.archivePath,
+                        targetVirtualDir = dstArc.virtualDir,
+                        sourceOps = resolveOps(arcSource.archiveBackend),
+                        targetArchiveOps = resolveOps(dstArc.archiveBackend),
+                        stagingRootDir = File(context.cacheDir, "fts_arc_clip_stage"),
+                        targetExistingPassword = dstArc.password,
+                    )
+                }
+            }
+            res.fold(
+                onSuccess = { out ->
+                    controller.reloadMatchingArchiveSessions(dstArc.archivePath)
+                    controller.refreshAllSilent()
+                    controller.showInfo("已从 ${arcSource.archiveName} 粘贴 ${out.entryCount} 项到 ${dstArc.archiveName}")
+                },
+                onFailure = { err ->
+                    val msg = if (err is ArchivePasswordRequiredException) {
+                        "压缩包 ${arcSource.archiveName} 已加密，请先在归档视图中输入密码后再复制"
+                    } else {
+                        err.message ?: "跨压缩包粘贴失败"
+                    }
+                    controller.showInfo(msg)
+                },
+            )
+        }
+    }
+
     fun handleSystemDrop(
         dragEvent: DragEvent,
         targetDirPath: String,
@@ -1339,7 +1474,7 @@ fun ExplorerScreen(
             ExplorerKeyCommand.SelectAll -> controller.selectAll()
             ExplorerKeyCommand.Copy -> controller.copySelection()
             ExplorerKeyCommand.Cut -> controller.cutSelection()
-            ExplorerKeyCommand.Paste -> controller.pasteClipboard()
+            ExplorerKeyCommand.Paste -> handlePasteAction()
             ExplorerKeyCommand.Undo -> controller.undoLastFileOp()
             ExplorerKeyCommand.Redo -> controller.redoLastFileOp()
             ExplorerKeyCommand.ToggleHidden -> controller.toggleHidden()
@@ -1561,12 +1696,29 @@ fun ExplorerScreen(
             FluentHorizontalDivider()
 
             // 3. Win11 Command Bar
+            val focusedArchive = focusedTab.archiveSession
+            val cmdHasSelection = if (focusedArchive != null) {
+                focusedArchive.selectedVirtualPaths.isNotEmpty()
+            } else {
+                focusedTab.selectedPaths.isNotEmpty()
+            }
+            val cmdSingleSelection = if (focusedArchive != null) {
+                focusedArchive.selectedVirtualPaths.size == 1
+            } else {
+                focusedTab.selectedPaths.size == 1
+            }
+            val cmdReadOnly = if (focusedArchive != null) {
+                !focusedArchive.isMutableZip
+            } else {
+                focusedTab.isReadOnlyMount
+            }
             FluentCommandBar(
-                hasSelection = focusedTab.selectedPaths.isNotEmpty(),
-                singleSelection = focusedTab.selectedPaths.size == 1,
-                singleFileSelection = focusedTab.selectedEntries.singleOrNull()?.isDirectory == false,
-                clipboardCount = uiState.clipboard?.sourcePaths?.size ?: 0,
-                isReadOnlyMount = focusedTab.isReadOnlyMount,
+                hasSelection = cmdHasSelection,
+                singleSelection = cmdSingleSelection,
+                singleFileSelection = focusedArchive == null && focusedTab.selectedEntries.singleOrNull()?.isDirectory == false,
+                clipboardCount = uiState.clipboard?.itemCount ?: 0,
+                isReadOnlyMount = cmdReadOnly,
+                isArchiveView = focusedArchive != null,
                 sortField = focusedTab.sortField,
                 sortDirection = focusedTab.sortDirection,
                 viewMode = uiState.viewMode,
@@ -1580,7 +1732,7 @@ fun ExplorerScreen(
                 onCreateSymlink = controller::openCreateSymlinkDialog,
                 onCut = controller::cutSelection,
                 onCopy = controller::copySelection,
-                onPaste = controller::pasteClipboard,
+                onPaste = { handlePasteAction() },
                 onRename = { controller.openRenameDialog() },
                 onDelete = { controller.openDeleteDialog() },
                 onOpenProperties = { controller.openPropertiesDialog() },
@@ -1803,6 +1955,15 @@ fun ExplorerScreen(
                                     onStartArchiveDrag = { session, nodes, pwd ->
                                         startArchiveDrag(session, nodes, pwd, PaneId.PRIMARY)
                                     },
+                                    clipboardCount = uiState.clipboard?.itemCount ?: 0,
+                                    onCopyArchiveSelected = { paths, pwd ->
+                                        controller.copyArchiveSelection(
+                                            pane = PaneId.PRIMARY,
+                                            virtualPathsOverride = paths,
+                                            passwordOverride = pwd,
+                                        )
+                                    },
+                                    onPasteIntoArchive = { handlePasteAction(PaneId.PRIMARY) },
                                     loadThumbnail = loadThumbnail,
                                     getCachedThumbnail = getCachedThumbnail,
                                     onGridColumnsChanged = { cols ->
@@ -1929,6 +2090,15 @@ fun ExplorerScreen(
                                     onStartArchiveDrag = { session, nodes, pwd ->
                                         startArchiveDrag(session, nodes, pwd, PaneId.SECONDARY)
                                     },
+                                    clipboardCount = uiState.clipboard?.itemCount ?: 0,
+                                    onCopyArchiveSelected = { paths, pwd ->
+                                        controller.copyArchiveSelection(
+                                            pane = PaneId.SECONDARY,
+                                            virtualPathsOverride = paths,
+                                            passwordOverride = pwd,
+                                        )
+                                    },
+                                    onPasteIntoArchive = { handlePasteAction(PaneId.SECONDARY) },
                                     loadThumbnail = loadThumbnail,
                                     getCachedThumbnail = getCachedThumbnail,
                                     onGridColumnsChanged = { cols ->
@@ -2034,6 +2204,15 @@ fun ExplorerScreen(
                                 onStartArchiveDrag = { session, nodes, pwd ->
                                     startArchiveDrag(session, nodes, pwd, PaneId.PRIMARY)
                                 },
+                                clipboardCount = uiState.clipboard?.itemCount ?: 0,
+                                onCopyArchiveSelected = { paths, pwd ->
+                                    controller.copyArchiveSelection(
+                                        pane = PaneId.PRIMARY,
+                                        virtualPathsOverride = paths,
+                                        passwordOverride = pwd,
+                                    )
+                                },
+                                onPasteIntoArchive = { handlePasteAction(PaneId.PRIMARY) },
                                 loadThumbnail = loadThumbnail,
                                 getCachedThumbnail = getCachedThumbnail,
                                 onGridColumnsChanged = { cols -> activeGridColumns = cols },
@@ -3376,6 +3555,9 @@ private fun ExplorerPaneContainer(
     onArchiveExtracted: (targetDir: String, count: Int) -> Unit = { _, _ -> },
     onPreviewArchiveFile: (ArchivePaneSession, ArchiveVirtualNode, String?) -> Unit = { _, _, _ -> },
     onStartArchiveDrag: ((ArchivePaneSession, List<ArchiveVirtualNode>, String?) -> Boolean)? = null,
+    clipboardCount: Int = 0,
+    onCopyArchiveSelected: ((List<String>, String?) -> Unit)? = null,
+    onPasteIntoArchive: (() -> Unit)? = null,
     onInfoMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -3536,6 +3718,9 @@ private fun ExplorerPaneContainer(
                     onStartArchiveDrag = onStartArchiveDrag?.let { handler ->
                         { nodes, pwd -> handler(activeArchive, nodes, pwd) }
                     },
+                    clipboardCount = clipboardCount,
+                    onCopySelected = onCopyArchiveSelected,
+                    onPasteIntoArchive = onPasteIntoArchive,
                     onInfoMessage = onInfoMessage,
                     modifier = Modifier.weight(1f),
                 )

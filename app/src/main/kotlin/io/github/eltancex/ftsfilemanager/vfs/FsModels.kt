@@ -127,11 +127,26 @@ enum class ClipboardMode(val label: String) {
     CUT("剪切"),
 }
 
+data class ArchiveClipboardSource(
+    val archivePath: String,
+    val archiveName: String,
+    val archiveBackend: AccessBackend,
+    val selectedVirtualPaths: List<String>,
+    val stripBaseVirtualDir: String? = null,
+    val password: String? = null,
+)
+
 data class ClipboardState(
     val mode: ClipboardMode,
     val sourceBackend: AccessBackend,
     val sourcePaths: List<String>,
-)
+    val archiveSource: ArchiveClipboardSource? = null,
+) {
+    val isArchiveSource: Boolean get() = archiveSource != null
+
+    val itemCount: Int
+        get() = archiveSource?.selectedVirtualPaths?.size ?: sourcePaths.size
+}
 
 data class NavTreeLocation(
     val id: String,

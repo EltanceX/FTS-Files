@@ -27,6 +27,7 @@ import io.github.eltancex.ftsfilemanager.settings.DefaultOpenTarget
 import io.github.eltancex.ftsfilemanager.settings.ExplorerSessionSnapshot
 import io.github.eltancex.ftsfilemanager.settings.SavedTabSnapshot
 import io.github.eltancex.ftsfilemanager.vfs.AccessBackend
+import io.github.eltancex.ftsfilemanager.vfs.ArchiveClipboardSource
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardMode
 import io.github.eltancex.ftsfilemanager.vfs.ClipboardState
 import io.github.eltancex.ftsfilemanager.vfs.FsEntry
@@ -1439,6 +1440,11 @@ class ExplorerController(
 
     fun copySelection(pane: PaneId = state.activePane) {
         val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val arc = tab.archiveSession
+        if (arc != null) {
+            copyArchiveSelection(pane = pane, passwordOverride = arc.password)
+            return
+        }
         if (tab.selectedPaths.isEmpty()) return
         setState(
             state.copy(
@@ -1452,8 +1458,47 @@ class ExplorerController(
         showInfo("已复制 ${tab.selectedPaths.size} 个项目")
     }
 
+    fun copyArchiveSelection(
+        pane: PaneId = state.activePane,
+        virtualPathsOverride: Collection<String>? = null,
+        passwordOverride: String? = null,
+    ) {
+        val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        val arc = tab.archiveSession ?: return
+        val targets = (virtualPathsOverride ?: arc.selectedVirtualPaths)
+            .map { it.trim('/') }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (targets.isEmpty()) return
+        val effectivePwd = passwordOverride?.ifEmpty { null } ?: arc.password?.ifEmpty { null }
+        setState(
+            state.copy(
+                clipboard = ClipboardState(
+                    mode = ClipboardMode.COPY,
+                    sourceBackend = arc.archiveBackend,
+                    sourcePaths = emptyList(),
+                    archiveSource = ArchiveClipboardSource(
+                        archivePath = arc.archivePath,
+                        archiveName = arc.archiveName,
+                        archiveBackend = arc.archiveBackend,
+                        selectedVirtualPaths = targets,
+                        stripBaseVirtualDir = arc.virtualDir.takeIf { it.isNotEmpty() },
+                        password = effectivePwd,
+                    ),
+                ),
+            ),
+        )
+        showInfo("已从 ${arc.archiveName} 复制 ${targets.size} 个项目")
+    }
+
     fun cutSelection(pane: PaneId = state.activePane) {
         val tab = if (pane == PaneId.SECONDARY && state.isSplitView) state.secondaryTab else state.activePrimaryTab
+        if (tab.archiveSession != null) {
+            if (tab.archiveSession.selectedVirtualPaths.isNotEmpty()) {
+                showInfo("压缩包内条目仅支持复制，不支持剪切")
+            }
+            return
+        }
         if (tab.selectedPaths.isEmpty()) return
         if (!repository.supportsWriteMutations) {
             showInfo("Phase 2 为只读浏览模式，剪切/移动任务将在 Phase 3 接入")
@@ -1484,6 +1529,10 @@ class ExplorerController(
 
     fun pasteClipboard(pane: PaneId = state.activePane) {
         val clip = state.clipboard ?: return
+        if (clip.isArchiveSource) {
+            showInfo("请使用归档粘贴处理器将压缩包内容解压到目标目录")
+            return
+        }
         if (!repository.supportsWriteMutations) {
             showInfo("当前后端不支持写入操作")
             return

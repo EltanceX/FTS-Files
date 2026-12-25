@@ -128,6 +128,9 @@ fun FluentArchivePane(
     onExtracted: (targetDir: String, count: Int) -> Unit,
     onPreviewFile: (node: ArchiveVirtualNode, password: String?) -> Unit,
     onStartArchiveDrag: ((nodes: List<ArchiveVirtualNode>, password: String?) -> Boolean)? = null,
+    clipboardCount: Int = 0,
+    onCopySelected: ((virtualPaths: List<String>, password: String?) -> Unit)? = null,
+    onPasteIntoArchive: (() -> Unit)? = null,
     onInfoMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -540,6 +543,42 @@ fun FluentArchivePane(
                         modifier = Modifier.testTag("archive_drag_out_chip"),
                     )
                 }
+            }
+
+            if (onCopySelected != null) {
+                FluentButton(
+                    label = if (session.selectedVirtualPaths.isNotEmpty()) {
+                        "复制 (${session.selectedVirtualPaths.size})"
+                    } else {
+                        "复制"
+                    },
+                    leadingIcon = FluentIcon.Copy,
+                    variant = FluentButtonVariant.STANDARD,
+                    enabled = session.selectedVirtualPaths.isNotEmpty() && activeOp == null,
+                    onClick = {
+                        onFocusPane()
+                        val orderedTargets = visibleNodes
+                            .filter { it.virtualPath in session.selectedVirtualPaths }
+                            .map { it.virtualPath }
+                            .ifEmpty { session.selectedVirtualPaths.toList() }
+                        onCopySelected(orderedTargets, passwordInput.ifEmpty { session.password })
+                    },
+                    modifier = Modifier.testTag("archive_copy_btn"),
+                )
+            }
+
+            if (onPasteIntoArchive != null && clipboardCount > 0 && session.isMutableZip) {
+                FluentButton(
+                    label = "粘贴 ($clipboardCount)",
+                    leadingIcon = FluentIcon.Paste,
+                    variant = FluentButtonVariant.STANDARD,
+                    enabled = activeOp == null,
+                    onClick = {
+                        onFocusPane()
+                        onPasteIntoArchive()
+                    },
+                    modifier = Modifier.testTag("archive_paste_btn"),
+                )
             }
 
             FluentButton(

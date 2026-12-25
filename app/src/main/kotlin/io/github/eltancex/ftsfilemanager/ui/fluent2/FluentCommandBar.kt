@@ -32,6 +32,7 @@ fun FluentCommandBar(
     singleFileSelection: Boolean = false,
     clipboardCount: Int,
     isReadOnlyMount: Boolean,
+    isArchiveView: Boolean = false,
     sortField: SortField,
     sortDirection: SortDirection,
     viewMode: ViewLayoutMode,
@@ -114,7 +115,7 @@ fun FluentCommandBar(
                     leadingIcon = FluentIcon.Add,
                     trailingChevron = true,
                     variant = FluentButtonVariant.STANDARD,
-                    enabled = !isReadOnlyMount,
+                    enabled = !isReadOnlyMount && !isArchiveView,
                     onClick = { newMenuOpen = true },
                     modifier = Modifier.testTag("cmd_new"),
                 )
@@ -151,7 +152,7 @@ fun FluentCommandBar(
             FluentIconButton(
                 icon = FluentIcon.Cut,
                 contentDescription = "剪切",
-                enabled = hasSelection && !isReadOnlyMount,
+                enabled = hasSelection && !isReadOnlyMount && !isArchiveView,
                 onClick = onCut,
                 modifier = Modifier.testTag("cmd_cut"),
             )
@@ -173,22 +174,22 @@ fun FluentCommandBar(
             FluentIconButton(
                 icon = FluentIcon.Rename,
                 contentDescription = "重命名",
-                enabled = singleSelection && !isReadOnlyMount,
+                enabled = singleSelection && !isReadOnlyMount && !isArchiveView,
                 onClick = onRename,
                 modifier = Modifier.testTag("cmd_rename"),
             )
             FluentIconButton(
                 icon = FluentIcon.Delete,
                 contentDescription = "删除",
-                enabled = hasSelection && !isReadOnlyMount,
-                danger = hasSelection && !isReadOnlyMount,
+                enabled = hasSelection && !isReadOnlyMount && !isArchiveView,
+                danger = hasSelection && !isReadOnlyMount && !isArchiveView,
                 onClick = onDelete,
                 modifier = Modifier.testTag("cmd_delete"),
             )
             FluentIconButton(
                 icon = FluentIcon.Info,
                 contentDescription = if (singleSelection) "属性与权限" else "属性与总大小",
-                enabled = hasSelection,
+                enabled = hasSelection && !isArchiveView,
                 onClick = onOpenProperties,
                 modifier = Modifier.testTag("cmd_properties"),
             )
